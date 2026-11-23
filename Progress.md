@@ -8,6 +8,7 @@ Analytics beacon active (shared github.io token). Verified serving 200 (html/js/
 **Authentic game-UI reproduction (2026-09-14):** all three GD windows are now rendered from the
 game's own layout data (extracted into `_gd_extract/data/tables/ui_layout.json` by
 `build_ui_layout.py` + `build_devotion_map.py`):
+- [ ] **Revisit: game-UI pass (user 2026-11-23).** Rework this app with the same directive as the best first-pass builds (Batomon Showdown `bs-build-calc`, HMD Codex `hmd-build-calc`, Minecraft Dungeons `mcd2-companion`): reuse the game's own UI at high fidelity: its panels and 9-slice frames with the game's margins, buttons, fonts, tooltip layout, icons and colours, copied unchanged and scaled pixel-sharp (no upscaler). Start from how those apps do it.
 - **Paperdoll centerpiece** — real character-window geometry (14 slots at their true pixel
   coords + silhouettes + model-viewport, over the cropped panel art), positioned as % so it scales.
 - **Skill trees** (Skills button) — per-mastery class panel: shared background + every skill node
