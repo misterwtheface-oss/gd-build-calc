@@ -741,5 +741,9 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .dz-sub { color: var(--text-muted); font-size: .78rem; }
 .dz-what { color: var(--text); }
 .dz-val { color: var(--gd-number); font-variant-numeric: tabular-nums; }
+.dz-lead { margin: .35rem 0 .5rem; color: var(--text-muted); }
+.dz-lead b, .dz-watch b { color: var(--text); }
+.dz-watch { margin: 0; padding-left: 1.1rem; }
+.dz-watch li { margin: .2rem 0; }
 .dz-rec { color: var(--text-dim); font-size: .72rem; overflow-wrap: anywhere; }
 @media (max-width: 420px) { .dz-dl { grid-template-columns: 1fr; } .dz-dl dt { margin-top: .2rem; } }

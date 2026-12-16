@@ -638,5 +638,6 @@ fs.writeFileSync("precache-list.json", JSON.stringify({ version: listVersion, as
 console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${iconCount} icons; precache-list.json (${precache.length}).`);
 // stamp index.html (+ sw.js BUILD) from the new data.js / app.js / styles.css
 execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), "."], { stdio: "inherit" });
-// combo guides (DAT-4): one dossier per mastery pair, from the skill trees just written into data.js
-execFileSync("python", [path.join("tools", "combo_dossiers.py")], { stdio: "inherit" });
+// combo guides (DAT-4/5): one dossier per mastery pair, from the skill trees just written into data.js, with the
+// authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
+execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });

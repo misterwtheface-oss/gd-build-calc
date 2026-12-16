@@ -1316,6 +1316,9 @@
       + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}</span>`
       + (e.only ? ` <span class="dz-note">only with ${esc(e.only)}</span>` : "");
     const dealt = (x) => sk(x.n) + (x.with ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "");
+    // prose from the generator: escaped, then **x** -> bold
+    const prose = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const lead = (k) => (D.lead && D.lead[k] ? `<p class="dz-lead">${prose(D.lead[k])}</p>` : "");
     const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
     const out = [];
     out.push(`<details class="dz-how"><summary>How to read this</summary>
@@ -1337,10 +1340,18 @@
     if (D.exclusive.length) short.push(`<li><b>Exclusive, pick one:</b> ${D.exclusive.map((x) => `${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`).join(", ")}</li>`);
     if (D.pets) short.push(`<li><b>Pets:</b> ${D.pets === "both" ? "both trees" : `${T(D.pets)} only`}</li>`);
     out.push(`<ul class="dz-short">${short.join("")}</ul>`);
+    // strategy (DAT-5): authored theorycraft from tools/dossier_notes.json
+    const tc = D.tc;
+    if (tc) {
+      out.push(`<h3>Strategy</h3>${(tc.overview || []).map((p) => `<p class="dz-lead">${prose(p)}</p>`).join("")}`);
+      for (const r of tc.routes || []) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
+        <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p></div>`);
+      if ((tc.watch || []).length) out.push(`<div class="dz-card"><div class="dz-card-h">Watch out for</div><ul class="dz-watch">${tc.watch.map((x) => `<li>${prose(x)}</li>`).join("")}</ul></div>`);
+    }
     // lanes
     if (D.lanes.length) {
       const maxA = Math.max(...D.lanes.map((r) => r.w[0])), maxB = Math.max(...D.lanes.map((r) => r.w[1]));
-      out.push(`<h3>Shared damage lanes</h3>`);
+      out.push(`<h3>Shared damage lanes</h3>${lead("lanes")}`);
       for (const r of D.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div>
         <div class="dz-w"><span>${T(D.a)}</span>${magBarHTML(r.w[0], maxA)}<span>${T(D.b)}</span>${magBarHTML(r.w[1], maxB)}</div>
         <dl class="dz-dl">
@@ -1351,31 +1362,31 @@
         </dl></div>`);
     }
     // hotbar
-    out.push(`<h3>Hotbar</h3>`);
+    out.push(`<h3>Hotbar</h3>${lead("hotbar")}`);
     for (const h of D.hotbar) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(h.lane)}</div><dl class="dz-dl">
       <dt>Main attack</dt><dd>${h.main.length ? h.main.map(fam).join("<br>") : `<span class="muted">none: a weapon or WPS carries it</span>`}</dd>
       ${h.cd.length ? `<dt>Cooldowns</dt><dd>${h.cd.map(fam).join("<br>")}</dd>` : ""}</dl></div>`);
     for (const g of D.buttons) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(g.kind)}</div><ul class="dz-rows">${g.items.map((x) =>
       row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${secs(x.cd)}</span>`, esc(x.what))).join("")}</ul></div>`);
     // always-on
-    if (D.always.length) out.push(`<h3>Always-on</h3><ul class="dz-rows">${D.always.map((x) =>
+    if (D.always.length) out.push(`<h3>Always-on</h3>${lead("always")}<ul class="dz-rows">${D.always.map((x) =>
       row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${esc(x.kind)}${x.on ? ` on ${esc(x.on)}` : ""}</span>${x.excl ? ` <span class="dz-excl">Exclusive</span>` : ""}`,
         [x.deals.length && `deals ${x.deals.join(", ")}`, x.boosts.length && `boosts ${x.boosts.join(", ")}`, x.eff]
           .filter(Boolean).map(esc).join(" · "))).join("")}</ul>`);
     // debuffs
     if (D.debuffs.length) {
-      out.push(`<h3>Enemy debuffs</h3><ul class="dz-rows">${D.debuffs.map((r) =>
+      out.push(`<h3>Enemy debuffs</h3>${lead("debuffs")}<ul class="dz-rows">${D.debuffs.map((r) =>
         row(`<span class="dz-what">${esc(r.what)}</span> <span class="dz-val">${esc(r.val)}</span>`,
           `${esc(r.n)}${r.via ? ` via ${esc(r.via)}` : ""} · ${T(r.t)} · ${esc(r.how)}`)).join("")}</ul>`);
       if (D.rrBoth.length) out.push(`<p class="dz-sub">Both trees lower: ${D.rrBoth.map(esc).join(", ")}</p>`);
     }
     // conversions
-    if (D.conv.length) out.push(`<h3>Conversions</h3><ul class="dz-rows">${D.conv.map((x) =>
+    if (D.conv.length) out.push(`<h3>Conversions</h3>${lead("conv")}<ul class="dz-rows">${D.conv.map((x) =>
       row(`${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`,
         `${x.pct}% ${esc(x.from)} to ${esc(x.to)}, ${esc(x.scope)} · ${esc(x.eff)}`)).join("")}</ul>`);
     // pets
     if (D.petRows.length) {
-      out.push(`<h3>Pets</h3><ul class="dz-rows">${D.petRows.map((x) =>
+      out.push(`<h3>Pets</h3>${lead("pets")}<ul class="dz-rows">${D.petRows.map((x) =>
         row(`${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`,
           [x.lanes.join(", "), x.eff, x.mods.length && `modifiers: ${x.mods.join(", ")}`].filter(Boolean).map(esc).join(" · "))).join("")}</ul>`);
       if (D.petShared) out.push(`<p class="dz-sub">Shared pet lanes: ${D.petShared.length ? D.petShared.map(esc).join(", ") : "none"}</p>`);
@@ -1394,9 +1405,9 @@
       if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(esc).join("<br>")));
       if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(esc).join("<br>")));
     }
-    out.push(`<h3>Weapons and gear</h3><dl class="dz-dl">${gear.join("")}</dl>`);
+    out.push(`<h3>Weapons and gear</h3>${lead("gear")}<dl class="dz-dl">${gear.join("")}</dl>`);
     // devotions
-    if (D.devotions.length) out.push(`<h3>Devotions</h3><ul class="dz-rows">${D.devotions.map((d) =>
+    if (D.devotions.length) out.push(`<h3>Devotions</h3>${lead("devotions")}<ul class="dz-rows">${D.devotions.map((d) =>
       row(`<span class="dz-what">${esc(d.n)}</span>${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
         d.why.map(esc).join(", "))).join("")}</ul>`);
     // sources: every skill of both trees with its game record

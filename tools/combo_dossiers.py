@@ -478,7 +478,184 @@ def build(a, b):
     me = next((e for e in ME["edges"] if {e["a"], e["b"]} == {a, b}), None)
     D["devotions"] = [{"n": d["name"], "needs": d.get("requires") or "", "why": d["why"]}
                       for d in (me or {}).get("devotions", [])[:8]]
+    D["lead"] = leads(D)
+    D["tc"] = NOTES.get(D["key"])
     return D
+
+# ---------------------------------------------------------------- prose (DAT-5)
+# leads(): one plain-language paragraph per section, computed from the same data so it never drifts from the
+# tables. **x** marks a bold term (the app and the markdown both render it).
+def _and(xs):
+    xs = list(xs)
+    return "" if not xs else xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+def leads(D):
+    T = lambda c: D["A"] if c == D["a"] else D["B"]
+    A, B, P = D["A"], D["B"], {}
+    lanes = {r["lane"]: r for r in D["lanes"]}
+    s = []
+    if D["strong"]:
+        s.append(f"{A} and {B} meet most strongly in **{_and(D['strong'][:3])}**"
+                 + (f", with lighter overlap in {_and(D['strong'][3:] + D['thin'])}" if D["strong"][3:] or D["thin"] else "") + ".")
+        carry = defaultdict(list)          # who carries each top lane: A, B or both
+        for l in D["strong"][:3]:
+            wa, wb = lanes[l]["w"]
+            carry[A if wa >= 2 * wb else B if wb >= 2 * wa else None].append(l)
+        for who, ls in carry.items():
+            if who is None:
+                s.append(f"{_and(ls)} {'is' if len(ls) == 1 else 'are'} evenly shared: both trees bring real attacks.")
+                continue
+            si = 1 if who == A else 0
+            other = B if who == A else A
+            adds = uniq(dl["n"] + (f" (with {', '.join(dl['with'])})" if dl.get("with") else "")
+                        for l in ls for dl in lanes[l]["deal"][si])[:3]
+            s.append(f"{who} carries {_and(ls)}; {other} contributes "
+                     + (f"{_and(adds)} there, plus its boosts." if adds else "boosts rather than attacks there."))
+        rr_all = uniq(n for l in D["strong"][:3] for n in lanes[l]["rr"])
+        no_rr = [l for l in D["strong"][:3] if not lanes[l]["rr"]]
+        if rr_all: s.append(f"Resistance reduction for them comes from {_and(rr_all[:5])}.")
+        if no_rr: s.append(f"Nothing in either tree lowers {_and(no_rr)} resistance, so that has to come from gear or devotions.")
+    elif D["thin"]:
+        s.append(f"{A} and {B} barely share a damage type: the overlaps ({_and(D['thin'])}) are thin, with one tree "
+                 "only touching each. Builds here usually let one tree deal the damage and take defences, debuffs "
+                 "and boosts from the other, or use a conversion to move one tree's damage into the other's type.")
+    else:
+        s.append(f"{A} and {B} share no damage type at all. One tree deals the damage; the other is there for its "
+                 "defences, debuffs, boosts or pets.")
+    solo = [f"{T(c)} has {_and(D['solo'][c])}" for c in (D["a"], D["b"]) if D["solo"][c]]
+    if solo:
+        s.append(f"Outside the overlap, {_and(solo)} to itself; a build there takes only support from the other tree.")
+    P["lanes"] = " ".join(s)
+
+    s = ["Most builds press one **main attack** (used constantly) plus a handful of **cooldowns**; "
+         "modifiers upgrade a skill without taking a button."]
+    for h in D["hotbar"][:1]:
+        own = defaultdict(list)
+        for e in h["main"]: own[T(e["t"])].append(e["n"])
+        if own:
+            s.append(f"For {h['lane']}, the main-attack choices are " + "; ".join(f"{_and(v)} from {k}" for k, v in own.items()) + ".")
+        else:
+            s.append(f"Neither tree has a {h['lane']} spam attack, so the weapon's own attack or a weapon pool skill carries it.")
+    gate = defaultdict(list)                # (skill, modifier) -> lanes it opens
+    for h in D["hotbar"]:
+        for e in h["main"] + h["cd"]:
+            if e.get("only"): gate[(e["n"], e["only"])].append(h["lane"])
+    if gate:
+        s.append(" ".join(f"{n} only deals {_and(ls)} with its {m} modifier." for (n, m), ls in list(gate.items())[:3]))
+    dbs = next((g["items"] for g in D["buttons"] if g["kind"] == "Debuff buttons"), [])
+    rr_b = [x["n"] for x in dbs if x["what"].startswith("RR")]
+    if rr_b:
+        s.append(f"Of the support buttons, the ones that lower resistance ({_and(rr_b[:4])}) are usually worth a slot "
+                 "in any build, because every point of resistance removed adds to all of that type's damage.")
+    P["hotbar"] = " ".join(s)
+
+    s = []
+    tog = [x["n"] for x in D["always"] if x["kind"] == "toggle" and not x["excl"]]
+    wps = [x["n"] for x in D["always"] if x["kind"] == "WPS"]
+    procs = [x["n"] for x in D["always"] if x["kind"] == "proc"]
+    s.append("These skills work without a button, so they are where spare points go once the hotbar is set.")
+    if tog: s.append(f"Toggled auras ({_and(tog[:4])}) stay on permanently once switched on.")
+    if procs: s.append(f"Procs such as {_and(procs[:3])} fire by themselves on hits, crits or low health.")
+    if wps: s.append(f"Weapon pool skills ({_and(wps[:4])}) only fire on the default weapon attack, so they suit weapon "
+                     "builds that spam it and do nothing for a caster.")
+    ex = [x for x in D["always"] if x["excl"]]
+    if ex:
+        fit = [x["n"] for x in ex if set(x["boosts"]) & set(D["strong"])]
+        s.append(f"Only one **Exclusive** skill can run: {_and([x['n'] for x in ex])}."
+                 + (f" {_and(fit)} boost{'s' if len(fit) == 1 else ''} a shared lane, so {'it is' if len(fit) == 1 else 'they are'} the natural pick{'s' if len(fit) > 1 else ''} for a two-tree build." if fit else ""))
+    P["always"] = " ".join(s)
+
+    rows = D["debuffs"]
+    rr = [r for r in rows if r["what"].endswith("resistance")]
+    cc = uniq(r["what"] for r in rows if r["what"] in ("stun", "freeze", "knockdown", "confuse", "fear", "trap", "sleep", "petrify"))
+    soft = uniq(r["what"] for r in rows if r["what"].startswith(("-% enemy damage", "-enemy Offensive", "-enemy attack", "fumble", "projectile")))
+    s = []
+    if rr:
+        types = uniq(r["what"].replace(" resistance", "") for r in rr)
+        s.append(f"Resistance reduction (**RR**) raises every hit and tick of its type, which makes it one of the "
+                 f"strongest damage tools; this pair can lower {_and(types)} resistance.")
+    else:
+        s.append("Neither tree lowers enemy resistances; get RR from gear and devotions.")
+    if soft: s.append(f"Defensive debuffs ({_and(soft)}) make the enemy hit you less often or for less.")
+    if cc: s.append(f"Crowd control on offer: {_and(cc)}. Bosses resist most of it, so treat it as a bonus against packs.")
+    if D["rrBoth"]: s.append(f"Both trees lower {_and(D['rrBoth'])}; whether two reductions of one kind add up is not yet traced in the game code.")
+    P["debuffs"] = " ".join(s)
+
+    if D["conv"]:
+        feeds = uniq(x["n"] for x in D["conv"] if "feeds" in x["eff"])
+        drains = uniq(x["n"] for x in D["conv"] if "drains" in x["eff"])
+        whole = uniq(x["n"] for x in D["conv"] if x["scope"] == "whole build")
+        s = ["A **conversion** turns one damage type into another, so it decides which type a build stacks."]
+        if whole: s.append(f"{_and(whole)} convert{'s' if len(whole) == 1 else ''} the whole build; the rest change only one skill.")
+        if feeds: s.append(f"{_and(feeds)} push{'es' if len(feeds) == 1 else ''} damage into a shared lane.")
+        if drains: s.append(f"{_and(drains)} pull{'s' if len(drains) == 1 else ''} damage out of a shared lane: take {'it' if len(drains) == 1 else 'them'} only if the build is moving to the new type.")
+        P["conv"] = " ".join(s)
+
+    if D["petRows"]:
+        pets = [x["n"] for x in D["petRows"]]
+        if D["pets"] == "both":
+            P["pets"] = (f"Both trees summon ({len(pets)} summons). A pet build puts its points into the summons and "
+                         "anything that buffs them, and lets the pets do the damage; "
+                         + (f"pets of both trees share {_and(D['petShared'])}." if D["petShared"] else "the two trees' pets deal different types."))
+        else:
+            P["pets"] = (f"Only {T(D['pets'])} summons ({_and(pets[:4])}). In a non-pet build these still work as "
+                         "distractions and extra debuffs; a full pet build leans on this tree.")
+
+    def wtext(k):                            # "melee 2h + shield" = a two-hander OR a shield
+        opts = [o.strip() for o in k.replace("+", "/").split("/")]
+        if {"melee 1h", "melee 2h"} <= set(opts):
+            opts = ["melee"] + [o for o in opts if not o.startswith("melee")]
+        nm = {"melee": "any melee weapon", "melee 1h": "a one-handed melee weapon", "melee 2h": "a two-handed melee weapon",
+              "ranged 1h": "a pistol", "ranged 2h": "a rifle or crossbow", "shield": "a shield", "off-hand": "a caster off-hand"}
+        return " or ".join(nm.get(o, o) for o in opts)
+    s = []
+    for x in D["weapons"]:
+        if x["needs"]:
+            s.append(f"In {T(x['t'])}, " + "; ".join(f"{_and(n['skills'][:3])} need{'s' if len(n['skills']) == 1 else ''} {wtext(n['k'])}" for n in x["needs"]) + ".")
+        else:
+            s.append(f"{T(x['t'])} works with any weapon.")
+    keys = {n["k"] for x in D["weapons"] for n in x["needs"]}
+    if any(k in ("off-hand", "shield") for k in keys) and any("2h" in k and "1h" not in k and "shield" not in k for k in keys):
+        s.append("A shield or caster off-hand needs a one-handed weapon, so skills locked to two-handers and skills "
+                 "locked to an off-hand will not work in the same loadout: decide which side the build stands on.")
+    if "shield" in keys and "off-hand" in keys:
+        s.append("A shield and a caster off-hand use the same slot, so the shield skills and the off-hand skills "
+                 "exclude each other.")
+    if D["gear"].get("dual"): s.append("Items that add skill ranks to both masteries are the natural centrepieces.")
+    P["gear"] = " ".join(s)
+
+    if D["devotions"]:
+        d0 = D["devotions"][0]
+        rrd = [d["n"] for d in D["devotions"] if any(w.endswith(" RR") for w in d["why"])]
+        P["devotions"] = ("These constellations back this pair's damage types. "
+                          + (f"{_and(rrd[:3])} add{'s' if len(rrd) == 1 else ''} resistance reduction, usually worth more than one that only adds damage. " if rrd else "")
+                          + f"Check the affinity each needs (the cost to unlock it, e.g. {d0['n']}: {d0['needs'] or 'none'}) against the path you can afford.")
+    return P
+
+# ---------------------------------------------------------------- authored theorycraft (DAT-5)
+# tools/dossier_notes.json, keyed by combo key ("0105"): {overview: [para], routes: [{name, lane, core, text}],
+# watch: [line]}. Every **bold** name and every core skill must be a skill of the pair, a devotion or a gear
+# item the dossier names; check_notes() lists anything else (--strict fails on it).
+NOTES_PATH = os.path.join(HERE, "dossier_notes.json")
+NOTES = jload(NOTES_PATH) if os.path.exists(NOTES_PATH) else {}
+
+def check_notes(D):
+    known = {s["name"] for c in (D["a"], D["b"]) for s in mastery_skills(c).values()}
+    known |= {d["n"] for d in D["devotions"]} | set(DEVOTION_NAMES) | {D["A"], D["B"], D["name"]}
+    G = D["gear"]
+    for k in ("dual", "rr"):
+        for x in G.get(k, []): known |= set(x["items"])
+    for k in ("into", "between", "out"):
+        known |= {re.sub(r" \(.*", "", x) for x in G.get(k, [])}
+    tc, bad = D.get("tc") or {}, []
+    texts = tc.get("overview", []) + tc.get("watch", []) + [r.get("text", "") for r in tc.get("routes", [])]
+    for t in texts:
+        bad += [n for n in re.findall(r"\*\*(.+?)\*\*", t) if n not in known]
+    for r in tc.get("routes", []):
+        bad += [n for n in r.get("core", []) if n not in known]
+    return sorted(set(bad))
+
+DEVOTION_NAMES = [d["name"] for e in ME["edges"] for d in e.get("devotions", [])]
 
 # ---------------------------------------------------------------- markdown view of the same data
 def to_md(D):
@@ -504,7 +681,19 @@ def to_md(D):
           "The game allows one: *\"Only one Exclusive Skill can be active at any one time.\"*")
     if D["pets"] == "both": w("- **Both trees summon pets** - a pet build is possible (see Pets).")
     elif D["pets"]: w(f"- **Pets come from {T(D['pets'])} only.**")
+    tc = D.get("tc")
+    if tc:
+        w("\n## Strategy\n")
+        for p in tc.get("overview", []): w(p + "\n")
+        for r in tc.get("routes", []):
+            w(f"**{r['name']}** ({r['lane']}; core: {', '.join(r['core'])}). {r['text']}\n")
+        if tc.get("watch"):
+            w("**Watch out for**\n")
+            for x in tc["watch"]: w(f"- {x}")
+    P = D["lead"]
+    lead = lambda k: w(f"*{P[k]}*\n") if P.get(k) else None
     w("\n## 1. Damage lanes both trees feed\n")
+    lead("lanes")
     if D["lanes"]:
         w(f"| Lane | Weight {D['A'][:4]}/{D['B'][:4]} | {D['A']} deals | {D['B']} deals | Boosts (both) | RR (both) |")
         w("|---|---|---|---|---|---|")
@@ -512,6 +701,7 @@ def to_md(D):
             w(f"| **{r['lane']}** | {r['w'][0]:g} / {r['w'][1]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
               f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     w("\n## 2. The hotbar - the few buttons you press\n")
+    lead("hotbar")
     def fl(e):
         mods = f" + {', '.join(e['mods'])}" if e["mods"] else ""
         cd = f", cooldown {secs(e['cd'])}" if e["cd"] else ""
@@ -528,12 +718,14 @@ def to_md(D):
             w(f"- {x['n']} *({T(x['t'])}, cooldown {secs(x['cd'])})*" + (f" - {x['what']}" if x["what"] else ""))
         w("")
     w("## 3. Always-on layer - no button needed\n")
+    lead("always")
     w("| Skill | Tree | Kind | Deals | Boosts | RR / debuffs |")
     w("|---|---|---|---|---|---|")
     for x in D["always"]:
         w(f"| {x['n']}{' (on ' + x['on'] + ')' if x['on'] else ''} | {T(x['t'])} | {x['kind']}"
           f"{' - **exclusive**' if x['excl'] else ''} | {', '.join(x['deals']) or '-'} | {', '.join(x['boosts']) or '-'} | {x['eff'] or '-'} |")
     w("\n## 4. Debuffs on the enemy\n")
+    lead("debuffs")
     if D["debuffs"]:
         w("| Debuff | Top rank | Source | Tree | How |")
         w("|---|---|---|---|---|")
@@ -543,11 +735,13 @@ def to_md(D):
             w(f"\nBoth trees lower: {', '.join(D['rrBoth'])}. (How same-type reductions stack is not yet traced in the "
               "game code; until it is, treat two sources of one type as possibly overlapping.)")
     w("\n## 5. Conversions - what reshapes the lanes\n")
+    lead("conv")
     for x in D["conv"]:
         w(f"- **{x['n']}** ({T(x['t'])}): {x['pct']:g}% {x['from']} to {x['to']}, {x['scope']} - {x['eff']}")
     if not D["conv"]: w("No conversions in either tree.")
     if D["petRows"]:
         w("\n## 6. Pets\n")
+        lead("pets")
         w("| Summon | Tree | Pet damage | Pet RR / debuffs | Pet modifiers |")
         w("|---|---|---|---|---|")
         for x in D["petRows"]:
@@ -555,6 +749,7 @@ def to_md(D):
         if D["petShared"] is not None:
             w(f"\nShared pet lanes: {', '.join(D['petShared']) or 'none'}.")
     w("\n## 7. Weapons and gear\n")
+    lead("gear")
     w("**Weapon needs** (skills that only work with certain weapons; everything else works with any):\n")
     for x in D["weapons"]:
         for n in x["needs"]: w(f"- {T(x['t'])}: {n['k']} - {', '.join(n['skills'])}")
@@ -579,6 +774,7 @@ def to_md(D):
             if G[k]: w(f"**{lbl}:** {'; '.join(G[k])}\n")
     if D["devotions"]:
         w("## 8. Devotions that back the lanes\n")
+        lead("devotions")
         for d in D["devotions"]:
             w(f"- **{d['n']}** (needs {d['needs'] or 'nothing'}): {', '.join(d['why'])}")
         w("")
@@ -605,20 +801,29 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dump")
     ap.add_argument("--only")
+    ap.add_argument("--strict", action="store_true", help="fail on a theorycraft name not in the game data")
     a = ap.parse_args()
     if a.dump:
         dump(a.dump); sys.exit()
     os.makedirs(OUT, exist_ok=True)
-    allD = {}
+    allD, unknown = {}, []
     for x, y in itertools.combinations(MASTERY_IDS, 2):
         if a.only and combo_name(x, y).lower() != a.only.lower():
             continue
         D = build(x, y)
         allD[D["key"]] = D
+        bad = check_notes(D)
+        if bad:
+            unknown.append(f"{D['name']}: {', '.join(bad)}")
         with open(os.path.join(OUT, slug(D["name"]) + ".md"), "w", encoding="utf-8", newline="\n") as f:
             f.write(to_md(D))
     if not a.only:   # the app's copy: every combo plus the per-mastery source list
         js = json.dumps({"combos": allD, "records": records()}, separators=(",", ":"), ensure_ascii=False)
         with open(os.path.join(APP, "dossiers.js"), "w", encoding="utf-8", newline="\n") as f:
             f.write(f"window.GD_DOSSIERS = {js};\n")
-    print(f"wrote {len(allD)} dossier(s) to {OUT}" + ("" if a.only else " and dossiers.js"))
+    print(f"wrote {len(allD)} dossier(s) to {OUT}" + ("" if a.only else " and dossiers.js")
+          + f"; theorycraft for {sum(1 for D in allD.values() if D['tc'])}")
+    for u in unknown:
+        print("  theorycraft names not in the game data -", u)
+    if unknown and a.strict:
+        sys.exit(1)

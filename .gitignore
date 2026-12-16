@@ -36,3 +36,6 @@ docs/
 
 # Side history of the local-only files above (tools/ctx/localgit.py side); never pushed
 /.localhist/
+
+# drafted theorycraft parts before tools/merge_dossier_notes.py folds them in
+tools/_notes/
