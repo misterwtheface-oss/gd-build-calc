@@ -164,6 +164,8 @@ only (no data/pipeline change):
 - Analytics beacon in `index.html` is ACTIVE (enabled at public release; shared github.io token).
 
 ## Session log
+- 2026-12-15 [gd.app] C4: DAT-1 character sheet (attribute points; attributes feed health/energy/OA/DA per the game code; % bonuses, region-weighted armour, max-resist caps; sheet-only skills; skill/devotion resists now counted) built and deployed; `_gd_extract/tools/read_gdc.py` save reader; DAT-3 synergy-graph step 2 approved (D-011); flow.py time budget fixed.
+  Open after this session: in-game check of Pride (health 394 vs 422, Health %, OA/DA base, belt armour); next session writes one dossier per combination class (DAT-4, PLAN C4b) on the DAT-3 links.
 - 2026-09-14: Scaffolded the project via build-calc-planner. Wrote `build-data.mjs` (extract → lean
   `window.GD_DATA`, damage-type trait derivation, difficulty penalties, icon copy, hygiene), adapted
   the skeleton (GD palette: dark iron + gold + blood-red; rarity colours; paperdoll; mastery picker;
