@@ -164,6 +164,7 @@ only (no data/pipeline change):
 - Analytics beacon in `index.html` is ACTIVE (enabled at public release; shared github.io token).
 
 ## Session log
+- 2026-12-15 [gd.app] DAT-4 combo guides. What changed and why: user asked for a dossier per combination class (shared damage lanes, hotbar picks, always-on skills, debuffs, conversions, pets, gear, devotions), then for them in the app; `tools/combo_dossiers.py` builds all 45 from the skill records and the class panel opens them.  Open after this session: user call on keeping the guide visible before it is rebased on DAT-3 code-cited links; same-type resistance-reduction stacking untraced.
 - 2026-12-15 [gd.app] C4: DAT-1 character sheet (attribute points; attributes feed health/energy/OA/DA per the game code; % bonuses, region-weighted armour, max-resist caps; sheet-only skills; skill/devotion resists now counted) built and deployed; `_gd_extract/tools/read_gdc.py` save reader; DAT-3 synergy-graph step 2 approved (D-011); flow.py time budget fixed.
   Open after this session: in-game check of Pride (health 394 vs 422, Health %, OA/DA base, belt armour); next session writes one dossier per combination class (DAT-4, PLAN C4b) on the DAT-3 links.
 - 2026-09-14: Scaffolded the project via build-calc-planner. Wrote `build-data.mjs` (extract → lean
