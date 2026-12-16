@@ -22,6 +22,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 
+// the game-UI kit first (gd-ui.css, fonts, frames, data/affinities.json); it fails the build on any unresolved piece
+execFileSync("python", [path.join("tools", "build_ui.py")], { stdio: "inherit" });
+
 const ACRONYM = "GD";
 const EXTRACT = path.resolve("..", "_gd_extract");
 const TABLES = path.join(EXTRACT, "data", "tables");
@@ -474,13 +477,13 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
 // so each star is a clickable hit-target with real allocation semantics.
 const dvSrc = uiLayout.devotion;
 const starPos = dvSrc.starPos || {};
-const AFFINITIES = [
-  { name: "Chaos",      color: "#c0392b" },
-  { name: "Eldritch",   color: "#27ae60" },
-  { name: "Order",      color: "#2f7fd1" },
-  { name: "Ascendant",  color: "#e6c437" },
-  { name: "Primordial", color: "#8e5bd0" },
-];
+// affinity colour + icon from the game (tools/build_ui.py: style_nooutline_devotionaffinity0N, tagDevotionAffinity0N,
+// ui/skills/devotion/devotion_affinity0N), in the game's 01..05 order
+const AFFINITIES = Object.entries(readJSON(path.join("data", "affinities.json"))).map(([name, a]) => {
+  const icon = a.icon.replace(/^assets\//, "");
+  copied.add(icon);
+  return { name, color: a.color, icon };
+});
 function starGrants(grants) {
   const stats = [];
   let power = false;
@@ -591,7 +594,9 @@ const onDisk = [];
     if (e.isDirectory()) walk(p); else onDisk.push(path.relative(ASSETS_DIR, p).split(path.sep).join("/"));
   }
 })(ASSETS_DIR);
-const stale = onDisk.filter((rel) => !copied.has(rel));
+// the UI kit's files (tools/build_ui.py, provenance in data/provenance.json) are shipped by that step
+const kit = Object.keys(readJSON(path.join("data", "provenance.json"))).map((p) => p.replace(/^assets\//, ""));
+const stale = onDisk.filter((rel) => !copied.has(rel) && !kit.includes(rel));
 if (stale.length) warnings.push(`${stale.length} file(s) in assets/ not used by this build (e.g. ${stale[0]}); delete them`);
 if (errors.length || (STRICT && warnings.length)) {
   [...errors, ...(STRICT ? warnings : [])].forEach((e) => console.log(`    ${e}`));
@@ -599,7 +604,8 @@ if (errors.length || (STRICT && warnings.length)) {
 }
 fs.writeFileSync(OUT, `window.${ACRONYM}_DATA = ${JSON.stringify(stamped)};\n`);
 // service-worker precache list: the exact ?v= URLs the app requests, versioned by their hashes
-const precache = [...versioned.values()].sort().map((u) => `assets/${u}`);
+const kitVersioned = kit.filter((rel) => !copied.has(rel)).map((rel) => `${rel}?v=${verOf(rel)}`);
+const precache = [...versioned.values(), ...kitVersioned].sort().map((u) => `assets/${u}`);
 const listVersion = crypto.createHash("md5").update(precache.join("\n")).digest("hex").slice(0, 8);
 fs.writeFileSync("precache-list.json", JSON.stringify({ version: listVersion, assets: precache }) + "\n");
 console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${iconCount} icons; precache-list.json (${precache.length}).`);

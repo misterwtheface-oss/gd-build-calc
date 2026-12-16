@@ -445,7 +445,8 @@
     const prevMain = app.querySelector(".planning-main");
     const prevScroll = prevMain ? prevMain.scrollTop : 0;
     const totals = totalsTableHTML();
-    const diffBtns = DIFFICULTIES.map((d) => `<button class="diff-btn ${state.difficulty === d ? "on" : ""}" data-action="set-diff" data-diff="${d}">${d}</button>`).join("");
+    const diffSel = `<select class="diff-select" data-role="difficulty" aria-label="Difficulty">${DIFFICULTIES.map((d) =>
+      `<option value="${d}" ${state.difficulty === d ? "selected" : ""}>${d}</option>`).join("")}</select>`;
     app.innerHTML = `
       <header class="app-header">
         <h1>Grim Dawn <span>Build Calculator</span></h1>
@@ -458,7 +459,7 @@
         ${classPanelHTML()}
         <section class="paperdoll">${renderPaperdoll()}</section>
         ${totals ? `<section class="totals">
-          <div class="totals-head"><h2>Totals</h2><div class="diff-switch">${diffBtns}</div></div>
+          <div class="totals-head"><h2>Totals</h2>${diffSel}</div>
           ${totals}
         </section>` : ""}
         ${xrefMatrixHTML()}
@@ -888,7 +889,7 @@
     panel.querySelector(".devo-stars").innerHTML = stars.join("");
     // affinity bar
     panel.querySelector(".devo-affbar").innerHTML = (DV.affinities || []).map((a) =>
-      `<span class="aff-chip" style="--aff:${esc(a.color)}"><i></i>${esc(a.name)} <b>${aff[a.name] || 0}</b></span>`).join("")
+      `<span class="aff-chip" style="--aff:${esc(a.color)};--aff-icon:url('assets/${esc(a.icon)}')"><i></i>${esc(a.name)} <b>${aff[a.name] || 0}</b></span>`).join("")
       + `<span class="devo-count ${devoUsed() > (DV.maxPoints || 55) ? "over" : ""}">${devoUsed()} / ${DV.maxPoints || 55}</span>`;
     // info panel (scroll kept, rule A-no-scroll-reset)
     const info = panel.querySelector(".devo-info"), keep = info.scrollTop;
@@ -1193,7 +1194,6 @@
       case "skills": openSkillTree(); break;
       case "devotion": openDevotion(); break;
       case "share": shareBuild(); break;
-      case "set-diff": state.difficulty = el.dataset.diff; persist(); renderApp(); break;
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, skills, devotion)?")) break;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
@@ -1204,6 +1204,7 @@
     }
   }
   function onAppInput(e) {
+    if (e.target.dataset.role === "difficulty") { state.difficulty = e.target.value; persist(); renderApp(); return; }
     if (!e.target.classList.contains("cp-level-input")) return;
     const v = clamp(parseInt(e.target.value, 10) || 1, 1, PROG.maxLevel);
     state.level = v; legalizeSkills();

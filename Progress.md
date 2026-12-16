@@ -5,6 +5,12 @@
 `misterwtheface-oss/gd-build-calc` (public, `main`, GitHub Pages from root). Cloudflare Web
 Analytics beacon active (shared github.io token). Verified serving 200 (html/js/css/icons).
 
+**Game-UI pass (2026-12-15, LIVE).** `tools/build_ui.py` ships the game's ui/generic frames and buttons, close /
+stepper / arrow bitmaps, Linux Biolinum + Jura (OFL originals of the game's UI and number faces) and generates
+`gd-ui.css`: colour tokens from the game's text-style records by gameengine.dbr role (extract
+`tools/build_ui_styles.py` → `data/tables/ui_styles.json`), affinity colours + icons (3 were wrong before). Survey and
+deviations in DESIGN.md (private). Difficulty is now a drop-down.
+
 **House-rules refactor (2026-12-15, LIVE).** Review vs the house app rules; plan and requirement IDs now in the
 private PRD/PLAN/DECISIONS (git-ignored, `.localhist/`). Built: `?v=` stamps on every script/style/image (data build +
 pre-commit hook), `sw.js` offline (pwa_check pass), layer-aware Back, verb labels, explainer text removed, item picker

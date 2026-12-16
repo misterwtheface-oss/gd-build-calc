@@ -1,0 +1,22 @@
+{
+ "Ascendant": {
+  "color": "#b266ff",
+  "icon": "assets/ui/kit/affinity01.webp"
+ },
+ "Chaos": {
+  "color": "#eb4c4c",
+  "icon": "assets/ui/kit/affinity02.webp"
+ },
+ "Eldritch": {
+  "color": "#8fe65e",
+  "icon": "assets/ui/kit/affinity03.webp"
+ },
+ "Order": {
+  "color": "#f0cc7a",
+  "icon": "assets/ui/kit/affinity04.webp"
+ },
+ "Primordial": {
+  "color": "#5787f7",
+  "icon": "assets/ui/kit/affinity05.webp"
+ }
+}
