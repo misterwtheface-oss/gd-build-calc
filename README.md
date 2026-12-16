@@ -26,6 +26,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
 - Guardrails resolve every trait reference and assert every icon exists on disk; the build
   **refuses to write `data.js`** on any error. Run `node build-data.mjs --strict` before a release.
 
+- **Combo guides (DAT-4):** after `data.js`, the build runs `tools/combo_dossiers.py`, which writes
+  `dossiers.js` (`window.GD_DOSSIERS`: one dossier per mastery pair + each tree's skill records) for the in-app
+  guide, and a markdown copy per combo to `docs/dossiers/<combo>.md` (private, git-ignored). `--only <Combo>` writes
+  one; `--dump <mastery id>` prints how each skill of a tree is classified.
+
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 
 ## What it does (P0)
