@@ -717,7 +717,7 @@
     for (let i = 0; i < 2; i++) {
       const cid = state.masteries[i];
       if (cid) slots.push(`<button class="st-tab ${cid === state.skill.cid ? "on" : ""}" data-action="st-class" data-cid="${esc(cid)}">
-          ${esc(ST.classes[cid]?.name)} <span class="st-tab-lvl">${masteryLevel(cid)}</span>
+          <span class="st-tab-name">${esc(ST.classes[cid]?.name)}</span> <span class="st-tab-lvl">${masteryLevel(cid)}</span>
           <span class="st-tab-x" data-action="st-remove" data-cid="${esc(cid)}" role="button" aria-label="Remove ${esc(ST.classes[cid]?.name)}" title="Remove mastery">✕</span></button>`);
       else slots.push(`<button class="st-tab add ${state.skill.cid === "__pick__" + i ? "on" : ""}" data-action="st-pick" data-slot="${i}">＋ Add Mastery</button>`);
     }

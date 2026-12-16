@@ -670,10 +670,14 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .tip-note { color: var(--gd-effect-heading); }
 
 /* tabs (mastery slots) use the button art; the pressed state marks the open one */
-.st-tab { font-size: .82rem; gap: .35rem; }
+/* one fixed box for every mastery slot (fits the longest name, Demolitionist): content pulled
+   ~10px into the end caps (clear of their ornament at mid-height), the x pinned right */
+.st-tab { font-size: .82rem; gap: .3rem; width: 11rem; min-width: 0; justify-content: flex-start; }
+.st-tab-name { margin-left: -10px; }
+.st-tab.add { justify-content: center; }
 .st-tab.add { color: var(--gd-button-dim); border-style: solid; }
 .st-tab-lvl { background: none; color: var(--gd-number); }
-.st-tab-x { color: var(--gd-button-dim); } .st-tab-x:hover { color: var(--gd-text); background: none; border-color: transparent; }
+.st-tab-x { margin-left: auto !important; margin-right: -10px; color: var(--gd-button-dim); } .st-tab-x:hover { color: var(--gd-text); background: none; border-color: transparent; }
 .st-points { color: var(--gd-button-dim); } .st-points b { color: var(--gd-number); }
 .mb-seg, .mb-seg:hover { background: #000; border: 1px solid color-mix(in srgb, var(--gd-subtitle) 60%, transparent); border-image: none;
   border-radius: 0; height: 12px; min-width: 0; padding: 0; }
