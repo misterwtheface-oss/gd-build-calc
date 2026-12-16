@@ -28,7 +28,9 @@
   const STORAGE_KEY = "gdbc.build";
   // Feature toggles (rule A-feature-toggle). synergy: the shared damage-type edges are guessed from field
   // names, not proven from game data (A-tags-from-code); hidden until rebuilt through the synergy-graph skill.
-  const FEATURES = { synergy: false };
+  // dossier: the per-combination guide (DAT-4), generated into dossiers.js by tools/combo_dossiers.py.
+  const FEATURES = { synergy: false, dossier: true };
+  const DOSS = window.GD_DOSSIERS || { combos: {}, records: {} };
 
   const byId = new Map((DATA.items || []).map((it) => [it.id, it]));
   const traitById = new Map((DATA.traits || []).map((t) => [t.id, t]));
@@ -524,6 +526,7 @@
           <span class="cpb-count ${devUsedN > devAvail ? "over" : ""}">${devUsedN} / ${devAvail}</span>
         </button>
       </div>
+      ${FEATURES.dossier && dossierFor() ? `<button class="cp-guide" data-action="dossier">Read the ${esc(comboName())} guide</button>` : ""}
       ${attrPanelHTML()}
     </section>`;
   }
@@ -1291,6 +1294,122 @@
     root.classList.add("hidden"); root.setAttribute("aria-hidden", "true"); root.innerHTML = "";
   }
 
+  // ══ COMBO GUIDE (DAT-4) ═══════════════════════════════════════════════════════
+  // One dossier per mastery pair: where the two trees overlap as a build. Data and wording come from
+  // tools/combo_dossiers.py (same source as docs/dossiers/*.md); this only lays it out for a phone.
+  function dossierFor() {
+    if (state.masteries.length !== 2) return null;
+    return DOSS.combos[state.masteries.slice().sort().join("")] || null;
+  }
+  // magnitude bar (A-magnitude-bars): v as a share of the largest value of the same field among shown entries
+  function magBarHTML(v, max) {
+    const pct = max > 0 ? Math.round((v / max) * 100) : 0;
+    return `<span class="mag"><i style="width:${pct}%"></i></span>`;
+  }
+  function dossierHTML(D) {
+    const T = (c) => esc(c === D.a ? D.A : D.B);
+    const sk = (n) => `<span class="dz-skill">${esc(n)}</span>`;
+    const none = `<span class="muted">none</span>`;
+    const list = (xs) => (xs.length ? xs.map(sk).join(", ") : none);
+    const secs = (v) => (v ? `${v}s` : "none");
+    const fam = (e) => `${sk(e.n)}${e.mods.length ? ` <span class="muted">+ ${e.mods.map(esc).join(", ")}</span>` : ""}`
+      + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}</span>`
+      + (e.only ? ` <span class="dz-note">only with ${esc(e.only)}</span>` : "");
+    const dealt = (x) => sk(x.n) + (x.with ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "");
+    const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
+    const out = [];
+    out.push(`<details class="dz-how"><summary>How to read this</summary>
+      <p>A <b>lane</b> is one damage type: its hit and its damage over time together. <b>Deals</b> lists skills, with
+      their modifiers, that put out that type; <b>boosts</b> are always-on or buff skills that raise it for everything;
+      <b>RR</b> skills lower the enemy's resistance to it. The <b>bars</b> weigh each tree's stake in a lane (a skill
+      that deals it counts 1, a boost counts half); a lopsided pair means one tree carries the lane.</p>
+      <p>The <b>hotbar</b> is the few buttons you press: one main attack plus some cooldowns. Modifiers ride on their
+      base skill and cost no slot. <b>Always-on</b> skills need no button: passives, toggled auras, procs and weapon
+      pool skills (<b>WPS</b>, which fire on your default attack). Values are at each skill's top manual rank.</p>
+      <p>Only one <b>Exclusive</b> skill can be active at any one time (the game's rule). How two reductions of the
+      same resistance stack is not yet traced in the game code.</p></details>`);
+    // in short
+    const short = [];
+    if (D.strong.length) short.push(`<li><b>Shared lanes:</b> ${D.strong.map(esc).join(", ")}</li>`);
+    if (D.thin.length) short.push(`<li><b>Thin overlaps:</b> ${D.thin.map(esc).join(", ")}</li>`);
+    if (!D.strong.length && !D.thin.length) short.push(`<li><b>No shared lane:</b> the pair works through debuffs, conversions or pets</li>`);
+    for (const c of [D.a, D.b]) if (D.solo[c].length) short.push(`<li><b>${T(c)} alone:</b> ${D.solo[c].map(esc).join(", ")}</li>`);
+    if (D.exclusive.length) short.push(`<li><b>Exclusive, pick one:</b> ${D.exclusive.map((x) => `${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`).join(", ")}</li>`);
+    if (D.pets) short.push(`<li><b>Pets:</b> ${D.pets === "both" ? "both trees" : `${T(D.pets)} only`}</li>`);
+    out.push(`<ul class="dz-short">${short.join("")}</ul>`);
+    // lanes
+    if (D.lanes.length) {
+      const maxA = Math.max(...D.lanes.map((r) => r.w[0])), maxB = Math.max(...D.lanes.map((r) => r.w[1]));
+      out.push(`<h3>Shared damage lanes</h3>`);
+      for (const r of D.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div>
+        <div class="dz-w"><span>${T(D.a)}</span>${magBarHTML(r.w[0], maxA)}<span>${T(D.b)}</span>${magBarHTML(r.w[1], maxB)}</div>
+        <dl class="dz-dl">
+          <dt>${T(D.a)} deals</dt><dd>${r.deal[0].length ? r.deal[0].map(dealt).join(", ") : none}</dd>
+          <dt>${T(D.b)} deals</dt><dd>${r.deal[1].length ? r.deal[1].map(dealt).join(", ") : none}</dd>
+          <dt>Boosts</dt><dd>${list(r.boost)}</dd>
+          <dt>RR</dt><dd>${list(r.rr)}</dd>
+        </dl></div>`);
+    }
+    // hotbar
+    out.push(`<h3>Hotbar</h3>`);
+    for (const h of D.hotbar) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(h.lane)}</div><dl class="dz-dl">
+      <dt>Main attack</dt><dd>${h.main.length ? h.main.map(fam).join("<br>") : `<span class="muted">none: a weapon or WPS carries it</span>`}</dd>
+      ${h.cd.length ? `<dt>Cooldowns</dt><dd>${h.cd.map(fam).join("<br>")}</dd>` : ""}</dl></div>`);
+    for (const g of D.buttons) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(g.kind)}</div><ul class="dz-rows">${g.items.map((x) =>
+      row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${secs(x.cd)}</span>`, esc(x.what))).join("")}</ul></div>`);
+    // always-on
+    if (D.always.length) out.push(`<h3>Always-on</h3><ul class="dz-rows">${D.always.map((x) =>
+      row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${esc(x.kind)}${x.on ? ` on ${esc(x.on)}` : ""}</span>${x.excl ? ` <span class="dz-excl">Exclusive</span>` : ""}`,
+        [x.deals.length && `deals ${x.deals.join(", ")}`, x.boosts.length && `boosts ${x.boosts.join(", ")}`, x.eff]
+          .filter(Boolean).map(esc).join(" · "))).join("")}</ul>`);
+    // debuffs
+    if (D.debuffs.length) {
+      out.push(`<h3>Enemy debuffs</h3><ul class="dz-rows">${D.debuffs.map((r) =>
+        row(`<span class="dz-what">${esc(r.what)}</span> <span class="dz-val">${esc(r.val)}</span>`,
+          `${esc(r.n)}${r.via ? ` via ${esc(r.via)}` : ""} · ${T(r.t)} · ${esc(r.how)}`)).join("")}</ul>`);
+      if (D.rrBoth.length) out.push(`<p class="dz-sub">Both trees lower: ${D.rrBoth.map(esc).join(", ")}</p>`);
+    }
+    // conversions
+    if (D.conv.length) out.push(`<h3>Conversions</h3><ul class="dz-rows">${D.conv.map((x) =>
+      row(`${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`,
+        `${x.pct}% ${esc(x.from)} to ${esc(x.to)}, ${esc(x.scope)} · ${esc(x.eff)}`)).join("")}</ul>`);
+    // pets
+    if (D.petRows.length) {
+      out.push(`<h3>Pets</h3><ul class="dz-rows">${D.petRows.map((x) =>
+        row(`${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`,
+          [x.lanes.join(", "), x.eff, x.mods.length && `modifiers: ${x.mods.join(", ")}`].filter(Boolean).map(esc).join(" · "))).join("")}</ul>`);
+      if (D.petShared) out.push(`<p class="dz-sub">Shared pet lanes: ${D.petShared.length ? D.petShared.map(esc).join(", ") : "none"}</p>`);
+    }
+    // weapons and gear
+    const G = D.gear || {};
+    const dd = (t, body) => `<dt>${t}</dt><dd>${body}</dd>`;
+    const gear = D.weapons.map((x) => dd(`${T(x.t)} needs`, x.needs.length
+      ? x.needs.map((n) => `${esc(n.k)}: ${n.skills.map(esc).join(", ")}`).join("<br>") : "any weapon"));
+    if (G.chase) {
+      gear.push(dd("Stats to chase", G.chase.map((x) =>
+        `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}`).join("<br>")));
+      gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${d.items.map(esc).join(", ")}`).join("<br>") : "none"));
+      if (G.rr.length) gear.push(dd("RR on gear", G.rr.map((x) => `${esc(x.type)}: ${x.items.map(esc).join(", ")}`).join("<br>")));
+      if (G.into.length) gear.push(dd("Converts into a lane", G.into.map(esc).join("<br>")));
+      if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(esc).join("<br>")));
+      if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(esc).join("<br>")));
+    }
+    out.push(`<h3>Weapons and gear</h3><dl class="dz-dl">${gear.join("")}</dl>`);
+    // devotions
+    if (D.devotions.length) out.push(`<h3>Devotions</h3><ul class="dz-rows">${D.devotions.map((d) =>
+      row(`<span class="dz-what">${esc(d.n)}</span>${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
+        d.why.map(esc).join(", "))).join("")}</ul>`);
+    // sources: every skill of both trees with its game record
+    const src = [D.a, D.b].flatMap((c) => (DOSS.records[c] || []).map(([n, role, rec]) =>
+      row(`${esc(n)} <span class="dz-tag">${T(c)} · ${esc(role)}</span>`, `<span class="dz-rec">${esc(rec)}</span>`)));
+    out.push(`<details class="dz-how"><summary>Sources</summary><ul class="dz-rows">${src.join("")}</ul></details>`);
+    return `<div class="dossier">${out.join("")}</div>`;
+  }
+  function openDossier() {
+    const D = dossierFor();
+    if (D) renderDetail(`${esc(D.name)} guide`, dossierHTML(D));
+  }
+
   // ══ EVENT DELEGATION ══════════════════════════════════════════════════════════
   function onAppClick(e) {
     const el = e.target.closest("[data-action]");
@@ -1299,6 +1418,7 @@
       case "open-slot": openOverlay(el.dataset.slot); break;
       case "skills": openSkillTree(); break;
       case "devotion": openDevotion(); break;
+      case "dossier": openDossier(); break;
       case "share": shareBuild(); break;
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
