@@ -5,6 +5,12 @@
 `misterwtheface-oss/gd-build-calc` (public, `main`, GitHub Pages from root). Cloudflare Web
 Analytics beacon active (shared github.io token). Verified serving 200 (html/js/css/icons).
 
+**C3 close-out (2026-12-15, LIVE).** Installable: icons from the game's own program icon (`_gd_extract/tools/
+extract_exe_icon.py` → `build_ui.py` → `tools/app/pwa.py`), manifest + theme colour; pwa_check pass. Painted art (24
+class/skill/paperdoll images) ships as lossy WebP via Shipper (`data/painted.json` maps source → WebP for the data
+build): 14.4 MB → 2.3 MB. Class-select sheet now fills the window at 600–900 px. DQ-3: no per-type damage colours in
+the game.
+
 **Game-UI pass (2026-12-15, LIVE).** `tools/build_ui.py` ships the game's ui/generic frames and buttons, close /
 stepper / arrow bitmaps, Linux Biolinum + Jura (OFL originals of the game's UI and number faces) and generates
 `gd-ui.css`: colour tokens from the game's text-style records by gameengine.dbr role (extract

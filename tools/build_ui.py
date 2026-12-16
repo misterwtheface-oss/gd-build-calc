@@ -149,6 +149,19 @@ FONTS = {
 S.copy("vendor/fonts/OFL-Biolinum.txt", "fonts")
 S.copy("vendor/fonts/OFL-Jura.txt", "fonts")
 
+# ── painted art: full-colour illustrations and backdrops (not pixel UI), shipped as lossy WebP. The data build swaps
+# each source path for its WebP via data/painted.json (rule A-cache-bust stamps it there).
+PAINTED = ["ui/character/paperdoll_bg.png", "ui/skills/skills_classbackgroundimage.png",
+           "ui/skills/skills_classwindowbackgroundimage.png",
+           "ui/skills/classselection/skills_classselectionbackgroundimage.png"]
+PAINTED += [f"ui/skills/classselection/skills_classselectedimage{n:02d}.png" for n in range(1, 11)]
+PAINTED += [f"ui/skills/skillallocation/skills_classimage{n:02d}.png" for n in range(1, 11)]
+painted = {}
+for rel in PAINTED:
+    out = S.ship("assets/" + rel, "ui/art", os.path.splitext(os.path.basename(rel))[0], quality=86)
+    if out:
+        painted[rel] = out[len("assets/"):]
+
 if errors:
     print("build_ui FAILED:\n  " + "\n  ".join(errors))
     sys.exit(1)
@@ -173,5 +186,15 @@ with open(os.path.join(APP, "gd-ui.css"), "w", encoding="utf-8", newline="\n") a
 # affinity table for the data build (name -> game colour + icon path)
 with open(os.path.join(APP, "data", "affinities.json"), "w", encoding="utf-8", newline="\n") as f:
     json.dump({n: {"color": a["color"], "icon": a["icon"]} for n, a in AFFINITY.items()}, f, indent=1)
+with open(os.path.join(APP, "data", "painted.json"), "w", encoding="utf-8", newline="\n") as f:
+    json.dump(painted, f, indent=1)
+# install icons (OPS-4): the game's own program icon (extract tools/extract_exe_icon.py) on the app background
+from pwa import write_install  # noqa: E402
+ICON = "assets/ui/app/gd_icon.png"
+for fn in write_install(APP, os.path.join(EXTRACT, ICON), {
+        "name": "Grim Dawn Build Calculator", "short_name": "GD Build Calc",
+        "description": "Plan a Grim Dawn build: masteries, skills, devotion and gear, with live totals.",
+        "background_color": "#08080a", "theme_color": "#08080a"}, field=(8, 8, 10)):
+    S.prov["assets/app/" + fn] = ICON
 S.write_provenance()
-print(f"gd-ui.css: {len(TOKENS)} colour tokens, {len(TEX)} textures, {len(FONTS)} fonts, {len(AFFINITY)} affinities")
+print(f"gd-ui.css: {len(TOKENS)} colour tokens, {len(TEX)} textures, {len(FONTS)} fonts, {len(AFFINITY)} affinities, {len(painted)} painted")

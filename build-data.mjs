@@ -152,8 +152,11 @@ for (const [field, group] of STAT_META) {
 
 // ── icon copy (only what ships) ────────────────────────────────────────────
 const copied = new Set();
+// painted art (illustrations, backdrops) is shipped as lossy WebP by tools/build_ui.py; use that file instead
+const painted = readJSON(path.join("data", "painted.json"));
 function copyIcon(srcRel) {
   // srcRel is relative to the extract's assets/ (e.g. "items/c003_omen01.png")
+  if (painted[srcRel]) { copied.add(painted[srcRel]); return painted[srcRel]; }
   const dst = path.join(ASSETS_DIR, srcRel);
   if (copied.has(srcRel)) return srcRel;
   const src = path.join(EXTRACT_ASSETS, srcRel);

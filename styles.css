@@ -545,7 +545,7 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
     justify-content: center; align-items: center; height: 100%; position: relative;
     /* min-width:0 + overflow break the flex min-content chain that let the art's
        intrinsic width inflate the whole panel past 100vw */
-    min-width: 0; max-width: 100vw; overflow: hidden;
+    width: 100%; min-width: 0; max-width: 100vw; overflow: hidden;
     background: #000 !important; background-image: none !important; }
   /* step 1 — centered button list; stays visible (dimmed) behind the info sheet */
   .st-select-list { width: 100%; align-items: center; justify-content: center;
