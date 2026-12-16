@@ -18,3 +18,21 @@ assets/_full_export/
 
 # NOTE: data.js IS committed on purpose — GitHub Pages serves it directly.
 # assets/ (the copied item sprites + paperdoll art) IS committed — the SPA loads it.
+.review/
+
+# Intent / planning docs are private (G-private-data, DECISIONS D-006): history lives in .localhist/
+# (python ../tools/ctx/localgit.py side .), never in this public repo.
+CLAUDE.md
+PRD.md
+DECISIONS.md
+PLAN.md
+SPEC.md
+PRODUCT.md
+DESIGN.md
+SPEC_PLAN.md
+WIKI_CONTEXT.md
+docs/
+.localhist/
+
+# Side history of the local-only files above (tools/ctx/localgit.py side); never pushed
+/.localhist/

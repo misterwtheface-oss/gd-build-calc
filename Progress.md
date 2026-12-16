@@ -5,6 +5,13 @@
 `misterwtheface-oss/gd-build-calc` (public, `main`, GitHub Pages from root). Cloudflare Web
 Analytics beacon active (shared github.io token). Verified serving 200 (html/js/css/icons).
 
+**House-rules refactor (2026-12-15, LIVE).** Review vs the house app rules; plan and requirement IDs now in the
+private PRD/PLAN/DECISIONS (git-ignored, `.localhist/`). Built: `?v=` stamps on every script/style/image (data build +
+pre-commit hook), `sw.js` offline (pwa_check pass), layer-aware Back, verb labels, explainer text removed, item picker
+as a named list with rarity / level / damage-type filters + Equip from detail, touch skill card with - / +, level
+drop refunds points, `#b=` share link, devotion jump list + cascade warning, synergy hidden (`FEATURES.synergy`).
+Next: game-UI pass (C3) after the Grim Dawn reinstall.
+
 **Authentic game-UI reproduction (2026-09-14):** all three GD windows are now rendered from the
 game's own layout data (extracted into `_gd_extract/data/tables/ui_layout.json` by
 `build_ui_layout.py` + `build_devotion_map.py`):

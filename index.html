@@ -14,9 +14,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Grim Dawn Build Calculator</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=44a2c210" />
 </head>
 <body>
   <div id="app"></div>
@@ -26,8 +26,23 @@
   <div id="detail-overlay-root" class="hidden" aria-hidden="true"></div>
 
   <!-- data.js defines window.GD_DATA and must load before app.js -->
-  <script src="data.js"></script>
-  <script src="app.js" defer></script>
+  <script src="data.js?v=fcab48f1"></script>
+  <script src="app.js?v=ecbe02f8" defer></script>
+  <!-- service worker (skill_vault/build-calc-planner/references/cache-and-pwa.md): network-first HTML, offline art -->
+  <script>
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
+      addEventListener("load", () => navigator.serviceWorker.register("sw.js"));
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (reloading) return;
+        reloading = true;
+        location.reload();
+      });
+      navigator.serviceWorker.ready.then((reg) => {
+        (reg.active || navigator.serviceWorker.controller)?.postMessage({ type: "precache" });
+      });
+    }
+  </script>
 
   <!-- Cloudflare Web Analytics — ACTIVE (public release). Shared misterwtheface-oss.github.io
        hostname token; filter by page path in the CF dashboard. -->

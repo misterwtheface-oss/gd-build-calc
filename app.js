@@ -26,6 +26,9 @@
   const DV = DATA.devotion || { constellations: [], affinities: [], maxPoints: 55, canvas: {} };
   const PROG = DATA.progression || { maxLevel: 100, maxDevotionPoints: 55, masteryBarMax: 50, tierLevels: ST.tierLevels || [], skillPointsPerLevel: [], dualClassNames: {} };
   const STORAGE_KEY = "gdbc.build";
+  // Feature toggles (rule A-feature-toggle). synergy: the shared damage-type edges are guessed from field
+  // names, not proven from game data (A-tags-from-code); hidden until rebuilt through the synergy-graph skill.
+  const FEATURES = { synergy: false };
 
   const byId = new Map((DATA.items || []).map((it) => [it.id, it]));
   const traitById = new Map((DATA.traits || []).map((t) => [t.id, t]));
@@ -66,7 +69,7 @@
 
   // the shared damage-type edges for the two selected masteries (null unless 2 selected + shared)
   function currentEdge() {
-    if (state.masteries.length !== 2) return null;
+    if (!FEATURES.synergy || state.masteries.length !== 2) return null;
     const key = state.masteries.map((c) => Number(c)).sort((a, b) => a - b).join("");
     const e = (ST.edges || {})[key];
     return e && e.shared && e.shared.length ? e : null;
@@ -83,20 +86,60 @@
   // NOTE: legalize runs at the very bottom, once all const helpers are initialized.
 
   // ── persistence ──────────────────────────────────────────────────────────
-  function load() {
-    try {
-      const v = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (v && typeof v === "object")
-        return { level: v.level || PROG.maxLevel, masteries: v.masteries || [], bar: v.bar || {},
-                 skills: v.skills || {}, devotion: v.devotion || {}, build: v.build || {}, difficulty: v.difficulty || "Normal" };
-    } catch {}
-    return {};
+  // Saved shape v1 = { v, level, masteries, bar, skills, devotion, build, difficulty }. A save with no `v` is the
+  // pre-versioning shape, which has the same fields.
+  const SAVE_VERSION = 1;
+  function fromSaved(v) {
+    if (!v || typeof v !== "object") return {};
+    // (runs before the html helpers below are initialised, so no clamp() here)
+    return { level: Math.max(1, Math.min(PROG.maxLevel, Number(v.level) || PROG.maxLevel)), masteries: (v.masteries || []).filter((c) => ST.classes[c]).slice(0, 2),
+             bar: v.bar || {}, skills: v.skills || {}, devotion: v.devotion || {}, build: v.build || {},
+             difficulty: DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Normal" };
   }
-  function persist() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      level: state.level, masteries: state.masteries, bar: state.bar, skills: state.skills,
-      devotion: state.devotion, build: state.build, difficulty: state.difficulty,
-    }));
+  function toSaved() {
+    return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, skills: state.skills,
+             devotion: state.devotion, build: state.build, difficulty: state.difficulty };
+  }
+  function load() {
+    try { return fromSaved(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch { return {}; }
+  }
+  function persist() { localStorage.setItem(STORAGE_KEY, JSON.stringify(toSaved())); }
+
+  // share link: #b=<base64url of the deflated save>. Skill paths drop their common "records/skills/" / ".dbr"
+  // wrapping and empty gear slots are left out, to keep the link short.
+  const SKILL_PRE = "records/skills/", SKILL_EXT = ".dbr";
+  const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  async function pipeBytes(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+  async function shareLink() {
+    const s = toSaved();
+    const skills = {};
+    for (const [p, r] of Object.entries(s.skills)) skills[p.startsWith(SKILL_PRE) && p.endsWith(SKILL_EXT) ? p.slice(SKILL_PRE.length, -SKILL_EXT.length) : p] = r;
+    const build = Object.fromEntries(Object.entries(s.build).filter(([, id]) => id));
+    const json = new TextEncoder().encode(JSON.stringify({ ...s, skills, build }));
+    const packed = await pipeBytes(json, new CompressionStream("deflate-raw"));
+    return location.origin + location.pathname + "#b=" + b64url(packed);
+  }
+  async function readShared(hash) {
+    const m = /^#b=([\w-]+)$/.exec(hash || ""); if (!m) return null;
+    const json = new TextDecoder().decode(await pipeBytes(unb64url(m[1]), new DecompressionStream("deflate-raw")));
+    const v = JSON.parse(json);
+    const skills = {};
+    for (const [p, r] of Object.entries(v.skills || {})) skills[p.includes("/") && !p.startsWith("records/") ? SKILL_PRE + p + SKILL_EXT : p] = r;
+    return fromSaved({ ...v, skills });
+  }
+  async function shareBuild() {
+    let url;
+    try { url = await shareLink(); } catch { return toast("Couldn't make a link in this browser"); }
+    if (navigator.share) { try { await navigator.share({ title: comboName() || "Grim Dawn build", url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+    try { await navigator.clipboard.writeText(url); toast("Build link copied"); }
+    catch { prompt("Copy this link", url); }
+  }
+  function toast(msg) {
+    const t = document.createElement("div");
+    t.className = "toast"; t.textContent = msg;
+    document.body.append(t);
+    setTimeout(() => t.remove(), 2000);
   }
 
   // ── html helpers ───────────────────────────────────────────────────────────
@@ -159,6 +202,28 @@
         if (state.skills[path] <= 0) { delete state.skills[path]; changed = true; }
       }
     }
+  }
+
+  // Lowering the character level can leave more points spent than the level grants. Refund from the top:
+  // skill ranks in the highest tier first (modifiers before their base skill), then mastery-bar levels.
+  // Returns the number of points refunded.
+  function trimToBudget() {
+    const before = skillPointsUsed();
+    while (skillPointsUsed() > skillPointsAvailable()) {
+      const ranked = Object.keys(state.skills).map((p) => nodeByPath.get(p)).filter(Boolean)
+        .sort((a, b) => (b.node.tier - a.node.tier) || ((b.node.requires ? 1 : 0) - (a.node.requires ? 1 : 0)));
+      if (ranked.length) {
+        const p = ranked[0].node.skill;
+        state.skills[p] -= 1;
+        if (state.skills[p] <= 0) delete state.skills[p];
+      } else {
+        const cid = [...state.masteries].sort((a, b) => masteryLevel(b) - masteryLevel(a))[0];
+        if (!cid || masteryLevel(cid) <= 0) break;
+        state.bar[cid] -= 1;
+      }
+      legalizeSkills();
+    }
+    return before - skillPointsUsed();
   }
 
   const reqMet = (reqs, aff) => (reqs || []).every((r) => (aff[r.name] || 0) >= r.amount);
@@ -258,7 +323,7 @@
         <span class="stat-total">${total}</span>
       </div>`;
     }
-    if (!rows) return `<p class="muted">Equip gear or spend points to see totals.</p>`;
+    if (!rows) return "";
     return `<div class="stat-grid four">
       <div class="stat-header"><span>Stat</span><span>Base</span><span>Gear</span><span>Talents</span><span>Total</span></div>
       ${rows}
@@ -317,7 +382,6 @@
       <div class="xref-wrap"><table class="player-xref">
         <thead><tr><th class="xref-corner"></th>${cols.map(colHead).join("")}</tr></thead>
         <tbody>${rows}${shared}</tbody></table></div>
-      <div class="xref-legend"><span><b class="xref-on">●</b> deals/boosts type</span><span><b class="xref-sh">n</b> shared by n pieces</span></div>
     </section>`;
   }
 
@@ -352,9 +416,7 @@
     const classText = name
       ? `<span class="cp-class">${esc(name)}</span>`
       : `<span class="cp-class muted">No class selected</span>`;
-    const sub = state.masteries.length
-      ? state.masteries.map((c) => `${esc(ST.classes[c]?.name)} <b>${masteryLevel(c)}</b>`).join(" · ")
-      : "Open the skill tree to choose a mastery";
+    const sub = state.masteries.map((c) => `${esc(ST.classes[c]?.name)} <b>${masteryLevel(c)}</b>`).join(" · ");
     return `<section class="class-panel">
       <div class="cp-level">
         <label>Level</label>
@@ -362,15 +424,15 @@
       </div>
       <div class="cp-identity">
         ${classText}
-        <span class="cp-sub muted">${sub}</span>
+        ${sub ? `<span class="cp-sub muted">${sub}</span>` : ""}
       </div>
       <div class="cp-budgets">
         <button class="cp-budget" data-action="skills">
-          <span class="cpb-label">Skill Tree</span>
+          <span class="cpb-label">${state.masteries.length ? "Allocate skills" : "Choose a mastery"}</span>
           <span class="cpb-count ${spUsed > spAvail ? "over" : ""}">${spUsed} / ${spAvail}</span>
         </button>
         <button class="cp-budget" data-action="devotion">
-          <span class="cpb-label">Devotion</span>
+          <span class="cpb-label">Allocate devotion</span>
           <span class="cpb-count ${devUsedN > devAvail ? "over" : ""}">${devUsedN} / ${devAvail}</span>
         </button>
       </div>
@@ -382,26 +444,25 @@
     const app = document.getElementById("app");
     const prevMain = app.querySelector(".planning-main");
     const prevScroll = prevMain ? prevMain.scrollTop : 0;
+    const totals = totalsTableHTML();
     const diffBtns = DIFFICULTIES.map((d) => `<button class="diff-btn ${state.difficulty === d ? "on" : ""}" data-action="set-diff" data-diff="${d}">${d}</button>`).join("");
     app.innerHTML = `
       <header class="app-header">
         <h1>Grim Dawn <span>Build Calculator</span></h1>
         <div class="header-actions">
-          <button class="ghost" data-action="skills">Skills</button>
-          <button class="ghost" data-action="devotion">Devotion</button>
-          <button class="ghost" data-action="clear">Clear</button>
+          <button class="ghost" data-action="share">Share build</button>
+          <button class="ghost" data-action="clear">Reset build</button>
         </div>
       </header>
       <main class="planning-main">
         ${classPanelHTML()}
         <section class="paperdoll">${renderPaperdoll()}</section>
-        <section class="totals">
+        ${totals ? `<section class="totals">
           <div class="totals-head"><h2>Totals</h2><div class="diff-switch">${diffBtns}</div></div>
-          ${totalsTableHTML()}
-          <p class="cap-note muted">Resistances cap at 80% (gold). Difficulty applies GD's resist penalties. Talents = mastery attributes + allocated skill/devotion flat bonuses.</p>
-        </section>
+          ${totals}
+        </section>` : ""}
         ${xrefMatrixHTML()}
-        <footer class="app-foot muted">Data: extracted from the game files (Epic + Legendary), unverified. Icons © Crate Entertainment.</footer>
+        <footer class="app-foot muted">Game art and data © Crate Entertainment.</footer>
       </main>`;
     const newMain = app.querySelector(".planning-main");
     if (newMain) newMain.scrollTop = prevScroll;
@@ -412,6 +473,11 @@
     const slot = slotById.get(slotId);
     if (!slot) return;
     state.ovl = { slotId, pending: state.build[slotId] || null, search: "" };
+    const pool = itemsBySlotType.get(slot.type) || [];
+    const opt = (v, label, cur) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(label)}</option>`;
+    const rarities = [...new Set(pool.map((it) => it.rarity))].sort((a, b) => rarityRank(b) - rarityRank(a));
+    const types = (DATA.traits || []).filter((t) => pool.some((it) => (it.traits || []).includes(t.id)));
+    if (!types.some((t) => t.id === pickerFilter.trait)) pickerFilter.trait = "";
     const root = document.getElementById("overlay-root");
     root.innerHTML = `
       <div class="overlay-panel" role="dialog" aria-modal="true">
@@ -420,22 +486,32 @@
         <div class="overlay-body">
           <div class="ovl-info"><div class="ovl-left"></div><div class="ovl-right"></div></div>
           <div class="ovl-center">
-            <div class="ovl-center-search"><input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" /></div>
-            <div class="ovl-center-scroll"><div class="ovl-grid"></div></div>
+            <div class="ovl-center-search">
+              <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" />
+              <div class="ovl-filters">
+                <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
+                <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}</select>
+                ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
+              </div>
+            </div>
+            <div class="ovl-center-scroll"><div class="ovl-list"></div></div>
           </div>
         </div>
         <div class="overlay-footer">
-          <button class="ghost" data-action="unequip">Unequip</button>
+          ${state.build[slotId] ? `<button class="ghost" data-action="unequip">Unequip</button>` : ""}
           <button class="ghost" data-action="cancel">Cancel</button>
-          <button data-action="confirm">Confirm</button>
+          <button data-action="confirm" class="ovl-equip">Equip</button>
         </div>
       </div>`;
     root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
+    openLayer("ovl");
     refreshOverlay();
     const input = root.querySelector(".ovl-search");
     const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     if (input && !isTouch) input.focus();
   }
+  // picker filters persist across slots for the session (rarity, "mine" = usable at the character level, trait id)
+  const pickerFilter = { rarity: "", level: "", trait: "" };
   const SCROLLERS = [".ovl-center-scroll", ".ovl-info", ".ovl-left", ".ovl-right-body"];
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -444,31 +520,61 @@
     const slot = slotById.get(state.ovl.slotId);
     const q = state.ovl.search.trim().toLowerCase();
     const pool = itemsBySlotType.get(slot.type) || [];
-    const items = q ? pool.filter((it) => it.name.toLowerCase().includes(q)) : pool;
-    panel.querySelector(".ovl-grid").innerHTML = items.length
-      ? items.map((it) => `<div class="ovl-card ${raritySlug(it.rarity)} ${it.id === state.ovl.pending ? "selected" : ""}"
-             data-action="pick" data-id="${esc(it.id)}" title="${esc(it.name)}">
-          ${it.icon ? `<img src="assets/${esc(it.icon)}" alt="" onerror="this.style.visibility='hidden'">` : `<span>${esc((it.name || "?")[0])}</span>`}</div>`).join("")
+    const f = pickerFilter;
+    const items = pool.filter((it) => (!q || it.name.toLowerCase().includes(q))
+      && (!f.rarity || it.rarity === f.rarity)
+      && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
+      && (!f.trait || (it.traits || []).includes(f.trait)));
+    panel.querySelector(".ovl-list").innerHTML = items.length
+      ? items.map((it) => `<button class="ovl-row ${it.id === state.ovl.pending ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}">
+          <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
+          <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
+          <span class="ovl-row-lvl">${it.levelReq ? esc(it.levelReq) : ""}</span></button>`).join("")
       : `<p class="muted">No matching items.</p>`;
     const pending = state.ovl.pending ? byId.get(state.ovl.pending) : null;
-    panel.querySelector(".ovl-left").innerHTML = `<h3>Stats</h3>` + (pending ? itemStatsHTML(pending) : `<p class="muted">Select an item.</p>`);
+    panel.querySelector(".ovl-left").innerHTML = pending ? `<h3>Stats</h3>${itemStatsHTML(pending)}` : "";
     panel.querySelector(".ovl-right").innerHTML = pending
       ? `<div class="ovl-right-top"><h3 class="${raritySlug(pending.rarity)}">${esc(pending.name)}</h3>
            <div class="ovl-sub muted">${esc(pending.rarity)}${pending.levelReq ? " · Level " + pending.levelReq : ""}</div>
-           <button class="ghost" data-action="detail" data-id="${esc(pending.id)}">More info</button></div>
+           <button class="ghost" data-action="detail" data-id="${esc(pending.id)}">View details</button></div>
          <div class="ovl-right-body">${traitBannersHTML(pending)}${itemSkillsHTML(pending)}</div>`
-      : `<div class="ovl-right-top"><h3>Details</h3></div><div class="ovl-right-body"><p class="muted">Select an item to see details.</p></div>`;
+      : "";
     panel.querySelector(".overlay-body").classList.toggle("has-selection", !!pending);
+    const equip = panel.querySelector(".ovl-equip"); if (equip) equip.disabled = !pending;
     SCROLLERS.forEach((sel, i) => { const el = panel.querySelector(sel); if (el) el.scrollTop = saved[i]; });
   }
-  function closeOverlay(commit) {
+  function equipPending(id) {
     if (!state.ovl) return;
-    if (commit) { state.build[state.ovl.slotId] = state.ovl.pending; persist(); }
-    state.ovl = null;
+    state.build[state.ovl.slotId] = id; persist();
+    if (layers[layers.length - 1] === "det") { layers.pop(); hideDetail(); history.go(-2); }   // equipped from the detail page
+    else closeTop();
+  }
+
+  // ══ LAYERS: one history entry per open layer, so Back / Escape / ✕ / backdrop close the top one ══════════
+  // "ovl" = whichever #overlay-root screen is open (item picker, skill tree, devotion); "det" = the detail page
+  // stacked above it. Every UI close goes through history.back(); popstate does the actual closing.
+  const layers = [];
+  function openLayer(name) { layers.push(name); history.pushState({ gdLayer: layers.length }, ""); }
+  function closeTop() { if (layers.length) history.back(); }
+  function closeOverlayRoot() {
+    state.ovl = null; state.skill = null; state.devo = null;
+    hideTip();
     const root = document.getElementById("overlay-root");
     root.classList.add("hidden"); root.setAttribute("aria-hidden", "true"); root.innerHTML = "";
     renderApp();
   }
+  // installed app only: an exit sentinel under the layers, so Back on the bare planner asks once before leaving
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  let exitAt = 0;
+  if (standalone) history.pushState({ gdLayer: 0 }, "");
+  addEventListener("popstate", () => {
+    if (layers.length) return layers.pop() === "det" ? hideDetail() : closeOverlayRoot();
+    if (!standalone) return;
+    if (Date.now() - exitAt < 2000) return history.back();
+    exitAt = Date.now();
+    history.pushState({ gdLayer: 0 }, "");
+    toast("Press Back again to exit");
+  });
 
   // ══ SKILL TREE OVERLAY — allocation ═══════════════════════════════════════════
   function openSkillTree(cid) {
@@ -480,22 +586,19 @@
       <div class="overlay-panel skilltree-panel" role="dialog" aria-modal="true">
         <div class="overlay-header st-header">
           <div class="st-tabs"></div>
-          <div class="st-header-right">
-            <span class="st-header-confirm"></span>
-            <button class="overlay-close" data-action="st-close" aria-label="Close">&times;</button>
-          </div>
+          <button class="overlay-close" data-action="st-close" aria-label="Close">&times;</button>
         </div>
         <div class="st-layout">
           <aside class="st-rail"></aside>
           <div class="overlay-body st-body"></div>
         </div>
         <div class="overlay-footer">
-          <span class="st-hint muted"></span>
-          <span class="st-footer-confirm"></span>
+          <span class="flash-msg"></span>
           <button data-action="st-close">Close</button>
         </div>
       </div>`;
     root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
+    openLayer("ovl");
     renderSkillTree();
   }
   function stTabsHTML() {
@@ -529,9 +632,6 @@
     const rail = panel.querySelector(".st-rail");
     const cid = state.skill.cid;
 
-    const headerConfirm = panel.querySelector(".st-header-confirm");
-    const footerConfirm = panel.querySelector(".st-footer-confirm");
-
     // class-selection mode (empty slot) — authentic class-selection screen
     if (String(cid).startsWith("__pick__")) {
       panel.classList.add("mode-pick");
@@ -550,8 +650,6 @@
       }).join("");
       const taken = sel && chosen.has(sel.id);
       const slot = String(cid).replace("__pick__", "");
-      // confirm button — placed in the header (desktop), and inside the info panel on
-      // mobile where selecting a mastery opens its art + full prose and you confirm there.
       const confirmHTML = `<button class="st-select-confirm" data-action="st-choose" data-cid="${esc(sel ? sel.id : "")}" ${taken ? "disabled" : ""}>
         ${taken ? "Already chosen" : `Choose ${esc(sel ? sel.name : "")}`}</button>`;
       body.innerHTML = `<div class="st-select ${hasSel ? "has-sel" : ""}" ${ST.classSelectBg ? `style="background-image:url('assets/${esc(ST.classSelectBg)}')"` : ""}>
@@ -568,18 +666,12 @@
           </div>
         </div>
       </div>`;
-      headerConfirm.innerHTML = confirmHTML;
-      if (footerConfirm) footerConfirm.innerHTML = confirmHTML;
-      if (panel.querySelector(".st-hint")) panel.querySelector(".st-hint").textContent = "";
       return;
     }
 
     panel.classList.remove("mode-pick");
-    headerConfirm.innerHTML = "";
-    if (footerConfirm) footerConfirm.innerHTML = "";
     rail.innerHTML = masteryRailHTML(cid);
     renderTreeCanvas(body, cid);
-    panel.querySelector(".st-hint").textContent = "Click a node to add a rank · right-click (or Shift-click) to remove.";
   }
   function masteryRailHTML(cid) {
     const cls = ST.classes[cid]; if (!cls) return "";
@@ -728,18 +820,13 @@
     state.skill.cid = state.masteries[0] || "__pick__0";
     renderSkillTree();
   }
+  // a refusal reason ("Requires mastery level 10") shown briefly in the open overlay's footer
   let flashT = null;
   function flash(msg) {
-    const el = document.querySelector("#overlay-root .st-hint") || document.querySelector("#overlay-root .devo-hint");
+    const el = document.querySelector("#overlay-root .flash-msg");
     if (!el) return;
-    el.textContent = msg; el.classList.add("flash");
-    clearTimeout(flashT); flashT = setTimeout(() => el.classList.remove("flash"), 900);
-  }
-  function closeSkillTree() {
-    state.skill = null;
-    const root = document.getElementById("overlay-root");
-    root.classList.add("hidden"); root.setAttribute("aria-hidden", "true"); root.innerHTML = "";
-    renderApp();
+    el.textContent = msg; el.classList.add("on");
+    clearTimeout(flashT); flashT = setTimeout(() => { el.classList.remove("on"); el.textContent = ""; }, 1400);
   }
 
   // ══ DEVOTION OVERLAY — allocation ═════════════════════════════════════════════
@@ -768,10 +855,11 @@
           </div>
           <aside class="devo-info"></aside>
         </div>
-        <div class="overlay-footer"><span class="devo-hint muted">Click a star to allocate · click an allocated star to remove (cascades). Drag to pan.</span>
+        <div class="overlay-footer"><span class="flash-msg"></span>
           <button data-action="devo-close">Close</button></div>
       </div>`;
     root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
+    openLayer("ovl");
     renderDevotion();
     enableStarPan(root.querySelector(".devo-scroll"));
   }
@@ -802,12 +890,38 @@
     panel.querySelector(".devo-affbar").innerHTML = (DV.affinities || []).map((a) =>
       `<span class="aff-chip" style="--aff:${esc(a.color)}"><i></i>${esc(a.name)} <b>${aff[a.name] || 0}</b></span>`).join("")
       + `<span class="devo-count ${devoUsed() > (DV.maxPoints || 55) ? "over" : ""}">${devoUsed()} / ${DV.maxPoints || 55}</span>`;
-    // info panel
-    panel.querySelector(".devo-info").innerHTML = devoInfoHTML(aff);
+    // info panel (scroll kept, rule A-no-scroll-reset)
+    const info = panel.querySelector(".devo-info"), keep = info.scrollTop;
+    info.innerHTML = devoJumpHTML() + devoInfoHTML(aff);
+    info.scrollTop = keep;
+  }
+  // jump to a constellation by name, grouped by its affinity
+  const devoSorted = [...(DV.constellations || [])].sort((a, b) => a.name.localeCompare(b.name));
+  function devoJumpHTML() {
+    const cur = state.devo.sel && state.devo.sel.id;
+    const groups = (DV.affinities || []).map((a) => {
+      const opts = devoSorted.filter((c) => c.affinity === a.name)
+        .map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+      return opts ? `<optgroup label="${esc(a.name)}">${opts}</optgroup>` : "";
+    }).join("");
+    const rest = devoSorted.filter((c) => !affColor.has(c.affinity))
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    return `<select class="devo-jump" data-role="devo-jump" aria-label="Find a constellation">
+      <option value="" ${cur ? "" : "selected"}>Find a constellation…</option>${groups}${rest ? `<optgroup label="Crossroads">${rest}</optgroup>` : ""}</select>`;
+  }
+  function devoJump(cid) {
+    const con = devoById.get(cid); if (!con) return;
+    state.devo.sel = { id: cid };
+    renderDevotion();
+    const pts = con.stars.filter((st) => st.px != null); if (!pts.length) return;
+    const scroll = document.querySelector("#overlay-root .devo-scroll");
+    const k = scroll.scrollWidth / DV.canvas.w;
+    const cx = pts.reduce((a, st) => a + st.px, 0) / pts.length * k, cy = pts.reduce((a, st) => a + st.py, 0) / pts.length * k;
+    scroll.scrollTo({ left: cx - scroll.clientWidth / 2, top: cy - scroll.clientHeight / 2, behavior: "smooth" });
   }
   function devoInfoHTML(aff) {
     const sel = state.devo.sel && devoById.get(state.devo.sel.id);
-    if (!sel) return `<div class="devo-info-empty muted">Select a constellation to see its stars, requirements and bonuses.</div>`;
+    if (!sel) return "";
     const allocN = Object.keys(state.devotion).filter((k) => k.startsWith(sel.id + ":")).length;
     const complete = allocN >= sel.starCount;
     const reqHTML = (sel.affinityRequired || []).map((r) => {
@@ -838,24 +952,23 @@
     state.devo.sel = { id: cid };
     const key = `${cid}:${i}`;
     if (state.devotion[key]) {
+      const before = { ...state.devotion };
       delete state.devotion[key];
-      legalizeDevotion(); persist(); renderDevotion(); return;
+      legalizeDevotion();
+      const lost = Object.keys(before).length - devoUsed() - 1;
+      if (lost > 0 && !confirm(`Removing this star also removes ${lost} other star${lost > 1 ? "s" : ""} that depend on it. Remove?`)) state.devotion = before;
+      else persist();
+      renderDevotion(); return;
     }
     // allocate: budget + reachability + link order
-    if (devoUsed() >= (DV.maxPoints || 55)) { renderDevotion(); return flash2("No devotion points remaining"); }
+    if (devoUsed() >= (DV.maxPoints || 55)) { renderDevotion(); return flash("No devotion points remaining"); }
     const { aff, opened, allocByCon } = devoAffinityState();
-    if (!opened.has(cid)) { renderDevotion(); return flash2("Affinity requirement not met"); }
+    if (!opened.has(cid)) { renderDevotion(); return flash("Affinity requirement not met"); }
     const parents = starParents(con, i);
     const alloc = allocByCon[cid] || new Set();
-    if (parents.length && !parents.every((p) => alloc.has(p))) { renderDevotion(); return flash2("Allocate the connected star first"); }
+    if (parents.length && !parents.every((p) => alloc.has(p))) { renderDevotion(); return flash("Allocate the connected star first"); }
     state.devotion[key] = true;
     legalizeDevotion(); persist(); renderDevotion();
-  }
-  function flash2(msg) {
-    const el = document.querySelector("#overlay-root .devo-hint");
-    if (!el) return;
-    el.textContent = msg; el.classList.add("flash");
-    clearTimeout(flashT); flashT = setTimeout(() => el.classList.remove("flash"), 1100);
   }
   function devoZoom(d) {
     if (!state.devo) return;
@@ -890,12 +1003,6 @@
     el.addEventListener("pointercancel", end);
     el.addEventListener("click", (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
-  function closeDevotion() {
-    state.devo = null;
-    const root = document.getElementById("overlay-root");
-    root.classList.add("hidden"); root.setAttribute("aria-hidden", "true"); root.innerHTML = "";
-    renderApp();
-  }
 
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
   function openDetail(id) {
@@ -903,7 +1010,8 @@
     if (!it) return;
     renderDetail(`<span class="${raritySlug(it.rarity)}">${esc(it.name)}</span>`, `
       <div class="detail-sub muted">${esc(it.rarity)}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
-      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`);
+      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`,
+      state.ovl && slotById.get(state.ovl.slotId)?.type === it.slot ? `<button data-action="equip-detail" data-id="${esc(it.id)}">Equip</button>` : "");
   }
   function openTraitDetail(id) {
     const t = traitById.get(id);
@@ -966,7 +1074,9 @@
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · Modifies ${esc(baseName)}` : ""}</div>
-      <div class="tip-rank">Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</div>
+      <div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
+        <span>Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
+        <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>
       ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
       ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
@@ -1008,6 +1118,7 @@
       tipEl = document.createElement("div"); tipEl.className = "st-tooltip";
       tipEl.addEventListener("mouseenter", clearHide);   // hovering the tooltip keeps it open (to scroll)
       tipEl.addEventListener("mouseleave", scheduleHide);
+      tipEl.addEventListener("click", (e) => { const b = e.target.closest("[data-tip]"); if (b && tipPath) allocSkill(tipPath, Number(b.dataset.tip)); });
       document.body.appendChild(tipEl);
     }
     return tipEl;
@@ -1056,17 +1167,19 @@
   // synergy-edge dropdown
   document.addEventListener("change", (e) => { const s = e.target.closest?.('[data-role="edge"]'); if (s) { state.edge = s.value; renderSkillTree(); } });
 
-  function renderDetail(title, bodyHtml) {
+  function renderDetail(title, bodyHtml, footerHtml = "") {
     const root = document.getElementById("detail-overlay-root");
+    const wasOpen = !root.classList.contains("hidden");
     root.innerHTML = `
       <div class="overlay-panel" role="dialog" aria-modal="true">
         <div class="overlay-header"><h2>${title}</h2><button class="overlay-close" data-action="close-detail" aria-label="Close">&times;</button></div>
         <div class="overlay-body"><div class="ovl-center"><div class="ovl-center-scroll detail-main">${bodyHtml}</div></div></div>
-        <div class="overlay-footer"><button data-action="close-detail">Close</button></div>
+        <div class="overlay-footer">${footerHtml}<button class="ghost" data-action="close-detail">Close</button></div>
       </div>`;
     root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
+    if (!wasOpen) openLayer("det");
   }
-  function closeDetail() {
+  function hideDetail() {
     const root = document.getElementById("detail-overlay-root");
     root.classList.add("hidden"); root.setAttribute("aria-hidden", "true"); root.innerHTML = "";
   }
@@ -1079,9 +1192,10 @@
       case "open-slot": openOverlay(el.dataset.slot); break;
       case "skills": openSkillTree(); break;
       case "devotion": openDevotion(); break;
+      case "share": shareBuild(); break;
       case "set-diff": state.difficulty = el.dataset.diff; persist(); renderApp(); break;
       case "clear":
-        if (!confirm("Clear the entire build (gear, masteries, skills, devotion)?")) break;
+        if (!confirm("Reset the entire build (gear, masteries, skills, devotion)?")) break;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
         state.masteries = []; state.bar = {}; state.skills = {}; state.devotion = {};
         persist(); renderApp(); break;
@@ -1092,24 +1206,25 @@
   function onAppInput(e) {
     if (!e.target.classList.contains("cp-level-input")) return;
     const v = clamp(parseInt(e.target.value, 10) || 1, 1, PROG.maxLevel);
-    state.level = v; legalizeSkills(); persist();
-    // update budget counters without full re-render (keep focus)
-    renderApp();
+    state.level = v; legalizeSkills();
+    const refunded = trimToBudget();
+    persist(); renderApp();
+    if (refunded) toast(`Refunded ${refunded} skill point${refunded > 1 ? "s" : ""}`);
   }
   function onOverlayClick(e) {
     const el = e.target.closest("[data-action]");
     if (!el) {
-      if (e.target.id === "overlay-root") { state.devo ? closeDevotion() : state.skill ? closeSkillTree() : closeOverlay(false); }
+      if (e.target.id === "overlay-root") closeTop();
       return;
     }
     switch (el.dataset.action) {
       // item selector
       case "pick": state.ovl.pending = state.ovl.pending === el.dataset.id ? null : el.dataset.id; refreshOverlay(); break;
-      case "unequip": state.ovl.pending = null; closeOverlay(true); break;
+      case "unequip": equipPending(null); break;
       case "detail": openDetail(el.dataset.id); break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
-      case "cancel": closeOverlay(false); break;
-      case "confirm": closeOverlay(true); break;
+      case "cancel": closeTop(); break;
+      case "confirm": if (state.ovl.pending) equipPending(state.ovl.pending); break;
       // skill tree
       case "st-class": state.skill.cid = el.dataset.cid; renderSkillTree(); break;
       case "st-pick": state.skill.cid = "__pick__" + el.dataset.slot; state.skill.pickSel = null; renderSkillTree(); break;
@@ -1117,18 +1232,18 @@
       case "st-choose": if (el.dataset.cid) chooseMastery(el.dataset.cid); break;
       case "st-remove": removeMastery(el.dataset.cid); break;
       case "st-node":
-        // click/tap = +1 rank, shift/right-click = −1; info lives in the hover/tap tooltip
-        if (e.shiftKey) allocSkill(el.dataset.skill, -1);
-        else allocSkill(el.dataset.skill, +1);
+        // touch: a tap opens the skill card (its − / + spend points); mouse: click +1, Shift/right-click −1
+        if (!hoverCapable()) showTip(el);
+        else allocSkill(el.dataset.skill, e.shiftKey ? -1 : +1);
         break;
       case "mb-inc": setMasteryBar(el.dataset.cid, masteryLevel(el.dataset.cid) + 1); break;
       case "mb-dec": setMasteryBar(el.dataset.cid, masteryLevel(el.dataset.cid) - 1); break;
       case "mb-set": setMasteryBar(el.dataset.cid, Number(el.dataset.lvl)); break;
-      case "st-close": closeSkillTree(); break;
+      case "st-close": closeTop(); break;
       // devotion
       case "devo-star": toggleStar(el.dataset.cid, Number(el.dataset.i)); break;
       case "devo-zoom": devoZoom(Number(el.dataset.d)); break;
-      case "devo-close": closeDevotion(); break;
+      case "devo-close": closeTop(); break;
     }
   }
   function onOverlayContext(e) {
@@ -1136,25 +1251,22 @@
     if (el) { e.preventDefault(); allocSkill(el.dataset.skill, -1); }
   }
   function onOverlayInput(e) {
-    if (!e.target.classList.contains("ovl-search")) return;
-    state.ovl.search = e.target.value; refreshOverlay();
+    const t = e.target;
+    if (t.classList.contains("ovl-search")) { state.ovl.search = t.value; refreshOverlay(); }
+    else if (t.dataset.filter) { pickerFilter[t.dataset.filter] = t.value; refreshOverlay(); }
+    else if (t.dataset.role === "devo-jump" && t.value) devoJump(t.value);
   }
   function onDetailClick(e) {
     const el = e.target.closest("[data-action]");
-    if (!el) { if (e.target.id === "detail-overlay-root") closeDetail(); return; }
+    if (!el) { if (e.target.id === "detail-overlay-root") closeTop(); return; }
     switch (el.dataset.action) {
-      case "close-detail": closeDetail(); break;
+      case "close-detail": closeTop(); break;
+      case "equip-detail": equipPending(el.dataset.id); break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
       case "nav-item": openDetail(el.dataset.id); break;
     }
   }
-  function onKeydown(e) {
-    if (e.key !== "Escape") return;
-    if (!document.getElementById("detail-overlay-root").classList.contains("hidden")) return closeDetail();
-    if (state.devo) return closeDevotion();
-    if (state.skill) return closeSkillTree();
-    if (state.ovl) closeOverlay(false);
-  }
+  function onKeydown(e) { if (e.key === "Escape") closeTop(); }
 
   document.getElementById("app").addEventListener("click", onAppClick);
   document.getElementById("app").addEventListener("change", onAppInput);
@@ -1165,4 +1277,17 @@
   document.addEventListener("keydown", onKeydown);
   legalizeSkills(); legalizeDevotion();     // sanitize any loaded state now that helpers exist
   renderApp();
+
+  // opened from a share link: load it (asking first if this browser already holds a build), then drop the hash
+  if (location.hash.startsWith("#b=")) {
+    readShared(location.hash).then((v) => {
+      history.replaceState(history.state, "", location.pathname + location.search);
+      const hasBuild = state.masteries.length || Object.values(state.build).some(Boolean) || devoUsed();
+      if (hasBuild && !confirm("Replace your current build with the shared one?")) return;
+      Object.assign(state, { masteries: [], bar: {}, skills: {}, devotion: {}, build: {} }, v);
+      for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
+      legalizeSkills(); legalizeDevotion(); persist(); renderApp();
+      toast("Loaded the shared build");
+    }).catch(() => toast("That build link is damaged"));
+  }
 })();

@@ -19,6 +19,8 @@
 */
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const ACRONYM = "GD";
 const EXTRACT = path.resolve("..", "_gd_extract");
@@ -564,5 +566,42 @@ const data = { masteries, items, traits, slots: SLOTS, statMeta, difficulty, pap
     dualClassNames: progression.dualClassNames,
   },
   meta: { source: "_gd_extract", subset: "Epic+Legendary", generated: "unverified extract" } };
-fs.writeFileSync(OUT, `window.${ACRONYM}_DATA = ${JSON.stringify(data)};\n`);
-console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${iconCount} icons.`);
+
+// ── cache-bust (rule A-cache-bust): every asset path in data.js carries ?v=<md5[:8]> of its bytes, so a changed
+// image is a new URL. A string that looks like an asset path but was never copied is an error (no silent fallback).
+const verOf = (rel) => crypto.createHash("md5").update(fs.readFileSync(path.join(ASSETS_DIR, rel))).digest("hex").slice(0, 8);
+const versioned = new Map([...copied].map((rel) => [rel, `${rel}?v=${verOf(rel)}`]));
+const ASSET_LIKE = /^[\w./-]+\.(png|jpe?g|webp)$/i;
+const stamp = (v) => {
+  if (typeof v === "string") {
+    if (versioned.has(v)) return versioned.get(v);
+    if (ASSET_LIKE.test(v)) errors.push(`asset path "${v}" in data.js was never copied into assets/`);
+    return v;
+  }
+  if (Array.isArray(v)) return v.map(stamp);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stamp(x)]));
+  return v;
+};
+const stamped = stamp(data);
+// art left in assets/ by an older build ships but is never loaded
+const onDisk = [];
+(function walk(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p); else onDisk.push(path.relative(ASSETS_DIR, p).split(path.sep).join("/"));
+  }
+})(ASSETS_DIR);
+const stale = onDisk.filter((rel) => !copied.has(rel));
+if (stale.length) warnings.push(`${stale.length} file(s) in assets/ not used by this build (e.g. ${stale[0]}); delete them`);
+if (errors.length || (STRICT && warnings.length)) {
+  [...errors, ...(STRICT ? warnings : [])].forEach((e) => console.log(`    ${e}`));
+  console.error("BUILD FAILED: data.js left untouched."); process.exit(1);
+}
+fs.writeFileSync(OUT, `window.${ACRONYM}_DATA = ${JSON.stringify(stamped)};\n`);
+// service-worker precache list: the exact ?v= URLs the app requests, versioned by their hashes
+const precache = [...versioned.values()].sort().map((u) => `assets/${u}`);
+const listVersion = crypto.createHash("md5").update(precache.join("\n")).digest("hex").slice(0, 8);
+fs.writeFileSync("precache-list.json", JSON.stringify({ version: listVersion, assets: precache }) + "\n");
+console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${iconCount} icons; precache-list.json (${precache.length}).`);
+// stamp index.html (+ sw.js BUILD) from the new data.js / app.js / styles.css
+execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), "."], { stdio: "inherit" });

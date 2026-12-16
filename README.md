@@ -6,10 +6,12 @@ Vanilla HTML/CSS/JS — no framework, no build server. Game data is compiled fro
 
 ## Develop
 ```bash
-node build-data.mjs          # compile _gd_extract tables -> data.js + copy used icons (runs hygiene guardrails)
-node tools/serve.mjs         # preview at http://localhost:8080 (+ LAN URL for phone testing)
+git config core.hooksPath .githooks   # once per clone: pre-commit re-stamps ?v= cache tokens (never --no-verify)
+node build-data.mjs --strict          # compile the datamine -> data.js, copy used art, stamp ?v=, write precache-list.json
+node tools/serve.mjs                  # preview at http://localhost:8080 (stop it when done)
 ```
-Stop the preview server (Ctrl+C) when done.
+Checks (workspace kit, `../tools/app/`): `shot.py` phone screenshots, `flow.py` Back-button traces,
+`overflow_check.py` text bleed, `pwa_check.mjs . --no-install` offline.
 
 ## Data pipeline
 The calculator does **not** vendor raw game files. `build-data.mjs` reads the sibling
@@ -34,15 +36,12 @@ The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 - **Damage-type cross-reference matrix**: which equipped pieces share each damage type.
 
 ## Conventions
-Build-first + overlay-driven UI, statically-sized overlays, scroll never resets on re-render,
-mobile-first. Traits are **data** (damage types) coloured via `--aff-color`/`--aff-text`; stat
-tables are grids with fixed `Base…Total` columns (no cell shows two numbers). See `SPEC_PLAN.md`,
-`WIKI_CONTEXT.md`, and `Progress.md`.
+Build-first + overlay-driven UI; scroll never resets on re-render; phone first. Back / Escape / close / backdrop close
+one layer at a time (one history entry per open layer). `sw.js` (bs-build-calc scheme): network-first HTML,
+cache-first art, background precache from `precache-list.json`. A build is shared as a `#b=` link.
+`FEATURES` in app.js hides unfinished features (synergy highlights are off until rebuilt from game data).
 
-## Deploy (later)
-Everything is static and `data.js` is committed, so deploy is: push to GitHub, enable Pages on
-`main`/`root`. The Cloudflare Web Analytics beacon in `index.html` ships **commented out**; enable
-it only at public release.
+## Deploy
+Static; push to `main` and GitHub Pages serves it. The Cloudflare Web Analytics beacon is live.
 
-*Item sprites and skill icons © Crate Entertainment, extracted for this fan tool. Data is an
-unverified extract — treat numbers as provisional until hardened against in-game values.*
+*Item sprites and skill icons © Crate Entertainment, extracted for this fan tool.*
