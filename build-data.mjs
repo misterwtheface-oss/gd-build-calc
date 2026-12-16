@@ -122,20 +122,24 @@ function deriveTraits(rec) {
   return out;
 }
 
-// ── stat whitelist for the totals table (display name via labels; resists cap at 80) ──
+// ── stat whitelist for the character sheet (display name via labels). Groups: attr = the three attributes,
+// pct = % bonuses (apply to the matching total), sheet = health/energy/OA/DA/armour, resist (cap 80 + max-resist),
+// maxres = raises a resist cap, elemental = adds to fire, cold and lightning resist.
 const RESIST_CAP = 80;
+const RESISTS = ["Fire", "Cold", "Lightning", "Poison", "Pierce", "Aether", "Chaos", "Life", "Bleeding", "Physical"];
 const STAT_META = [
-  // resistances (capped)
-  ["defensiveFire", "resist", RESIST_CAP], ["defensiveCold", "resist", RESIST_CAP],
-  ["defensiveLightning", "resist", RESIST_CAP], ["defensivePoison", "resist", RESIST_CAP],
-  ["defensivePierce", "resist", RESIST_CAP], ["defensiveAether", "resist", RESIST_CAP],
-  ["defensiveChaos", "resist", RESIST_CAP], ["defensiveLife", "resist", RESIST_CAP],
-  ["defensiveBleeding", "resist", RESIST_CAP], ["defensivePhysical", "resist", RESIST_CAP],
-  // defence / offence / attributes (uncapped)
-  ["defensiveProtection", "defense", null], ["characterLife", "defense", null],
-  ["characterDefensiveAbility", "defense", null], ["characterOffensiveAbility", "offense", null],
-  ["characterStrength", "attr", null], ["characterDexterity", "attr", null],
-  ["characterIntelligence", "attr", null],
+  ["characterStrength", "attr", null], ["characterDexterity", "attr", null], ["characterIntelligence", "attr", null],
+  ["characterLife", "sheet", null], ["characterMana", "sheet", null],
+  ["characterOffensiveAbility", "sheet", null], ["characterDefensiveAbility", "sheet", null],
+  ["defensiveProtection", "sheet", null],
+  ["characterStrengthModifier", "pct", null], ["characterDexterityModifier", "pct", null],
+  ["characterIntelligenceModifier", "pct", null], ["characterLifeModifier", "pct", null],
+  ["characterManaModifier", "pct", null], ["characterOffensiveAbilityModifier", "pct", null],
+  ["characterDefensiveAbilityModifier", "pct", null], ["defensiveProtectionModifier", "pct", null],
+  ...RESISTS.map((r) => [`defensive${r}`, "resist", RESIST_CAP]),
+  ["defensiveElementalResistance", "elemental", null],
+  ...RESISTS.map((r) => [`defensive${r}MaxResist`, "maxres", null]),
+  ["defensiveAllMaxResist", "maxres", null],
 ];
 const STAT_FIELDS = STAT_META.map(([f]) => f);
 const statMeta = STAT_META.map(([field, group, cap]) => ({ field, name: labelName(field), group, cap }));
@@ -551,6 +555,26 @@ for (const type of Object.keys(SLOT_CLASSES)) if (!shippedTypes.has(type)) warni
 
 // ── hygiene report ─────────────────────────────────────────────────────────
 const iconCount = copied.size;
+// ── character sheet inputs (app.js § CHARACTER SHEET; rules in _gd_extract/code/PROCEDURAL_MAP.md § 3, § 8).
+// The app implements the OA/DA equations; a game update that changes their text fails the build here.
+const SHEET_EQ = {
+  offensiveAbilityEquation: "(offensiveAbilityDV + (characterLevelDV * 12) + ((dexterityDV + bonusDV) *0.5)) * (1 + (offensiveAbilityModifierDV / 100))+53",
+  defensiveAbilityEquation: "(defensiveAbilityDV + (characterLevelDV * 12) + ((strengthDV + bonusDV) *0.5)) * (1 + (defensiveAbilityModifierDV / 100))+53",
+};
+for (const [k, want] of Object.entries(SHEET_EQ))
+  if (formulas.combat[k] !== want) errors.push(`game_formulas combat.${k} changed: "${formulas.combat[k]}" (update app.js sheet())`);
+if (!progression.character) errors.push("progression.json has no character block (run _gd_extract/tools/build_progression.py)");
+// armour protects one body region; the sheet shows the hit-chance-weighted average (combatRegion*Chance)
+const REGION_OF_SLOT = { head: "Head", shoulders: "Shoulders", chest: "Torso", waist: "Torso", hands: "Arms", legs: "Legs", feet: "Feet" };
+const regionChance = {};
+for (const reg of new Set(Object.values(REGION_OF_SLOT))) {
+  const v = formulas.combat[`combatRegion${reg}Chance`];
+  if (typeof v !== "number") errors.push(`game_formulas combat.combatRegion${reg}Chance missing`);
+  regionChance[reg] = v;
+}
+const sheet = { ...(progression.character || {}), regionOfSlot: REGION_OF_SLOT, regionChance };
+delete sheet.source;
+
 console.log("── GD data hygiene report ─────────────────────────");
 console.log(`✓ ${items.length} items, ${masteries.length} masteries, ${traits.length} traits, ${iconCount} icons copied`);
 const byRarity = items.reduce((a, i) => ((a[i.rarity] = (a[i.rarity] || 0) + 1), a), {});
@@ -564,7 +588,7 @@ console.log("─".repeat(52));
 const hard = errors.length + (STRICT ? warnings.length : 0);
 if (hard) { console.error(`BUILD FAILED: ${hard} error(s). data.js left untouched.`); process.exit(1); }
 
-const data = { masteries, items, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion,
+const data = { masteries, items, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
   progression: {
     maxLevel: progression.maxPlayerLevel, maxDevotionPoints: progression.maxDevotionPoints,
     masteryBarMax: progression.masteryBarMax, tierLevels: progression.skillMasteryTierLevel,

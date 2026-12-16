@@ -48,6 +48,7 @@
   const devoById = new Map((DV.constellations || []).map((c) => [c.id, c]));
 
   const DIFFICULTIES = ["Normal", "Elite", "Ultimate"];
+  const ATTR_KEYS = ["strength", "dexterity", "intelligence"];   // engine names of Physique, Cunning, Spirit
   const TIER_LEVELS = PROG.tierLevels || [1, 5, 10, 15, 20, 25, 32, 40, 50];
   const MASTERY_MAX = PROG.masteryBarMax || 50;
   function rarityRank(r) { return { Legendary: 4, Epic: 3, Rare: 2, Magical: 1, Common: 0 }[r] ?? 0; }
@@ -57,6 +58,7 @@
     level: PROG.maxLevel || 100,
     masteries: [],            // ordered class ids (primary first), max 2
     bar: {},                  // { cid: masteryBarPoints }
+    attr: {},                 // attribute points spent: { strength, dexterity, intelligence } (Physique/Cunning/Spirit)
     skills: {},               // { skillPath: rank }
     devotion: {},             // { "cid:starIndex": true }
     build: {},                // { slotId: itemId | null }
@@ -86,18 +88,19 @@
   // NOTE: legalize runs at the very bottom, once all const helpers are initialized.
 
   // ── persistence ──────────────────────────────────────────────────────────
-  // Saved shape v1 = { v, level, masteries, bar, skills, devotion, build, difficulty }. A save with no `v` is the
-  // pre-versioning shape, which has the same fields.
-  const SAVE_VERSION = 1;
+  // Saved shape v2 = { v, level, masteries, bar, attr, skills, devotion, build, difficulty }. v1 (and a save with no
+  // `v`, the pre-versioning shape) is the same without `attr`, which loads as no points spent.
+  const SAVE_VERSION = 2;
   function fromSaved(v) {
     if (!v || typeof v !== "object") return {};
     // (runs before the html helpers below are initialised, so no clamp() here)
     return { level: Math.max(1, Math.min(PROG.maxLevel, Number(v.level) || PROG.maxLevel)), masteries: (v.masteries || []).filter((c) => ST.classes[c]).slice(0, 2),
-             bar: v.bar || {}, skills: v.skills || {}, devotion: v.devotion || {}, build: v.build || {},
+             bar: v.bar || {}, skills: v.skills || {},
+             attr: Object.fromEntries(ATTR_KEYS.map((a) => [a, Math.max(0, Math.floor(Number((v.attr || {})[a]) || 0))])), devotion: v.devotion || {}, build: v.build || {},
              difficulty: DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Normal" };
   }
   function toSaved() {
-    return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, skills: state.skills,
+    return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, attr: state.attr, skills: state.skills,
              devotion: state.devotion, build: state.build, difficulty: state.difficulty };
   }
   function load() {
@@ -176,6 +179,18 @@
     return sum;
   }
   function devoUsed() { return Object.keys(state.devotion).length; }
+  // one attribute point per level after the first (playerlevels.dbr characterModifierPoints)
+  const attrPointsAvailable = () => (state.level - 1) * (PROG.attributePointsPerLevel ?? 1);
+  const attrPointsUsed = () => ATTR_KEYS.reduce((n, a) => n + (state.attr[a] || 0), 0);
+  // Lowering the level refunds attribute points from the attribute with the most points. Returns the count.
+  function trimAttrToBudget() {
+    let n = 0;
+    while (attrPointsUsed() > attrPointsAvailable()) {
+      const a = [...ATTR_KEYS].sort((x, y) => (state.attr[y] || 0) - (state.attr[x] || 0))[0];
+      state.attr[a] -= 1; n++;
+    }
+    return n;
+  }
   const masteryLevel = (cid) => state.bar[cid] || 0;
   const tierUnlocked = (cid, tier) => masteryLevel(cid) >= (TIER_LEVELS[tier - 1] || 1);
   function comboName() {
@@ -263,71 +278,144 @@
     }
   }
 
-  // ══ STAT AGGREGATION ════════════════════════════════════════════════════════
+  // ══ CHARACTER SHEET ═════════════════════════════════════════════════════════
+  // Rules from the game code (_gd_extract/code/PROCEDURAL_MAP.md § 3 OA/DA, § 8 attributes / health / energy);
+  // inputs from the game records (DATA.sheet: malepc01.dbr base values, playerlevels.dbr increments,
+  // combatformulas.dbr region hit chances). Not yet checked against an in-game character (DAT-1).
+  const SH = DATA.sheet || {};
+  const STAT_SET = new Set((DATA.statMeta || []).map((m) => m.field));
+  const metaOf = new Map((DATA.statMeta || []).map((m) => [m.field, m]));
+  const ATTR_FIELD = { strength: "characterStrength", dexterity: "characterDexterity", intelligence: "characterIntelligence" };
+  const ELEMENTAL = new Set(["defensiveFire", "defensiveCold", "defensiveLightning"]);
+  const PCT_GROUPS = new Set(["pct", "resist", "elemental", "maxres"]);
+  // skills whose bonuses are on the character sheet: passives and toggled auras, and the modifiers / transmuters
+  // of those. Actives and timed buffs only apply while used.
+  const SHEET_KINDS = new Set(["Passive", "Toggle"]);
+  function onSheet(n) {
+    let cur = n;
+    while (cur && (cur.kind === "Modifier" || cur.kind === "Transmuter")) cur = cur.requires ? nodeByPath.get(cur.requires)?.node : null;
+    return !!cur && SHEET_KINDS.has(cur.kind);
+  }
+
   function equippedItems() {
     return (DATA.slots || []).map((s) => state.build[s.id]).filter(Boolean).map((id) => byId.get(id)).filter(Boolean);
   }
+  // gear: flat sums per field; armour on an armour piece is kept per body region (it only protects that region)
   function gearContrib() {
-    const totals = {};
-    for (const it of equippedItems())
-      for (const [k, v] of Object.entries(it.stats || {})) totals[k] = (totals[k] || 0) + Number(v || 0);
-    return totals;
-  }
-  // contributions from allocated masteries + skills + devotion (only fields in the totals whitelist)
-  function talentContrib() {
-    const t = {};
-    const add = (f, v) => { if (v) t[f] = (t[f] || 0) + v; };
-    // mastery bar attributes (cumulative total at current bar level)
-    for (const cid of state.masteries) {
-      const lvl = masteryLevel(cid); if (!lvl) continue;
-      const attr = ST.classes[cid]?.bar?.attr || {};
-      for (const [f, arr] of Object.entries(attr)) add(f, Number(arr[lvl - 1] || 0));
-    }
-    // allocated skills — flat scaling at current rank
-    for (const [path, rank] of Object.entries(state.skills)) {
-      const n = nodeByPath.get(path)?.node; if (!n) continue;
-      for (const sc of n.scaling || []) {
-        if (sc.conv !== "flat" || !sc.field) continue;
-        const v = sc.scalar ? sc.values[0] : (sc.values[rank - 1] ?? 0);
-        add(sc.field, Number(v || 0));
+    const flat = {}, armour = {};
+    for (const s of DATA.slots || []) {
+      const it = byId.get(state.build[s.id]); if (!it) continue;
+      for (const [k, v] of Object.entries(it.stats || {})) {
+        const reg = k === "defensiveProtection" ? (SH.regionOfSlot || {})[s.type] : null;
+        if (reg) armour[reg] = (armour[reg] || 0) + Number(v);
+        else flat[k] = (flat[k] || 0) + Number(v || 0);
       }
     }
-    // devotion stars — flat grants
+    return { flat, armour };
+  }
+  // mastery bars + sheet skills at their rank + devotion stars (not the celestial-power star)
+  function talentContrib() {
+    const t = {};
+    const add = (f, v) => { if (v && STAT_SET.has(f)) t[f] = (t[f] || 0) + Number(v); };
+    for (const cid of state.masteries) {
+      const lvl = masteryLevel(cid); if (!lvl) continue;
+      for (const [f, arr] of Object.entries(ST.classes[cid]?.bar?.attr || {})) add(f, arr[lvl - 1]);
+    }
+    for (const [path, rank] of Object.entries(state.skills)) {
+      const n = nodeByPath.get(path)?.node; if (!n || !onSheet(n)) continue;
+      for (const sc of n.scaling || []) {
+        if (!sc.field || sc.conv === "flag") continue;
+        add(sc.field, sc.scalar ? sc.values[0] : sc.values[rank - 1]);
+      }
+    }
     for (const k of Object.keys(state.devotion)) {
-      const [cid, iss] = k.split(":"); const con = devoById.get(cid); if (!con) continue;
-      const star = con.stars[(+iss) - 1]; if (!star) continue;
-      for (const s of star.stats || []) if (s.conv === "flat" && s.field && !Array.isArray(s.value)) add(s.field, Number(s.value || 0));
+      const [cid, iss] = k.split(":"); const star = devoById.get(cid)?.stars[(+iss) - 1];
+      if (!star || star.power) continue;
+      for (const s of star.stats || []) if (!Array.isArray(s.value)) add(s.field, s.value);
     }
     return t;
   }
 
-  // Main TOTALS: Stat | Gear | Talents | Total. Resists carry a difficulty penalty (Base) and cap.
-  function totalsTableHTML() {
-    const gear = gearContrib();
-    const tal = talentContrib();
-    const pen = DATA.difficulty[state.difficulty] || {};
-    let rows = "";
-    for (const m of DATA.statMeta) {
-      const g = Number(gear[m.field] || 0);
-      const a = Number(tal[m.field] || 0);
-      const base = m.group === "resist" ? Number(pen[m.field] || 0) : 0;
-      if (!g && !a && !base) continue;
-      const raw = base + g + a;
-      const capped = m.cap != null && raw > m.cap;
-      const total = capped ? m.cap : raw;
-      rows += `<div class="stat-row${capped ? " capped" : ""}">
-        <span class="stat-key">${esc(m.name)}</span>
-        <span class="stat-base ${base < 0 ? "stat-val neg" : ""}">${base ? base : "0"}</span>
-        <span class="stat-src stat-val${g > 0 ? " pos" : g < 0 ? " neg" : ""}">${g ? fmt(g) : "—"}</span>
-        <span class="stat-src stat-val${a > 0 ? " pos" : a < 0 ? " neg" : ""}">${a ? fmt(a) : "—"}</span>
-        <span class="stat-total">${total}</span>
-      </div>`;
+  // The sheet for flat contributions f(field) and per-region gear armour.
+  function computeSheet(f, armour) {
+    const B = SH.base || {};
+    const attr = {};
+    for (const [a, fld] of Object.entries(ATTR_FIELD)) {
+      const own = B[fld] + (state.attr[a] || 0) * SH.pointValue[a];           // base + points bought
+      attr[a] = { own, total: (own + f(fld)) * (1 + f(fld + "Modifier") / 100) };
     }
-    if (!rows) return "";
-    return `<div class="stat-grid four">
-      <div class="stat-header"><span>Stat</span><span>Base</span><span>Gear</span><span>Talents</span><span>Total</span></div>
-      ${rows}
-    </div>`;
+    // points bought add their own health / energy; every other point of attribute adds at the per-attribute rate
+    let life = B.characterLife + f("characterLife"), mana = B.characterMana + f("characterMana");
+    for (const a of ATTR_KEYS)
+      life += (state.attr[a] || 0) * SH.lifePerPoint[a] + SH.lifePerAttribute[a] * (attr[a].total - attr[a].own);
+    mana += (state.attr.intelligence || 0) * SH.energyPerPoint.intelligence
+      + SH.energyPerAttribute.intelligence * (attr.intelligence.total - attr.intelligence.own);
+    life *= 1 + f("characterLifeModifier") / 100;
+    mana *= 1 + f("characterManaModifier") / 100;
+    const ability = (flat, attrTotal, pct) => Math.max(0, (flat + state.level * 12 + attrTotal * 0.5) * (1 + pct / 100) + 53);
+    const oa = ability(B.characterOffensiveAbility + f("characterOffensiveAbility"), attr.dexterity.total, f("characterOffensiveAbilityModifier"));
+    const da = ability(B.characterDefensiveAbility + f("characterDefensiveAbility"), attr.strength.total, f("characterDefensiveAbilityModifier"));
+    // armour: hit-chance-weighted average over the body regions
+    let arm = 0, w = 0;
+    for (const [reg, ch] of Object.entries(SH.regionChance || {})) {
+      arm += ch * ((armour[reg] || 0) + f("defensiveProtection")) * (1 + f("defensiveProtectionModifier") / 100); w += ch;
+    }
+    return { characterStrength: attr.strength.total, characterDexterity: attr.dexterity.total,
+             characterIntelligence: attr.intelligence.total, characterLife: life, characterMana: mana,
+             characterOffensiveAbility: oa, characterDefensiveAbility: da, defensiveProtection: w ? arm / w : 0 };
+  }
+
+  const SHEET_ROWS = ["characterStrength", "characterDexterity", "characterIntelligence", "characterLife",
+                      "characterMana", "characterOffensiveAbility", "characterDefensiveAbility", "defensiveProtection"];
+  function sheetData() {
+    const gear = gearContrib(), tal = talentContrib();
+    const both = (k) => (gear.flat[k] || 0) + (tal[k] || 0);
+    const total = computeSheet(both, gear.armour);
+    const base = computeSheet(() => 0, {});
+    const gearArm = computeSheet(() => 0, gear.armour).defensiveProtection;   // region-weighted gear armour alone
+    const pen = DATA.difficulty[state.difficulty] || {};
+    const resists = [];
+    for (const m of DATA.statMeta || []) {
+      if (m.group !== "resist") continue;
+      const el = ELEMENTAL.has(m.field) ? "defensiveElementalResistance" : null;
+      const g = (gear.flat[m.field] || 0) + (el ? gear.flat[el] || 0 : 0);
+      const t = (tal[m.field] || 0) + (el ? tal[el] || 0 : 0);
+      const b = Number(pen[m.field] || 0);
+      const cap = m.cap + both(m.field + "MaxResist") + both("defensiveAllMaxResist");
+      resists.push({ name: m.name, base: b, gear: g, talents: t, raw: b + g + t, cap });
+    }
+    const pcts = (DATA.statMeta || []).filter((m) => m.group === "pct" && both(m.field))
+      .map((m) => ({ name: m.name, gear: gear.flat[m.field] || 0, talents: tal[m.field] || 0 }));
+    return { gear, tal, total, base, gearArm, resists, pcts };
+  }
+
+  // Character sheet: Stat | Base | Gear | Talents | Total. Base = no gear, no talents; Gear / Talents = their flat
+  // bonuses; Total runs the game's formulas (attributes feed health / energy / OA / DA; % bonuses multiply).
+  function totalsTableHTML() {
+    const d = sheetData();
+    const r = (v) => Math.round(v);
+    const cell = (v) => `<span class="stat-src stat-val${v > 0 ? " pos" : v < 0 ? " neg" : ""}">${v ? fmt(r(v)) : "—"}</span>`;
+    const head = `<div class="stat-header"><span>Stat</span><span>Base</span><span>Gear</span><span>Talents</span><span>Total</span></div>`;
+    let rows = "";
+    for (const f of SHEET_ROWS) {
+      const g = f === "defensiveProtection" ? d.gearArm + (d.gear.flat[f] || 0) : (d.gear.flat[f] || 0);
+      rows += `<div class="stat-row"><span class="stat-key">${esc(metaOf.get(f)?.name || f)}</span>
+        <span class="stat-base">${r(d.base[f])}</span>${cell(g)}${cell(d.tal[f] || 0)}
+        <span class="stat-total">${r(d.total[f])}</span></div>`;
+    }
+    for (const p of d.pcts)
+      rows += `<div class="stat-row"><span class="stat-key">${esc(p.name)}</span><span class="stat-base">0</span>
+        ${cell(p.gear)}${cell(p.talents)}<span class="stat-total">${r(p.gear + p.talents)}%</span></div>`;
+    let res = "";
+    for (const x of d.resists) {
+      if (!x.raw && !x.gear && !x.talents) continue;
+      const capped = x.raw > x.cap;
+      res += `<div class="stat-row${capped ? " capped" : ""}">
+        <span class="stat-key">${esc(x.name)}</span>
+        <span class="stat-base ${x.base < 0 ? "stat-val neg" : ""}">${x.base}</span>${cell(x.gear)}${cell(x.talents)}
+        <span class="stat-total" title="Maximum ${r(x.cap)}%">${r(Math.min(x.raw, x.cap))}%</span></div>`;
+    }
+    return `<div class="stat-grid four">${head}${rows}</div>${res ? `<div class="stat-grid four sheet-res">${head}${res}</div>` : ""}`;
   }
 
   // ── item detail helpers (unchanged) ─────────────────────────────────────────
@@ -348,7 +436,7 @@
       const v = Number((item.stats || {})[m.field] || 0);
       if (!v) continue;
       rows += `<div class="stat-row"><span class="stat-key">${esc(m.name)}</span>
-        <span class="stat-total stat-val ${v > 0 ? "pos" : "neg"}">${fmt(v)}</span></div>`;
+        <span class="stat-total stat-val ${v > 0 ? "pos" : "neg"}">${fmt(v)}${PCT_GROUPS.has(m.group) ? "%" : ""}</span></div>`;
     }
     if (!rows) return `<p class="muted">No summary stats.</p>`;
     return `<div class="stat-grid single"><div class="stat-header"><span>Stat</span><span>Value</span></div>${rows}</div>`;
@@ -436,7 +524,25 @@
           <span class="cpb-count ${devUsedN > devAvail ? "over" : ""}">${devUsedN} / ${devAvail}</span>
         </button>
       </div>
+      ${attrPanelHTML()}
     </section>`;
+  }
+
+  // attribute points: − / + per attribute, the attribute's own value (base + points), points left
+  function attrPanelHTML() {
+    const left = attrPointsAvailable() - attrPointsUsed();
+    const B = SH.base || {};
+    const rows = ATTR_KEYS.map((a) => {
+      const pts = state.attr[a] || 0;
+      const name = metaOf.get(ATTR_FIELD[a])?.name || a;
+      return `<div class="cp-attr">
+        <span class="cpa-name">${esc(name)}</span>
+        <button class="mb-btn" data-action="attr-dec" data-attr="${a}" ${pts <= 0 ? "disabled" : ""} aria-label="Remove a point from ${esc(name)}">−</button>
+        <span class="cpa-val">${B[ATTR_FIELD[a]] + pts * SH.pointValue[a]}</span>
+        <button class="mb-btn" data-action="attr-inc" data-attr="${a}" ${left <= 0 ? "disabled" : ""} aria-label="Add a point to ${esc(name)}">＋</button>
+      </div>`;
+    }).join("");
+    return `<div class="cp-attrs">${rows}<span class="cpa-left ${left < 0 ? "over" : ""}">Attribute points <b>${left}</b></span></div>`;
   }
 
   // ══ HOME VIEW ════════════════════════════════════════════════════════════════
@@ -1195,12 +1301,19 @@
       case "devotion": openDevotion(); break;
       case "share": shareBuild(); break;
       case "clear":
-        if (!confirm("Reset the entire build (gear, masteries, skills, devotion)?")) break;
+        if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
-        state.masteries = []; state.bar = {}; state.skills = {}; state.devotion = {};
+        state.masteries = []; state.bar = {}; state.attr = {}; state.skills = {}; state.devotion = {};
         persist(); renderApp(); break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
       case "nav-item": openDetail(el.dataset.id); break;
+      case "attr-inc": case "attr-dec": {
+        const a = el.dataset.attr; if (!ATTR_KEYS.includes(a)) break;
+        const up = el.dataset.action === "attr-inc";
+        if (up && attrPointsUsed() >= attrPointsAvailable()) break;
+        state.attr[a] = Math.max(0, (state.attr[a] || 0) + (up ? 1 : -1));
+        persist(); renderApp(); break;
+      }
     }
   }
   function onAppInput(e) {
@@ -1208,9 +1321,11 @@
     if (!e.target.classList.contains("cp-level-input")) return;
     const v = clamp(parseInt(e.target.value, 10) || 1, 1, PROG.maxLevel);
     state.level = v; legalizeSkills();
-    const refunded = trimToBudget();
+    const refunded = trimToBudget(), attrRefunded = trimAttrToBudget();
     persist(); renderApp();
-    if (refunded) toast(`Refunded ${refunded} skill point${refunded > 1 ? "s" : ""}`);
+    const msg = [refunded && `${refunded} skill point${refunded > 1 ? "s" : ""}`,
+                 attrRefunded && `${attrRefunded} attribute point${attrRefunded > 1 ? "s" : ""}`].filter(Boolean);
+    if (msg.length) toast(`Refunded ${msg.join(" and ")}`);
   }
   function onOverlayClick(e) {
     const el = e.target.closest("[data-action]");
@@ -1276,7 +1391,7 @@
   document.getElementById("overlay-root").addEventListener("input", onOverlayInput);
   document.getElementById("detail-overlay-root").addEventListener("click", onDetailClick);
   document.addEventListener("keydown", onKeydown);
-  legalizeSkills(); legalizeDevotion();     // sanitize any loaded state now that helpers exist
+  legalizeSkills(); legalizeDevotion(); trimAttrToBudget();     // sanitize any loaded state now that helpers exist
   renderApp();
 
   // opened from a share link: load it (asking first if this browser already holds a build), then drop the hash

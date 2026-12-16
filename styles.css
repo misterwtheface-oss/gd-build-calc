@@ -201,7 +201,7 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 /* ═══ STAT TABLE ═══ */
 .stat-grid { display: flex; flex-direction: column; gap: 1px; }
 .stat-header, .stat-row { display: grid; grid-template-columns: 1fr 3rem 3.4rem 3.4rem; align-items: center; }
-.stat-grid.four .stat-header, .stat-grid.four .stat-row { grid-template-columns: 1fr 2.7rem 3rem 3rem 3.2rem; }
+.stat-grid.four .stat-header, .stat-grid.four .stat-row { grid-template-columns: 1fr 2.8rem 3.2rem 3.7rem 3.2rem; column-gap: 2px; }
 .stat-grid.single .stat-header, .stat-grid.single .stat-row { grid-template-columns: 1fr 4rem; }
 .stat-header { font-size: .7rem; text-transform: uppercase; letter-spacing: .03em; color: var(--text-dim); padding: 0 4px 3px; border-bottom: 1px solid var(--border); margin-bottom: 2px; }
 .stat-header span { text-align: right; }
@@ -280,6 +280,14 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .cpb-label { font-size: .64rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); }
 .cpb-count { font-size: .98rem; font-weight: 700; color: var(--text); }
 .cpb-count.over, .devo-count.over, .st-points.over, .cpb-count.over { color: var(--neg); }
+/* attribute points: one row per attribute (name, −, value, +), points left; full width under the budgets */
+.cp-attrs { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .9rem; }
+.cp-attr { display: flex; align-items: center; gap: .15rem; }
+.cpa-name { font-size: .74rem; color: var(--gd-button-dim); min-width: 4.4rem; }
+.cpa-val { min-width: 2.2rem; text-align: center; font-variant-numeric: tabular-nums; color: var(--gd-number); }
+.cpa-left { font-size: .74rem; color: var(--gd-button-dim); margin-left: auto; }
+.cpa-left b { color: var(--gd-number); }
+.cpa-left.over b { color: var(--neg); }
 
 /* ══ SKILL TREE overlay ═══════════════════════════════════════════════════ */
 .skilltree-panel { width: 96vw; max-width: 1180px; height: 90vh; max-height: 90vh; display: flex; flex-direction: column; }
@@ -619,9 +627,9 @@ button:disabled, button:disabled:hover { border-image-source: var(--t-btn-off); 
 .overlay-close:hover { background-image: var(--t-close-over); } .overlay-close:active { background-image: var(--t-close-down); }
 .mb-btn, .tip-step, .devo-zoom button { width: 32px; min-width: 32px; height: 32px; padding: 0; border: 0; border-image: none;
   font-size: 0; background: var(--t-inc) center / 24px 24px no-repeat; image-rendering: pixelated; }
-.mb-btn[data-action="mb-dec"], .tip-step[data-tip="-1"], .devo-zoom button[data-d="-1"] { background-image: var(--t-dec); }
-.mb-btn[data-action="mb-dec"]:hover, .tip-step[data-tip="-1"]:hover, .devo-zoom button[data-d="-1"]:hover { background-image: var(--t-dec-over); border-image: none; }
-.mb-btn[data-action="mb-inc"]:hover, .tip-step[data-tip="1"]:hover, .devo-zoom button[data-d="1"]:hover { background-image: var(--t-inc-over); border-image: none; }
+.mb-btn[data-action="mb-dec"], .mb-btn[data-action="attr-dec"], .tip-step[data-tip="-1"], .devo-zoom button[data-d="-1"] { background-image: var(--t-dec); }
+.mb-btn[data-action="attr-dec"]:hover, .mb-btn[data-action="mb-dec"]:hover, .tip-step[data-tip="-1"]:hover, .devo-zoom button[data-d="-1"]:hover { background-image: var(--t-dec-over); border-image: none; }
+.mb-btn[data-action="attr-inc"]:hover, .mb-btn[data-action="mb-inc"]:hover, .tip-step[data-tip="1"]:hover, .devo-zoom button[data-d="1"]:hover { background-image: var(--t-inc-over); border-image: none; }
 .mb-btn:disabled, .tip-step:disabled { opacity: .35; border-image: none; }
 
 /* text fields and drop-downs: genericbox frame, the game's drop-down arrow */
@@ -701,3 +709,5 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 @media (max-width: 600px) {
   .header-actions button { font-size: .85rem; }
 }
+.stat-grid.sheet-res { margin-top: .6rem; }
+.stat-grid.four .stat-key { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; }
