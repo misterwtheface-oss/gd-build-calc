@@ -511,6 +511,8 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .dsr-stats { list-style: none; margin: .25rem 0 0; padding-left: 1rem; }
 .dsr-stats li { font-size: .74rem; color: var(--text-muted); display: flex; justify-content: space-between; gap: .5rem; }
 .dsr-stats b { color: var(--pos); }
+/* a game tooltip line (DAT-9) reads as one sentence, not a name/value pair */
+.dsr-stats li.tip-line { display: block; }
 
 
 @media (max-width: 900px) {

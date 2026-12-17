@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { skillLines, fallbackFields } from "./tools/skill_lines.mjs";
+import { tooltipLines, unprintedFields } from "./tools/tooltip_lines.mjs";
 
 // the game-UI kit first (gd-ui.css, fonts, frames, data/affinities.json); it fails the build on any unresolved piece
 execFileSync("python", [path.join("tools", "build_ui.py")], { stdio: "inherit" });
@@ -194,6 +194,7 @@ function buildItem(recPath, rec, slotId) {
     traits: deriveTraits(rec),
     conflicts: [],                      // separate channel; unused in P0 (kept for the house model)
     stats,
+    lines: tooltipLines(rec, { item: true }),   // the game's tooltip lines for the card (DAT-9); stats stay for totals
     skills,
     set: rec.itemSetName ? String(rec.itemSetName).replace(/^records.*[\/\\]/, "").replace(/\.dbr$/, "") : null,
   };
@@ -456,7 +457,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       }
       const ranks = N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1;
       const _scaling = n.masteryBar ? [] : skillScaling(sRec, ranks);
-      const _lines = n.masteryBar ? [] : skillLines(sRec, ranks, labelOf);     // tooltip lines in the game's words (DAT-9)
+      const _lines = n.masteryBar ? [] : tooltipLines(sRec, { ranks, skillClass: sRec.Class });   // the game's tooltip lines (DAT-9)
       // classify from the record Class (drives the tooltip subtitle AND local-vs-global edge scope)
       const rc = String(sRec.Class || rec.Class || "");
       const kind = /Passive/.test(rc) ? "Passive"
@@ -550,7 +551,7 @@ const constellations = Object.entries(devoRaw).map(([recPath, c]) => {
     if (px) dvPixels++;
     const g = starGrants(s.grants);
     return { i: i + 1, px: px ? px[0] : null, py: px ? px[1] : null,
-             name: s.name || c.name, desc: s.desc || "", stats: g.stats, power: g.power };
+             name: s.name || c.name, desc: s.desc || "", stats: g.stats, lines: tooltipLines(s.grants || {}), power: g.power };
   });
   const placed = stars.filter((s) => s.px != null);
   const cx = placed.length ? Math.round(placed.reduce((a, s) => a + s.px, 0) / placed.length) : 0;
@@ -676,5 +677,5 @@ console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${
 execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), "."], { stdio: "inherit" });
 // combo guides (DAT-4/5): one dossier per mastery pair, from the skill trees just written into data.js, with the
 // authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
-{ const fb = fallbackFields(); if (fb.length) console.log(`  skill tooltips: ${fb.length} stat fields still use a generic label: ${fb.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
+{ const up = unprintedFields(); if (up.length) console.log(`  tooltips: ${up.length} record fields have values no game tooltip code reads (not shown): ${up.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
 execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });

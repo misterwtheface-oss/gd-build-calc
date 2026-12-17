@@ -447,6 +447,7 @@
     return assoc.length ? `<div class="primary-traits">${assoc.map(traitBanner).join("")}</div>` : "";
   }
   function itemStatsHTML(item) {
+    if (item.lines && item.lines.length) return `<ul class="tip-stats">${item.lines.map((l) => `<li>${tipLineHTML(l)}</li>`).join("")}</ul>`;
     let rows = "";
     for (const m of DATA.statMeta) {
       const v = Number((item.stats || {})[m.field] || 0);
@@ -1059,7 +1060,8 @@
       `<span class="aff-give" style="--aff:${esc(affColor.get(g.name) || "#888")}">+${g.amount} ${esc(g.name)}</span>`).join("");
     const starsHTML = sel.stars.map((s) => {
       const on = !!state.devotion[`${sel.id}:${s.i}`];
-      const stats = (s.stats || []).map((st) => `<li>${esc(st.name)} <b>${esc(fmtVal(Array.isArray(st.value) ? st.value[0] : st.value, st.conv))}</b></li>`).join("");
+      const stats = s.lines ? s.lines.map((l) => `<li class="tip-line">${tipLineHTML(l)}</li>`).join("")
+        : (s.stats || []).map((st) => `<li>${esc(st.name)} <b>${esc(fmtVal(Array.isArray(st.value) ? st.value[0] : st.value, st.conv))}</b></li>`).join("");
       return `<div class="devo-starrow ${on ? "on" : ""}"${view ? "" : ` data-action="devo-star" data-cid="${esc(sel.id)}" data-i="${s.i}"`}>
         <div class="dsr-head"><span class="dsr-dot ${on ? "on" : ""}"></span><span class="dsr-name">${esc(s.name)}</span>${s.power ? `<span class="dsr-power">✦ Celestial Power</span>` : ""}</div>
         ${stats ? `<ul class="dsr-stats">${stats}</ul>` : ""}</div>`;
@@ -1187,6 +1189,26 @@
     const sign = v > 0 && mod ? "+" : "";
     return `<b>${sign}${v}${tipUnit(sc.conv)}</b> ${esc(nm)}`;
   }
+  // One tooltip line (DAT-9, tools/tooltip_lines.mjs): tpl with {i|spec} over per-rank args, spec from the game's
+  // format code: d integer, t number without a trailing .0, 0/1 fixed decimals, leading + signed. Shared by skill
+  // cards, item cards and devotion stars. nextR adds the next-rank preview.
+  function tipNum(v, spec) {
+    const sign = spec[0] === "+" && v > 0 ? "+" : "", s = spec.replace("+", "");
+    const txt = s === "d" ? String(Math.round(v)) : s === "t" ? String(Math.round(v * 10) / 10) : v.toFixed(Number(s) || 0);
+    return sign + txt;
+  }
+  function tipLineHTML(sc, r = 1, nextR = null) {
+    const argAt = (a, rr) => a[Math.min(Math.max(rr, 1), a.length) - 1];
+    const vals = (rr) => sc.args.map((a) => argAt(a, rr));
+    const render = (rr, bold) => esc(sc.tpl).replace(/\{(\d)\|([^}]*)\}/g, (m, i, spec) => {
+      const v = tipNum(vals(rr)[i], spec);
+      return bold ? `<b>${v}</b>` : v;
+    }).replace(/(^|[^\d.])(1(?:\.0)?)(<\/b>)? Seconds/g, "$1$2$3 Second");   // the game says "1 Second"
+    const specs = [...sc.tpl.matchAll(/\{(\d)\|([^}]*)\}/g)].reduce((o, m) => ((o[m[1]] = m[2]), o), {});
+    const pv = (rr) => vals(rr).slice(0, sc.nx || 1).map((v, i) => tipNum(v, specs[i] || "t")).join("-");
+    const more = nextR != null && pv(nextR) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(nextR))}</span>` : "";
+    return render(r, true) + more;
+  }
   function buildTooltipHTML(node, cid, rank, view = false) {
     const cname = ST.classes[cid]?.name || "";
     const tierReq = TIER_LEVELS[node.tier - 1] || 1;
@@ -1195,21 +1217,12 @@
     const valAt = (sc, r) => sc.scalar ? sc.values[0] : sc.values[Math.min(Math.max(r, 1), sc.values.length) - 1];
     // node.lines (DAT-9): the game's tooltip lines, tpl with {i} / {i:1} placeholders over per-rank args; a line
     // without tpl is a generic labelled stat (labels.json fallback)
-    const stats = (node.lines || node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
+    // node.lines are already the game's lines in the game's order; the old raw list keeps its hide-list and sort
+    const stats = node.lines ? node.lines : (node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
       .sort((a, b) => (TIP_CAT[a.cat] ?? 8) - (TIP_CAT[b.cat] ?? 8));
-    const argAt = (a, r) => a[Math.min(Math.max(r, 1), a.length) - 1];
-    const num = (v, d) => (d ? (Math.round(v * 10) / 10) : Math.round(v)).toLocaleString("en-US");
-    const fill = (sc, r, bold) => esc(sc.tpl).replace(/\{(\d)(?::1)?\}/g, (m, i) => {
-      const v = num(argAt(sc.args[i], r), m.includes(":1"));
-      return bold ? `<b>${v}</b>` : v;
-    });
     const line = (sc) => {
       const r = rank > 0 ? rank : 1, last = rank > 0 && rank < node.maxLevel && !sc.scalar;
-      if (sc.tpl) {
-        const cur = fill(sc, r, true).replace(/(^|[^\d.,])1(<\/b>)? Seconds/g, "$11$2 Second");   // the game says "1 Second"
-        const pv = (rr) => sc.args.slice(0, sc.nx || 1).map((a, i) => num(argAt(a, rr), /\{\d:1\}/.test(sc.tpl) && sc.tpl.includes(`{${i}:1}`))).join("-");
-        return `<li>${cur}${last && pv(r + 1) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(r + 1))}</span>` : ""}</li>`;
-      }
+      if (sc.tpl) return `<li>${tipLineHTML(sc, r, last ? r + 1 : null)}</li>`;
       const cur = valAt(sc, r);
       const nxt = last ? valAt(sc, rank + 1) : null;
       return `<li>${tipStat(sc, cur)}${nxt != null && nxt !== cur ? ` <span class="tip-next">→ ${esc(String(nxt) + tipUnit(sc.conv))}</span>` : ""}</li>`;

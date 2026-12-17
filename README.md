@@ -30,6 +30,9 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `dossiers.js` (`window.GD_DOSSIERS`: one dossier per mastery pair + each tree's skill records) for the in-app
   guide, and a markdown copy per combo to `docs/dossiers/<combo>.md` (private, git-ignored). `--only <Combo>` writes
   one; `--dump <mastery id>` prints how each skill of a tree is classified.
+- **Tooltips (DAT-9):** `tools/tooltip_lines.mjs` builds every skill, item and devotion-star line from the game's own
+  rules (`data/model/tooltip_attributes.json` in the datamine, made by its `tools/tooltip_attrs.py` from the Game.dll
+  decompile) and the game's format strings; raw `scaling` / `stats` stay for the totals.
 - **Hotbar split:** main attack = cooldown <= 2s after modifiers (a child's `skillCooldownTime` is added) and no
   `skillActiveDuration` (traps, pools, fields are cast and left: cooldown). A child that crosses the line gets its own
   listing (`cdOnly` / `cdWithout`); a 100% conversion child takes the skill out of the lane it drains (`without`).
