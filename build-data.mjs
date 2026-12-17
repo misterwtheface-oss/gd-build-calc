@@ -197,6 +197,7 @@ function buildItem(recPath, rec, slotId) {
     lines: tooltipLines(rec, { item: true }),   // the game's tooltip lines for the card (DAT-9); stats stay for totals
     skills,
     set: rec.itemSetName ? String(rec.itemSetName).replace(/^records.*[\/\\]/, "").replace(/\.dbr$/, "") : null,
+    cls: rec.Class,                     // which components / augments fit it (CRAFT-1)
   };
 }
 
@@ -212,6 +213,40 @@ for (const [recPath, rec] of Object.entries(relicsRaw)) {
   if (!SHIP_RARITY.has(rec.itemClassification)) continue;
   items.push(buildItem(recPath, rec, "relic"));
 }
+
+// components (ItemRelic) and augments (ItemEnchantment) socket into a gear item (CRAFT-1). Each record says which
+// item kinds it fits with a 0/1 flag per kind; the flag names map onto item classes here. Records without a
+// resolved name are never shown in game (tag left unresolved): skipped and counted.
+const FIT_CLASSES = {
+  amulet: ["ArmorJewelry_Amulet"], medal: ["ArmorJewelry_Medal"], ring: ["ArmorJewelry_Ring"],
+  head: ["ArmorProtective_Head"], chest: ["ArmorProtective_Chest"], shoulders: ["ArmorProtective_Shoulders"],
+  hands: ["ArmorProtective_Hands"], legs: ["ArmorProtective_Legs"], feet: ["ArmorProtective_Feet"],
+  waist: ["ArmorProtective_Waist"], shield: ["WeaponArmor_Shield"], offhand: ["WeaponArmor_Offhand"],
+  sword: ["WeaponMelee_Sword"], axe: ["WeaponMelee_Axe"], mace: ["WeaponMelee_Mace"], dagger: ["WeaponMelee_Dagger"],
+  scepter: ["WeaponMelee_Scepter"], ranged1h: ["WeaponHunting_Ranged1h"], ranged2h: ["WeaponHunting_Ranged2h"],
+  sword2h: ["WeaponMelee_Sword2h"], axe2h: ["WeaponMelee_Axe2h"], mace2h: ["WeaponMelee_Mace2h"],
+  spear2h: ["WeaponMelee_Spear2h"],
+};
+const componentsRaw = readJSON(path.join(TABLES, "components.json"));
+const augmentsRaw = readJSON(path.join(TABLES, "augments.json"));
+function buildCraft(table, cls, kind) {
+  const out = []; let unnamed = 0, noIcon = 0;
+  for (const [recPath, rec] of Object.entries(table)) {
+    if (rec.Class !== cls) continue;
+    if (!rec.name || /^tag/.test(rec.name)) { unnamed++; continue; }
+    const fits = Object.keys(FIT_CLASSES).filter((f) => Number(rec[f]) === 1).flatMap((f) => FIT_CLASSES[f]);
+    if (!fits.length) continue;
+    const it = buildItem(recPath, rec, kind);
+    it.name = it.name.replace(/^\^\w/, "").trim();          // "^k" = the game's text-colour code (rare tint); rarity carries it
+    if (!it.icon) noIcon++;
+    out.push({ ...it, fits, faction: rec.factionSource || null });
+  }
+  if (noIcon) warnings.push(`${noIcon} ${kind} icon(s) not extracted yet: run _gd_extract/tools/extract_assets.py with the game closed`);
+  console.log(`  ${kind}s: ${out.length} shipped, ${unnamed} unnamed records skipped`);
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+const components = buildCraft(componentsRaw, "ItemRelic", "component");
+const augments = buildCraft(augmentsRaw, "ItemEnchantment", "augment");
 
 // reference-only items (DAT-8): Rare items the guides name (pair gear model + authored strategy) get a card in the
 // guide, never a place in the item picker (user 2026-12-16: cards only). One record per name, the highest item level.
@@ -625,7 +660,7 @@ console.log("─".repeat(52));
 const hard = errors.length + (STRICT ? warnings.length : 0);
 if (hard) { console.error(`BUILD FAILED: ${hard} error(s). data.js left untouched.`); process.exit(1); }
 
-const data = { masteries, items, refItems, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
+const data = { masteries, items, refItems, components, augments, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
   progression: {
     maxLevel: progression.maxPlayerLevel, maxDevotionPoints: progression.maxDevotionPoints,
     masteryBarMax: progression.masteryBarMax, tierLevels: progression.skillMasteryTierLevel,

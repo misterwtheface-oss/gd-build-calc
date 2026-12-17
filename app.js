@@ -33,6 +33,10 @@
   const DOSS = window.GD_DOSSIERS || { combos: {}, single: {}, records: {} };
 
   const byId = new Map((DATA.items || []).map((it) => [it.id, it]));
+  // components and augments (CRAFT-1): one of each per gear item, if the item's class is in its `fits`
+  const compById = new Map((DATA.components || []).map((c) => [c.id, c]));
+  const augById = new Map((DATA.augments || []).map((c) => [c.id, c]));
+  const craftFits = (c, it) => !!(c && it && (c.fits || []).includes(it.cls));
   const traitById = new Map((DATA.traits || []).map((t) => [t.id, t]));
   const slotById = new Map((DATA.slots || []).map((s) => [s.id, s]));
   const affColor = new Map((DV.affinities || []).map((a) => [a.name, a.color]));
@@ -64,6 +68,8 @@
     skills: {},               // { skillPath: rank }
     devotion: {},             // { "cid:starIndex": true }
     build: {},                // { slotId: itemId | null }
+    comp: {},                 // { slotId: componentId } socketed in that slot's item
+    aug: {},                  // { slotId: augmentId } applied to that slot's item
     difficulty: "Normal",
     ovl: null,                // item selector
     skill: null,              // { cid } skill-tree overlay
@@ -90,20 +96,22 @@
   // NOTE: legalize runs at the very bottom, once all const helpers are initialized.
 
   // ── persistence ──────────────────────────────────────────────────────────
-  // Saved shape v2 = { v, level, masteries, bar, attr, skills, devotion, build, difficulty }. v1 (and a save with no
-  // `v`, the pre-versioning shape) is the same without `attr`, which loads as no points spent.
-  const SAVE_VERSION = 2;
+  // Saved shape v3 = { v, level, masteries, bar, attr, skills, devotion, build, comp, aug, difficulty }. v2 is the same
+  // without comp / aug (no components or augments); v1 (and a save with no `v`, the pre-versioning shape) also lacks
+  // `attr`, which loads as no points spent.
+  const SAVE_VERSION = 3;
   function fromSaved(v) {
     if (!v || typeof v !== "object") return {};
     // (runs before the html helpers below are initialised, so no clamp() here)
     return { level: Math.max(1, Math.min(PROG.maxLevel, Number(v.level) || PROG.maxLevel)), masteries: (v.masteries || []).filter((c) => ST.classes[c]).slice(0, 2),
              bar: v.bar || {}, skills: v.skills || {},
              attr: Object.fromEntries(ATTR_KEYS.map((a) => [a, Math.max(0, Math.floor(Number((v.attr || {})[a]) || 0))])), devotion: v.devotion || {}, build: v.build || {},
+             comp: v.comp || {}, aug: v.aug || {},
              difficulty: DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Normal" };
   }
   function toSaved() {
     return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, attr: state.attr, skills: state.skills,
-             devotion: state.devotion, build: state.build, difficulty: state.difficulty };
+             devotion: state.devotion, build: state.build, comp: state.comp, aug: state.aug, difficulty: state.difficulty };
   }
   function load() {
     try { return fromSaved(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch { return {}; }
@@ -321,7 +329,8 @@
     const flat = {}, armour = {};
     for (const s of DATA.slots || []) {
       const it = byId.get(state.build[s.id]); if (!it) continue;
-      for (const [k, v] of Object.entries(it.stats || {})) {
+      const parts = [it, compById.get(state.comp[s.id]), augById.get(state.aug[s.id])].filter((x, i) => !i || craftFits(x, it));
+      for (const [k, v] of parts.flatMap((x) => Object.entries(x.stats || {}))) {
         const reg = k === "defensiveProtection" ? (SH.regionOfSlot || {})[s.type] : null;
         if (reg) armour[reg] = (armour[reg] || 0) + Number(v);
         else flat[k] = (flat[k] || 0) + Number(v || 0);
@@ -504,7 +513,8 @@
       const it = state.build[s.id] ? byId.get(state.build[s.id]) : null;
       const style = `left:${pct(s.x, cw)};top:${pct(s.y, ch)};width:${pct(s.w, cw)};height:${pct(s.h, ch)}`;
       const inner = it
-        ? `<img class="pd-item" src="assets/${esc(it.icon)}" alt="" title="${esc(it.name)}">`
+        ? `<img class="pd-item" src="assets/${esc(it.icon)}" alt="" title="${esc([it.name, compById.get(state.comp[s.id])?.name,
+            augById.get(state.aug[s.id])?.name].filter(Boolean).join(" + "))}">`
         : (s.silhouette ? `<img class="pd-silhouette" src="assets/${esc(s.silhouette)}" alt="">` : "");
       return `<div class="pd-slot ${it ? "filled " + raritySlug(it.rarity) : ""}" style="${style}"
           data-action="open-slot" data-slot="${esc(s.id)}" title="${esc(slotById.get(s.id)?.name || s.id)}">${inner}</div>`;
@@ -597,7 +607,8 @@
   function openOverlay(slotId) {
     const slot = slotById.get(slotId);
     if (!slot) return;
-    state.ovl = { slotId, pending: state.build[slotId] || null, search: "" };
+    state.ovl = { slotId, pending: state.build[slotId] || null, search: "",
+                  comp: state.comp[slotId] || "", aug: state.aug[slotId] || "" };
     const pool = itemsBySlotType.get(slot.type) || [];
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(label)}</option>`;
     const rarities = [...new Set(pool.map((it) => it.rarity))].sort((a, b) => rarityRank(b) - rarityRank(a));
@@ -662,15 +673,34 @@
       ? `<div class="ovl-right-top"><h3 class="${raritySlug(pending.rarity)}">${esc(pending.name)}</h3>
            <div class="ovl-sub muted">${esc(pending.rarity)}${pending.levelReq ? " · Level " + pending.levelReq : ""}</div>
            <button class="ghost" data-action="detail" data-id="${esc(pending.id)}">View details</button></div>
-         <div class="ovl-right-body">${traitBannersHTML(pending)}${itemSkillsHTML(pending)}</div>`
+         <div class="ovl-right-body">${craftPickHTML(pending)}${traitBannersHTML(pending)}${itemSkillsHTML(pending)}</div>`
       : "";
     panel.querySelector(".overlay-body").classList.toggle("has-selection", !!pending);
     const equip = panel.querySelector(".ovl-equip"); if (equip) equip.disabled = !pending;
     SCROLLERS.forEach((sel, i) => { const el = panel.querySelector(sel); if (el) el.scrollTop = saved[i]; });
   }
+  // component + augment for the item being picked: drop-downs of what fits its class, the chosen one's lines below
+  function craftPickHTML(it) {
+    if (!it || it.slot === "relic") return "";
+    const o = state.ovl;
+    if (!craftFits(compById.get(o.comp), it)) o.comp = "";
+    if (!craftFits(augById.get(o.aug), it)) o.aug = "";
+    const sel = (role, list, cur, label) => {
+      const fit = list.filter((c) => craftFits(c, it));
+      return `<label class="craft-pick"><span>${label}</span><select data-role="${role}" aria-label="${label}">
+        <option value="">None</option>${fit.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>`;
+    };
+    const chosen = [compById.get(o.comp), augById.get(o.aug)].filter(Boolean);
+    return `<div class="craft-picks">${sel("craft-comp", DATA.components || [], o.comp, "Component")}${sel("craft-aug", DATA.augments || [], o.aug, "Augment")}</div>`
+      + chosen.map((c) => `<div class="craft-lines"><div class="ovl-sub muted">${esc(c.name)}</div>${itemStatsHTML(c)}${itemSkillsHTML(c)}</div>`).join("");
+  }
   function equipPending(id) {
     if (!state.ovl) return;
-    state.build[state.ovl.slotId] = id; persist();
+    state.build[state.ovl.slotId] = id;
+    const it = byId.get(id);
+    state.comp[state.ovl.slotId] = it && craftFits(compById.get(state.ovl.comp), it) ? state.ovl.comp : undefined;
+    state.aug[state.ovl.slotId] = it && craftFits(augById.get(state.ovl.aug), it) ? state.ovl.aug : undefined;
+    persist();
     if (layers[layers.length - 1] === "det") { layers.pop(); hideDetail(); history.go(-2); }   // equipped from the detail page
     else closeTop();
   }
@@ -1374,7 +1404,8 @@
       for (const [, info] of nodeByPath) if (info.node.name && !info.node.masteryBar)
         (refMaps.skill.get(info.node.name) || refMaps.skill.set(info.node.name, []).get(info.node.name)).push(info);
       for (const c of DV.constellations || []) if (!refMaps.devo.has(c.name)) refMaps.devo.set(c.name, c);
-      for (const it of [...(DATA.items || []), ...(DATA.refItems || [])]) if (!refMaps.item.has(it.name)) refMaps.item.set(it.name, it);   // refItems: guide-only cards
+      for (const it of [...(DATA.items || []), ...(DATA.refItems || []), ...(DATA.components || []), ...(DATA.augments || [])])
+        if (!refMaps.item.has(it.name)) refMaps.item.set(it.name, it);   // refItems: guide-only cards; components / augments (CRAFT-2)
     }
     const sk = refMaps.skill.get(name);
     if (sk) return { kind: "skill", info: sk.find((i) => guideIds.includes(i.cid)) || sk[0] };
@@ -1506,6 +1537,10 @@
       if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? refs(G.plus) : "none"));
       else gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${refs(d.items)}`).join("<br>") : "none"));
       if (G.rr.length) gear.push(dd("RR on gear", G.rr.map((x) => `${esc(x.type)}: ${refs(x.items)}`).join("<br>")));
+      // CRAFT-2: one component and one augment per item; the best for these lanes per item group
+      const craft = (xs) => xs.map((x) => `${ref(x.n)} <span class="dz-tag">${esc(x.fits)}</span><div class="dz-sub">${esc(x.why.join(", "))}</div>`).join("");
+      if ((G.components || []).length) gear.push(dd("Components", craft(G.components)));
+      if ((G.augments || []).length) gear.push(dd("Augments", craft(G.augments)));
       if (G.into.length) gear.push(dd("Converts into a lane", G.into.map(gconv).join("<br>")));
       if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(gconv).join("<br>")));
       if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(gconv).join("<br>")));
@@ -1575,6 +1610,7 @@
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
+        state.comp = {}; state.aug = {};
         state.masteries = []; state.bar = {}; state.attr = {}; state.skills = {}; state.devotion = {};
         persist(); renderApp(); break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
@@ -1643,6 +1679,8 @@
     if (t.classList.contains("ovl-search")) { state.ovl.search = t.value; refreshOverlay(); }
     else if (t.dataset.filter) { pickerFilter[t.dataset.filter] = t.value; refreshOverlay(); }
     else if (t.dataset.role === "devo-jump" && t.value) devoJump(t.value);
+    else if (t.dataset.role === "craft-comp" && state.ovl) { state.ovl.comp = t.value; refreshOverlay(); }
+    else if (t.dataset.role === "craft-aug" && state.ovl) { state.ovl.aug = t.value; refreshOverlay(); }
   }
   function onDetailClick(e) {
     const el = e.target.closest("[data-action]");
@@ -1672,7 +1710,7 @@
       history.replaceState(history.state, "", location.pathname + location.search);
       const hasBuild = state.masteries.length || Object.values(state.build).some(Boolean) || devoUsed();
       if (hasBuild && !confirm("Replace your current build with the shared one?")) return;
-      Object.assign(state, { masteries: [], bar: {}, skills: {}, devotion: {}, build: {} }, v);
+      Object.assign(state, { masteries: [], bar: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {} }, v);
       for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
       legalizeSkills(); legalizeDevotion(); persist(); renderApp();
       toast("Loaded the shared build");

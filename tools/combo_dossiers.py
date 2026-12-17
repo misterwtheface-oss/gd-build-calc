@@ -552,6 +552,8 @@ def build(*ids):
         def conv(pred):
             return uniq(f"{x['src']} ({x['slot']}, {x['conv'].replace('->', ' to ')} {x['pct']}%)" for x in feed
                         if pred(x["conv"].split("->")[0], x["conv"].split("->")[1].replace(" (F/C/L)", "")))[:6]
+        G["components"] = craft_for(COMPONENTS, "ItemRelic", set(top))
+        G["augments"] = craft_for(AUGMENTS, "ItemEnchantment", set(top))
         G["into"] = conv(lambda f, t: t in top and f not in top)
         G["between"] = conv(lambda f, t: f in top and t in top)
         G["out"] = conv(lambda f, t: f in top and t not in top)
@@ -721,6 +723,87 @@ def route_text(D, R):
         s.append(f"Attribute: {R['attr']}" + (f" ({_and(R['attrOther'])} scale{'s' if len(R['attrOther']) == 1 else ''} "
                  f"with {'Spirit' if R['attr'] == 'Cunning' else 'Cunning'})" if R["attrOther"] else "") + ".")
     return " ".join(s)
+
+# ---------------------------------------------------------------- components and augments (CRAFT-2)
+# One component and one augment go on each gear item. For a guide's lanes: the ones that add +% damage (+% Elemental
+# counts for Fire / Cold / Lightning; a DoT-only +% is named as such), flat damage, resistance reduction, or a granted
+# skill that deals the lane. Which item kinds each fits comes from the record's 0/1 kind flags.
+COMPONENTS = jload(os.path.join(EXT, "data", "tables", "components.json"))
+AUGMENTS = jload(os.path.join(EXT, "data", "tables", "augments.json"))
+FIT_WORD = {"amulet": "Amulet", "medal": "Medal", "ring": "Ring", "head": "Head", "chest": "Chest",
+            "shoulders": "Shoulders", "hands": "Hands", "legs": "Legs", "feet": "Feet", "waist": "Belt",
+            "shield": "Shield", "offhand": "Off-hand"}
+ONE_HAND = ["sword", "axe", "mace", "dagger", "scepter", "ranged1h"]
+TWO_HAND = ["ranged2h", "sword2h", "axe2h", "mace2h", "spear2h"]
+WEAPON_FITS = ONE_HAND + TWO_HAND
+ARMOUR_FITS = ["head", "chest", "shoulders", "hands", "legs", "feet", "waist"]
+JEWEL_FITS = ["amulet", "ring", "medal"]
+CRAFT_GROUPS = [("weapons", WEAPON_FITS + ["shield", "offhand"]), ("armour", ARMOUR_FITS), ("jewelry", JEWEL_FITS)]
+
+def fits_text(r):
+    on = lambda ks: [k for k in ks if top(r.get(k)) == 1]
+    w = [FIT_WORD[k] for k in FIT_WORD if top(r.get(k)) == 1]
+    one, two = on(ONE_HAND), on(TWO_HAND)
+    if len(one) == len(ONE_HAND) and len(two) == len(TWO_HAND): w.append("all weapons")
+    else:
+        if len(one) == len(ONE_HAND): w.append("one-handed weapons")
+        elif one: w.append("some one-handed weapons")
+        if len(two) == len(TWO_HAND): w.append("two-handed weapons")
+        elif two: w.append("some two-handed weapons")
+    return ", ".join(w)
+
+def craft_value(r, lanes):
+    """(score, [why]) of one component / augment record for these lanes."""
+    why, score = [], 0.0
+    for f, v in r.items():
+        m = RE_DMG.match(f)
+        if m and top(v):
+            slow, tok, kind = m.groups()
+            h, d = DT[tok]
+            hit = lanes_from({d if slow and d else h}) & lanes
+            if not hit: continue
+            nm = (d if slow and d else h)
+            if kind == "Modifier":
+                why.append(f"+{top(v):g}% {nm}")
+                score += top(v) * (0.5 if slow and d and d != h else 1)
+            elif kind == "Min":
+                why.append(f"+{top(v):g} {nm}" + (" per second" if slow else ""))
+                score += top(v) * 0.5
+            continue
+        m = RE_RR.match(f)
+        if m and top(v):
+            t = m.group(1).replace("Total", "All").replace("Life", "Vitality").replace("Poison", "Acid")
+            if rr_lanes(t) & lanes:
+                why.append(f"-{top(v):g}{'%' if m.group(2) == 'Percent' else ''} {t} resistance")
+                score += 40
+    for g in r.get("skillGrants") or []:
+        if g.get("type") == "grantedSkill" and g.get("path"):
+            a = analyse(g["path"])
+            got = lanes_from(a["hit"] | a["dot"]) & lanes
+            if got:
+                why.append(f"skill {g['name']} ({', '.join(sorted(got))})")
+                score += 25
+    return score, uniq(why)
+
+def craft_for(table, cls, lanes, n=2):
+    """The best n per item group (weapons and off-hands, armour, jewelry), so every slot gets a suggestion."""
+    rows = []
+    for p, r in table.items():
+        if r.get("Class") != cls or not r.get("name") or r["name"].startswith("tag"):
+            continue
+        sc, why = craft_value(r, lanes)
+        if sc > 0:
+            rows.append({"n": re.sub(r"^\^\w", "", r["name"]).strip(), "fits": fits_text(r), "why": why, "s": sc,
+                         "g": {g for g, ks in CRAFT_GROUPS if any(top(r.get(k)) == 1 for k in ks)}})
+    rows.sort(key=lambda x: (-x["s"], x["n"]))
+    out, seen = [], set()
+    for g, _ in CRAFT_GROUPS:            # one line per name (augments repeat across faction ranks)
+        k = 0
+        for x in rows:
+            if g in x["g"] and x["n"] not in seen and k < n:
+                seen.add(x["n"]); k += 1
+                out.append({"n": x["n"], "fits": x["fits"], "why": x["why"], "group": g})
+    return out
 
 def gear_single(A):
     """The pair gear model has no single-mastery edge: merge every edge that holds A (its +A items, and the RR and
@@ -937,6 +1020,9 @@ def leads(D):
     if "shield" in keys and "off-hand" in keys:
         s.append("A shield and a caster off-hand use the same slot, so the shield skills and the off-hand skills "
                  "exclude each other.")
+    if D["gear"].get("components") or D["gear"].get("augments"):
+        s.append("Every item also takes one component and one augment; the lists below are the ones that add to these "
+                 "lanes, with the item kinds each fits.")
     if D["gear"].get("dual"): s.append("Items that add skill ranks to both masteries are the natural centrepieces.")
     if D["gear"].get("plus"): s.append(f"Items that add ranks to {A} skills (such as {_and(D['gear']['plus'][:3])}) let the tree go past its normal caps.")
     P["gear"] = " ".join(s)
@@ -1131,6 +1217,11 @@ def to_md(D):
                        ("between", f"Gear conversions between two {sh} lanes (concentrate damage in one)"),
                        ("out", f"Gear conversions that pull damage out of a {sh} lane (avoid, or build around)")):
             if G[k]: w(f"**{lbl}:** {'; '.join(G[k])}\n")
+        for k, lbl in (("components", "Components"), ("augments", "Augments")):
+            if G.get(k):
+                w(f"**{lbl}** (one of each per item):\n")
+                for x in G[k]: w(f"- {x['n']} ({x['fits']}): {', '.join(x['why'])}")
+                w("")
     w("## 8. Attributes\n")
     lead("attrs")
     X = D["attrs"]

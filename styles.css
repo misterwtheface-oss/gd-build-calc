@@ -638,12 +638,18 @@ button:disabled, button:disabled:hover { border-image-source: var(--t-btn-off); 
 .mb-btn:disabled, .tip-step:disabled { opacity: .35; border-image: none; }
 
 /* text fields and drop-downs: genericbox frame, the game's drop-down arrow */
-.ovl-search, .cp-level-input, .ovl-filters select, .devo-jump, .diff-select {
+.ovl-search, .cp-level-input, .ovl-filters select, .craft-pick select, .devo-jump, .diff-select {
   border: 8px solid transparent; border-image: var(--t-box) 8 fill / 8px stretch; border-radius: 0;
   background: #000; background-clip: padding-box; color: var(--gd-text); font-family: var(--font); padding: .15rem .3rem; }
-.ovl-filters select, .devo-jump, .diff-select { appearance: none; -webkit-appearance: none; padding-right: 28px;
+.ovl-filters select, .craft-pick select, .devo-jump, .diff-select { appearance: none; -webkit-appearance: none; padding-right: 28px;
   background: #000 var(--t-arrow) right 0 center / 24px 24px no-repeat; background-clip: padding-box; }
-.ovl-search:focus, .cp-level-input:focus, .ovl-filters select:focus, .devo-jump:focus, .diff-select:focus { outline: 1px solid var(--gd-gold); outline-offset: -5px; }
+.ovl-search:focus, .cp-level-input:focus, .ovl-filters select:focus, .craft-pick select:focus, .devo-jump:focus, .diff-select:focus { outline: 1px solid var(--gd-gold); outline-offset: -5px; }
+/* CRAFT-1: component + augment for the picked item */
+.craft-picks { display: grid; gap: .35rem; margin: .3rem 0 .6rem; }
+.craft-pick { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
+.craft-pick > span { min-width: 5.5rem; color: var(--gd-subtitle, inherit); }
+.craft-pick select { flex: 1; min-width: 0; font-size: .82rem; }
+.craft-lines { margin: 0 0 .6rem; }
 select option, select optgroup { background: #08080a; color: var(--gd-text); }
 
 /* list rows (item picker, devotion stars): the game's selection and hover glows */
