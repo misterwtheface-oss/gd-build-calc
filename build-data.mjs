@@ -375,7 +375,8 @@ const skilltree = {
   classes: {},
 };
 if (!skilltree.canvas.bg) errors.push(`skill-tree bg missing: ${stSrc.canvas.bg}`);
-if (!skilltree.classSelectBg) warnings.push(`class-selection bg missing`);
+if (!skilltree.classSelectBg) errors.push(`class-selection bg missing`);
+skilltree.bannerArt.forEach((a, i) => { if (!a) errors.push(`class-selection nameplate ${i + 1} missing`); });
 let stIcons = 0, stNodes = 0, stMods = 0, stModRes = 0;
 
 for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
@@ -389,6 +390,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   for (const e of namedBases) { if (!byStem.has(e.stem)) byStem.set(e.stem, []); byStem.get(e.stem).push(e); }
 
   const mastery = masteryRaw[cid] || {};
+  if (!mastery.name) errors.push(`class ${cid} has no mastery name`);
   const ms = mastery.masteryStats || {};
   const barMax = progression.masteryBarMax;
   const barAttr = {};                                     // per-bar-level cumulative attribute totals
@@ -401,16 +403,16 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   //               skill nodes. 640×605 over the 983×605 pane, at (0,0): opaque on the left, alpha-fades to 0 on the right
   //               so nodes read cleanly. This is skillPaneMasteryBitmap in records/ui/skills/classNN/classtable.dbr.
   const art = copyIcon(`ui/skills/classselection/skills_classselectedimage${cid}.png`);
-  if (!art) warnings.push(`class ${cid} art missing`);
+  if (!art) errors.push(`class ${cid} art missing`);
   const paneArt = copyIcon(`ui/skills/skillallocation/skills_classimage${cid}.png`);
-  if (!paneArt) warnings.push(`class ${cid} pane art missing`);
+  if (!paneArt) errors.push(`class ${cid} pane art missing`);
   // the real mastery-pane flavor blurb (classtable.dbr → skillPaneDescriptionTag), not the
   // terse mastery-bar training-node tooltip that skillsRaw[mastery.path].desc holds
   const classDesc = (masteryRaw[cid] || {}).description || null;
 
   skilltree.classes[cid] = {
     id: cid,
-    name: mastery.name || `Class ${cid}`,
+    name: mastery.name,
     art, paneArt, desc: classDesc,
     bar: { attr: barAttr },
     nodes: enriched.map((e) => {
@@ -419,6 +421,8 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       stNodes++;
       const icon = n.icon ? copyIcon(n.icon) : null;
       if (icon) stIcons++;
+      // no silent fallback: an icon-less node is named here so it gets fixed (usually in the extract's ui_layout)
+      else warnings.push(`skill icon missing: class ${cid} ${mastery.name} · ${n.name || sRec.name || rec.name || n.skill}${n.icon ? ` (${n.icon} not on disk)` : " (no icon in ui_layout)"}`);
       // resolve modifier prereq
       let requires = null;
       if (mod && n.name && !n.masteryBar) {
@@ -593,7 +597,7 @@ console.log(`  rarity: ${Object.entries(byRarity).map(([k, v]) => `${k}=${v}`).j
 console.log(`  paperdoll: ${paperdoll.slots.length} slots · skilltree: ${Object.keys(skilltree.classes).length} classes, ${stIcons}/${stNodes} nodes iconed, ${stModRes}/${stMods} modifier prereqs resolved`);
 console.log(`  devotion: ${constellations.length} constellations, ${dvPixels}/${dvStars} stars placed · budgets: L${progression.maxPlayerLevel}, ${progression.maxDevotionPoints} devo, mastery bar ${progression.masteryBarMax}`);
 if (errors.length) { console.log(`✗ ${errors.length} error(s):`); errors.slice(0, 40).forEach((e) => console.log(`    ${e}`)); if (errors.length > 40) console.log(`    …and ${errors.length - 40} more`); }
-if (warnings.length) { console.log(`⚠ ${warnings.length} warning(s):`); warnings.slice(0, 20).forEach((w) => console.log(`    ${w}`)); if (warnings.length > 20) console.log(`    …and ${warnings.length - 20} more`); }
+if (warnings.length) { console.log(`⚠ ${warnings.length} warning(s):`); warnings.forEach((w) => console.log(`    ${w}`)); }
 console.log("─".repeat(52));
 
 const hard = errors.length + (STRICT ? warnings.length : 0);

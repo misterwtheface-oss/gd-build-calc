@@ -147,6 +147,20 @@
     setTimeout(() => t.remove(), 2000);
   }
 
+  // ── missing assets: never hidden. A broken image is logged and outlined red so it gets fixed;
+  // icon-less data (the build lists each one as a warning) is reported once at load.
+  document.addEventListener("error", (e) => {
+    const el = e.target;
+    if (el instanceof HTMLImageElement && !el.classList.contains("asset-missing")) {
+      el.classList.add("asset-missing");
+      console.error(`[GD] missing asset: ${el.getAttribute("src")}`);
+    }
+  }, true);
+  {
+    const iconless = Object.values(ST.classes).flatMap((c) => c.nodes.filter((n) => !n.icon).map((n) => `${c.name}: ${n.name || n.skill}`));
+    if (iconless.length) console.error(`[GD] ${iconless.length} skill node(s) without an icon:\n  ${iconless.join("\n  ")}`);
+  }
+
   // ── html helpers ───────────────────────────────────────────────────────────
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (n) => (n > 0 ? "+" + n : String(n));
@@ -489,8 +503,8 @@
       const it = state.build[s.id] ? byId.get(state.build[s.id]) : null;
       const style = `left:${pct(s.x, cw)};top:${pct(s.y, ch)};width:${pct(s.w, cw)};height:${pct(s.h, ch)}`;
       const inner = it
-        ? `<img class="pd-item" src="assets/${esc(it.icon)}" alt="" title="${esc(it.name)}" onerror="this.style.visibility='hidden'">`
-        : (s.silhouette ? `<img class="pd-silhouette" src="assets/${esc(s.silhouette)}" alt="" onerror="this.style.display='none'">` : "");
+        ? `<img class="pd-item" src="assets/${esc(it.icon)}" alt="" title="${esc(it.name)}">`
+        : (s.silhouette ? `<img class="pd-silhouette" src="assets/${esc(s.silhouette)}" alt="">` : "");
       return `<div class="pd-slot ${it ? "filled " + raritySlug(it.rarity) : ""}" style="${style}"
           data-action="open-slot" data-slot="${esc(s.id)}" title="${esc(slotById.get(s.id)?.name || s.id)}">${inner}</div>`;
     }).join("");
@@ -848,7 +862,7 @@
       const badge = rank > 0 || unlocked ? `<span class="st-rank">${rank}/${n.maxLevel}</span>` : `<span class="st-lock">🔒</span>`;
       return `<div class="st-node ${cls2}" style="left:${pct(n.x, cw)};top:${pct(n.y, ch)};width:${pct(bw, cw)};height:${pct(bh, ch)}"
           data-action="st-node" data-skill="${esc(n.skill)}" title="${esc(n.name)}">
-        ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="st-noicon">${esc(n.name[0])}</span>`}
+        ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="">` : `<span class="asset-missing" title="Missing icon: ${esc(n.skill)}">?</span>`}
         ${badge}</div>`;
     }).join("");
     // per-class mastery art: the game's skillallocation/skills_classimage (paneArt), drawn crisp at
