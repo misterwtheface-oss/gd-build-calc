@@ -212,6 +212,35 @@ for (const [recPath, rec] of Object.entries(relicsRaw)) {
   items.push(buildItem(recPath, rec, "relic"));
 }
 
+// reference-only items (DAT-8): Rare items the guides name (pair gear model + authored strategy) get a card in the
+// guide, never a place in the item picker (user 2026-12-16: cards only). One record per name, the highest item level.
+const refItems = [];
+{
+  const shipped = new Set(items.map((i) => i.name)), want = new Set();
+  const ge = readJSON(path.join(EXTRACT, "data", "model", "gear_edges.json"));
+  for (const e of ge.edges || []) {
+    const g = e.gear || {};
+    for (const v of Object.values(g.dual_mastery_items || {})) v.forEach((n) => want.add(n));
+    [...(g.plus_A_examples || []), ...(g.plus_B_examples || [])].forEach((n) => want.add(n));
+    for (const v of Object.values(g.rr_items || {})) v.forEach(([n]) => want.add(n));
+    [...(g.conversion_creates || []), ...(g.conversion_negates || [])].forEach((x) => want.add(x.src));
+  }
+  const notes = readJSON(path.join("tools", "dossier_notes.json"));
+  for (const tc of Object.values(notes))
+    for (const s of [...(tc.overview || []), ...(tc.watch || []), ...(tc.routes || []).map((r) => r.text)])
+      for (const m of String(s).matchAll(/\*\*(.+?)\*\*/g)) want.add(m[1]);
+  const best = new Map();
+  for (const [recPath, rec] of Object.entries(itemsRaw)) {
+    const nm = rec.name || rec.itemNameTag;
+    if (!want.has(nm) || shipped.has(nm) || SHIP_RARITY.has(rec.itemClassification)) continue;
+    const slotType = classToType.get(rec.Class);
+    if (!slotType) continue;
+    const cur = best.get(nm);
+    if (!cur || Number(rec.itemLevel || 0) > Number(cur[1].itemLevel || 0)) best.set(nm, [recPath, rec, slotType]);
+  }
+  for (const [recPath, rec, slotType] of best.values()) refItems.push(buildItem(recPath, rec, slotType));
+}
+
 // ── masteries (all 9) ──────────────────────────────────────────────────────
 const masteries = Object.values(masteryRaw)
   .map((m) => ({ id: m.id, name: m.name, icon: null }))
@@ -595,7 +624,7 @@ console.log("─".repeat(52));
 const hard = errors.length + (STRICT ? warnings.length : 0);
 if (hard) { console.error(`BUILD FAILED: ${hard} error(s). data.js left untouched.`); process.exit(1); }
 
-const data = { masteries, items, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
+const data = { masteries, items, refItems, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
   progression: {
     maxLevel: progression.maxPlayerLevel, maxDevotionPoints: progression.maxDevotionPoints,
     masteryBarMax: progression.masteryBarMax, tierLevels: progression.skillMasteryTierLevel,

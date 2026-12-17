@@ -1355,7 +1355,7 @@
       for (const [, info] of nodeByPath) if (info.node.name && !info.node.masteryBar)
         (refMaps.skill.get(info.node.name) || refMaps.skill.set(info.node.name, []).get(info.node.name)).push(info);
       for (const c of DV.constellations || []) if (!refMaps.devo.has(c.name)) refMaps.devo.set(c.name, c);
-      for (const it of DATA.items || []) if (!refMaps.item.has(it.name)) refMaps.item.set(it.name, it);
+      for (const it of [...(DATA.items || []), ...(DATA.refItems || [])]) if (!refMaps.item.has(it.name)) refMaps.item.set(it.name, it);   // refItems: guide-only cards
     }
     const sk = refMaps.skill.get(name);
     if (sk) return { kind: "skill", info: sk.find((i) => guideIds.includes(i.cid)) || sk[0] };
