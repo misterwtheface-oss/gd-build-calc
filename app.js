@@ -692,7 +692,7 @@
     };
     const chosen = [compById.get(o.comp), augById.get(o.aug)].filter(Boolean);
     return `<div class="craft-picks">${sel("craft-comp", DATA.components || [], o.comp, "Component")}${sel("craft-aug", DATA.augments || [], o.aug, "Augment")}</div>`
-      + chosen.map((c) => `<div class="craft-lines"><div class="ovl-sub muted">${esc(c.name)}</div>${itemStatsHTML(c)}${itemSkillsHTML(c)}</div>`).join("");
+      + chosen.map((c) => `<div class="craft-lines"><div class="craft-head">${c.icon ? `<img src="assets/${esc(c.icon)}" alt="">` : ""}<span class="${raritySlug(c.rarity)}">${esc(c.name)}</span></div>${itemStatsHTML(c)}${itemSkillsHTML(c)}</div>`).join("");
   }
   function equipPending(id) {
     if (!state.ovl) return;

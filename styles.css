@@ -650,6 +650,8 @@ button:disabled, button:disabled:hover { border-image-source: var(--t-btn-off); 
 .craft-pick > span { min-width: 5.5rem; color: var(--gd-subtitle, inherit); }
 .craft-pick select { flex: 1; min-width: 0; font-size: .82rem; }
 .craft-lines { margin: 0 0 .6rem; }
+.craft-head { display: flex; align-items: center; gap: .45rem; margin-bottom: .25rem; }
+.craft-head img { width: 32px; height: 32px; image-rendering: pixelated; }
 select option, select optgroup { background: #08080a; color: var(--gd-text); }
 
 /* list rows (item picker, devotion stars): the game's selection and hover glows */
