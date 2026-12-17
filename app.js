@@ -1444,8 +1444,10 @@
     const tc = D.tc;
     if (tc) {
       out.push(`<h3>Strategy</h3>${(tc.overview || []).map((p) => `<p class="dz-lead">${prose(p)}</p>`).join("")}`);
-      for (const r of tc.routes || []) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
-        <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p></div>`);
+      // DAT-11: each route's points (mastery levels + skill points vs the level-100 budget) and what to boost
+      (tc.routes || []).forEach((r, i) => out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
+        <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p>
+        ${D.plans && D.plans[i] ? `<p class="dz-sub">${esc(D.plans[i].text)}</p>` : ""}</div>`));
       if ((tc.watch || []).length) out.push(`<div class="dz-card"><div class="dz-card-h">Watch out for</div><ul class="dz-watch">${tc.watch.map((x) => `<li>${prose(x)}</li>`).join("")}</ul></div>`);
     }
     // lanes
@@ -1456,7 +1458,8 @@
         <div class="dz-w">${ids.map((c, i) => `<span>${T(c)}</span>${magBarHTML(r.w[i], max[i])}`).join("")}</div>
         <dl class="dz-dl">
           ${ids.map((c, i) => `<dt>${single ? "Deals" : `${T(c)} deals`}</dt><dd>${r.deal[i].length ? r.deal[i].map(dealt).join(", ") : none}</dd>`).join("")}
-          <dt>Boosts</dt><dd>${list(r.boost)}</dd>
+          <dt>Boosts</dt><dd>${r.boost.length ? r.boost.map((n) => sk(n) + (r.boostDot && r.boostDot[n]
+            ? ` <span class="dz-note">${esc(r.boostDot[n])} only</span>` : "")).join(", ") : none}</dd>
           <dt>RR</dt><dd>${list(r.rr)}</dd>
         </dl></div>`);
     }
@@ -1497,7 +1500,7 @@
       ? x.needs.map((n) => `${esc(n.k)}: ${refs(n.skills)}`).join("<br>") : "any weapon"));
     if (G.chase) {
       gear.push(dd("Stats to chase", G.chase.map((x) =>
-        `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}`).join("<br>")));
+        `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}${x.elem ? " (+% Elemental counts)" : ""}`).join("<br>")));
       // "Item (slot, A to B 30%)" -> the item name is the reference
       const gconv = (s) => { const m = /^(.*?) (\(.*)$/.exec(s); return m ? `${ref(m[1])} ${esc(m[2])}` : ref(s); };
       if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? refs(G.plus) : "none"));

@@ -128,7 +128,7 @@ def chain(path, depth=0, seen=None):
 
 def analyse(path):
     recs = chain(path)
-    hit, dot, pct, rr, deb, conv, weap = set(), set(), set(), [], [], [], set()
+    hit, dot, pct, dpct, rr, deb, conv, weap = set(), set(), set(), set(), [], [], [], set()
     debv = {}
     weapon_pct = 0
     cd = mana = dur = 0
@@ -139,8 +139,8 @@ def analyse(path):
             if m and top(v):
                 slow, tok, kind = m.groups()
                 h, d = DT[tok]
-                if kind == "Modifier":
-                    pct.add(d if slow and d else h)
+                if kind == "Modifier":                # +% X raises X and its DoT; +% Burn only the Burn
+                    (dpct if slow and d and d != h else pct).add(d if slow and d else h)
                 elif slow:
                     dot.add(d or h)
                 else:
@@ -171,7 +171,7 @@ def analyse(path):
         mana = mana or top(r.get("skillManaCost"))
         dur = dur or top(r.get("skillActiveDuration"))
     rr = sorted({(t, k, v, p) for t, k, v, p in rr}, key=lambda x: (x[0], x[1]))
-    return dict(hit=hit, dot=dot, pct=pct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
+    return dict(hit=hit, dot=dot, pct=pct, dpct=dpct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
                 weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur)
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
@@ -215,7 +215,7 @@ def mastery_skills(cid):
             if rr_.get("skillTier") is not None:
                 eff_cls = rr_.get("Class"); break
         role = role_of(r.get("Class"), eff_cls, a["cd"])
-        dmg = a["hit"] or a["dot"] or a["pct"] or a["weapon_pct"]
+        dmg = a["hit"] or a["dot"] or a["pct"] or a["dpct"] or a["weapon_pct"]
         if re.match(r"Skill_Attack(Buff|ProjectileDebuf)", r.get("Class") or ""):
             role = "debuff" if (a["rr"] or a["deb"]) else "attack"   # curses vs drain-style attacks
         if role == "attack" and not dmg and not a["rr"] and not a["deb"]:
@@ -259,12 +259,20 @@ def lanes_of(s):
     """Lanes a skill puts damage into (hit, DoT, or a local % bonus on an attack)."""
     ls = set() if s.get("buff") else lanes_from(s["hit"] | s["dot"])
     if not s.get("global", s["role"] in GLOBAL_ROLES):
-        ls |= lanes_from(s["pct"])
+        ls |= lanes_from(s["pct"] | s["dpct"])
     return ls
 
 def amps_of(s):
-    out = lanes_from(s["pct"]) if s.get("global", s["role"] in GLOBAL_ROLES) else set()
+    out = lanes_from(s["pct"] | s["dpct"]) if s.get("global", s["role"] in GLOBAL_ROLES) else set()
     return out | (lanes_from(s["hit"] | s["dot"]) if s.get("buff") else set())
+
+def dot_only_amps(s):
+    """Lane -> DoT name, for lanes this skill boosts only through +% to the DoT (+% Burn, not +% Fire): it raises
+    that lane's damage over time and nothing else."""
+    if not s.get("global", s["role"] in GLOBAL_ROLES):
+        return {}
+    full = lanes_from(s["pct"]) | (lanes_from(s["hit"] | s["dot"]) if s.get("buff") else set())
+    return {LANE[d]: d for d in s["dpct"] if LANE[d] not in full}
 
 def rr_lanes(t):
     """Lanes a resistance reduction of type t pays into."""
@@ -362,11 +370,14 @@ def build(*ids):
     A, B = mname(a), (mname(b) if b else None)
     deal = {c: defaultdict(list) for c in M}
     amp = {c: defaultdict(list) for c in M}
+    ampdot = defaultdict(dict)                        # booster name -> {lane: DoT name}, for DoT-only boosts
     rrs = {c: defaultdict(list) for c in M}
     for c, ms in M.items():
         for s in ms.values():
+            dto = dot_only_amps(s)
             for l in amps_of(s):
                 amp[c][l].append(s["name"])
+                if l in dto: ampdot[s["name"]][l] = dto[l]
             for t, k, v, _ in s["rr"]:
                 for l in rr_lanes(t):
                     rrs[c][l].append(s["name"])
@@ -383,8 +394,10 @@ def build(*ids):
                     e = {"n": s["name"], "with": via}
                 if dr.get(l): e["without"] = dr[l]
                 deal[c][l].append(e)
-    def strength(c, l):
-        return len(deal[c][l]) + 0.5 * len(amp[c][l])
+    # lanes whose damage over time the build deals (any non-buff skill of the masteries)
+    dot_lanes = {LANE[d] for c in M for s in M[c].values() if not s.get("buff") for d in s["dot"]}
+    def strength(c, l):   # a DoT-only boost counts only where the build deals that DoT
+        return len(deal[c][l]) + 0.5 * sum(1 for n in amp[c][l] if l not in ampdot.get(n, {}) or l in dot_lanes)
     if single:   # the tree's own lanes, ranked by its stake (RR breaks ties)
         scored = sorted(((strength(a, l) + 0.5 * len(set(rrs[a][l])), l) for l in LANES if strength(a, l)), reverse=True)
     else:
@@ -404,7 +417,9 @@ def build(*ids):
                  "both" if summons[a] and summons[b] else (a if summons[a] else b if summons[b] else None)}
 
     D["lanes"] = [{"lane": l, "w": [strength(c, l) for c in ids], "deal": [deal[c][l] for c in ids],
-                   "boost": sorted({n for c in ids for n in amp[c][l]}), "rr": sorted({n for c in ids for n in rrs[c][l]})}
+                   "boost": sorted({n for c in ids for n in amp[c][l]}),
+                   "boostDot": {n: ampdot[n][l] for c in ids for n in amp[c][l] if l in ampdot.get(n, {})},
+                   "rr": sorted({n for c in ids for n in rrs[c][l]})}
                   for l in shared]
 
     def fam_entry(c, s, lane=None):
@@ -522,7 +537,8 @@ def build(*ids):
         for l in top:
             dot = DOT_OF.get(l)
             dl = sorted({s["name"] for c in M for s in M[c].values() if dot and dot in s["dot"]})
-            G["chase"].append({"lane": l, "dot": dot if dl else None, "src": dl[:6]})
+            G["chase"].append({"lane": l, "dot": dot if dl else None, "src": dl[:6],
+                               "elem": l in ("Fire", "Cold", "Lightning")})   # +% Elemental raises all three
         if single:
             G["plus"] = g["plus"]
         else:
@@ -548,6 +564,9 @@ def build(*ids):
     D["attrs"] = attributes(D, single)
     D["lead"] = leads(D)
     D["tc"] = NOTES.get(D["key"])
+    D["plans"] = [route_plan(M, ids, r) for r in (D["tc"] or {}).get("routes", [])]
+    for R in D["plans"]:
+        R["text"] = route_text(D, R)
     return D
 
 # ---------------------------------------------------------------- attributes (DAT-10)
@@ -597,6 +616,111 @@ def attributes(D, single):
     main = None if not lanes else ("Cunning" if lanes[0] in CUNNING_LANES else "Spirit")
     return {"main": main, "cun": [l for l in lanes if l in CUNNING_LANES],
             "spi": [l for l in lanes if l not in CUNNING_LANES], "items": rows, "need": need, "points": ATTR_POINTS}
+
+# ---------------------------------------------------------------- route plans (DAT-11)
+# Per authored route: the skills it names (core + every **bold** tree skill in its text, plus the base skill a
+# named modifier requires), the mastery-bar level that unlocks them (tier -> TIER_LEVELS), the skill points to buy
+# them at one rank and at full rank, against the points a level-100 character has; and every damage type the
+# route's skills deal, so the boosts cover all of it (a 100% conversion by a named modifier moves its base's type).
+TIER_LEVELS = DATA["progression"]["tierLevels"]
+SKILL_POINTS = (DATA["progression"].get("initialSkillPoints") or 0) + sum(
+    DATA["progression"]["skillPointsPerLevel"][:DATA["progression"]["maxLevel"]])
+NODE = {n["skill"]: n for c in TREE.values() for n in c["nodes"] if n.get("name")}
+DOT_HIT = {"Internal Trauma": "Physical", "Burn": "Fire", "Frostburn": "Cold", "Electrocute": "Lightning",
+           "Poison": "Acid", "Vitality Decay": "Vitality"}
+DOT_OF_TYPE = {v: k for k, v in DOT_HIT.items()}
+CUNNING_TYPES = {"Physical", "Internal Trauma", "Pierce", "Bleeding"}
+TYPE_ORDER = ["Physical", "Internal Trauma", "Pierce", "Bleeding", "Fire", "Burn", "Cold", "Frostburn", "Lightning",
+              "Electrocute", "Acid", "Poison", "Vitality", "Vitality Decay", "Aether", "Chaos"]
+
+def expand(types):
+    out = set()
+    for t in types:
+        out |= {"Fire", "Cold", "Lightning"} if t == "Elemental" else {t}
+    return out
+
+
+LEAVE_OUT = re.compile(r"^(Leave out|Skip)\b|\bLeave \*\*.+?\*\* off\b|\bskip it\b|\bpoorly\b")
+
+def route_plan(M, ids, r):
+    by_name = {s["name"]: (c, s) for c in ids for s in M[c].values()}
+    named = []
+    for sent in re.split(r"(?<=[.!?])\s+", r.get("text", "")):
+        if not LEAVE_OUT.search(sent):                # "Leave out X", "Skip X": named but not taken
+            named += re.findall(r"\*\*(.+?)\*\*", sent)
+    names = uniq(list(r.get("core", [])) + named)
+    picked = {}
+    for n in names:
+        if n not in by_name:
+            continue                                  # a devotion or item, not a tree skill
+        c, s = by_name[n]
+        while s and s["path"] not in picked:          # a modifier needs its base skill
+            picked[s["path"]] = (c, s)
+            s = M[c].get(s["parent"]) if s["parent"] else None
+    bars = {c: 1 for c in ids}                       # picking a mastery puts it at level 1
+    for c, s in picked.values():
+        bars[c] = max(bars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
+    ranks = [NODE[p]["maxLevel"] for p in picked if p in NODE]
+    types, weapon, pets = set(), [], set()
+    for c, s in picked.values():
+        if s["parent"] in picked:
+            continue                                  # handled with its base
+        fam = [s] + [M[c][k] for k in s["children"] if k in picked]
+        t = set()
+        for x in fam:
+            if not x.get("buff"):
+                t |= expand(x["hit"] | x["dot"])
+            if x["weapon_pct"] and x["name"] not in weapon and x["role"] not in ("passive", "toggle"):
+                weapon.append(x["name"])
+            if x.get("pet"):
+                pets |= set(x["pet"]["lanes"])
+        for x in fam[1:]:
+            for fr, to, pc in x["conv"]:
+                if pc >= 100:
+                    gone = expand({CONV_NAME.get(fr, fr)})
+                    t = {y for y in t if y not in gone and DOT_HIT.get(y) not in gone}
+                    t |= expand({CONV_NAME.get(to, to)})
+        types |= t
+    types = [x for x in TYPE_ORDER if x in types]
+    lane = r.get("lane") or ""
+    main = lane.split(",")[0].split("/")[0].strip()
+    pet_route = "pets" in lane.lower()           # "Vitality (pets)", "Pets: Bleeding": the pets carry the damage
+    attr = None if pet_route else "Cunning" if main in CUNNING_TYPES else ("Spirit" if main in TYPE_ORDER else None)
+    other = [x for x in types if (x in CUNNING_TYPES) != (attr == "Cunning")] if attr else []
+    return {"skills": [s["name"] for _, s in picked.values()],
+            "bars": [{"t": c, "lvl": bars[c]} for c in ids], "min": sum(bars.values()) + len(picked),
+            "full": sum(bars.values()) + sum(ranks), "budget": SKILL_POINTS, "types": types,
+            "weapon": weapon, "pets": sorted(pets), "attr": attr, "attrOther": other,
+            "elemental": bool({"Fire", "Cold", "Lightning"} & set(types))}
+
+def route_text(D, R):
+    """One plain-language paragraph per route: points, then what to boost."""
+    T = lambda c: D["A"] if c == D["a"] else D["B"]
+    s = []
+    bars = " and ".join(f"{T(b['t'])} to level {b['lvl']}" for b in R["bars"])
+    nb = sum(b["lvl"] for b in R["bars"])
+    fit = "fits" if R["full"] <= R["budget"] else "does not fit"
+    s.append(f"Points: {bars} to unlock its skills ({nb} points), then {R['min'] - nb} to {R['full'] - nb} on the "
+             f"skills (one rank each to full rank): {R['min']} to {R['full']} in all, which {fit} in the "
+             f"{R['budget']} a level-100 character has"
+             + (", so some skills stay below full rank." if R["full"] > R["budget"] else "."))
+    if R["types"]:
+        hits = [t for t in R["types"] if t not in DOT_HIT]
+        dots = [t for t in R["types"] if t in DOT_HIT]
+        b = [f"+% {t}" + (f" (also raises {DOT_OF_TYPE[t]})" if DOT_OF_TYPE.get(t) in dots else "") for t in hits]
+        b += [f"+% {t} (or +% {DOT_HIT[t]}, which raises both)" for t in dots if DOT_HIT[t] not in hits]
+        line = f"Its skills deal {_and(R['types'])}: boost {_and(b)}"
+        if R["elemental"]: line += "; +% Elemental counts for Fire, Cold and Lightning"
+        s.append(line + ".")
+    if R["weapon"]:
+        s.append(f"{_and(R['weapon'][:3])} hit{'s' if len(R['weapon']) == 1 else ''} with a share of your weapon "
+                 "damage, so the weapon's own damage type and any flat damage on gear count too.")
+    if R["pets"]:
+        s.append(f"Its pets deal {_and(R['pets'])}.")
+    if R["attr"]:
+        s.append(f"Attribute: {R['attr']}" + (f" ({_and(R['attrOther'])} scale{'s' if len(R['attrOther']) == 1 else ''} "
+                 f"with {'Spirit' if R['attr'] == 'Cunning' else 'Cunning'})" if R["attrOther"] else "") + ".")
+    return " ".join(s)
 
 def gear_single(A):
     """The pair gear model has no single-mastery edge: merge every edge that holds A (its +A items, and the RR and
@@ -908,8 +1032,9 @@ def to_md(D):
     if tc:
         w("\n## Strategy\n")
         for p in tc.get("overview", []): w(p + "\n")
-        for r in tc.get("routes", []):
+        for r, R in zip(tc.get("routes", []), D["plans"]):
             w(f"**{r['name']}** ({r['lane']}; core: {', '.join(r['core'])}). {r['text']}\n")
+            w(f"> {R['text']}\n")
         if tc.get("watch"):
             w("**Watch out for**\n")
             for x in tc["watch"]: w(f"- {x}")
@@ -922,13 +1047,13 @@ def to_md(D):
         w("|---|---|---|---|---|")
         for r in D["lanes"]:
             w(f"| **{r['lane']}** | {r['w'][0]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
-              f"{', '.join(r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
+              f"{', '.join(n + (f' ({r["boostDot"][n]} only)' if n in r['boostDot'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     elif D["lanes"]:
         w(f"| Lane | Weight {D['A'][:4]}/{D['B'][:4]} | {D['A']} deals | {D['B']} deals | Boosts (both) | RR (both) |")
         w("|---|---|---|---|---|---|")
         for r in D["lanes"]:
             w(f"| **{r['lane']}** | {r['w'][0]:g} / {r['w'][1]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
-              f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
+              f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(n + (f' ({r["boostDot"][n]} only)' if n in r['boostDot'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     w("\n## 2. The hotbar - the few buttons you press\n")
     lead("hotbar")
     def fl(e):
@@ -988,7 +1113,7 @@ def to_md(D):
     if G:
         w("\n**Stats to chase**\n")
         for x in G["chase"]:
-            line = f"- {x['lane']}: +% {x['lane']} damage"
+            line = f"- {x['lane']}: +% {x['lane']} damage" + (" (+% Elemental counts too)" if x.get("elem") else "")
             if x["dot"] == x["lane"]: line += f" and duration ({x['dot']} sources: {', '.join(x['src'])})"
             elif x["dot"]: line += f", +% {x['dot']} damage and duration ({x['dot']} sources: {', '.join(x['src'])})"
             w(line)
