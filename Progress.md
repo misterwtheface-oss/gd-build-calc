@@ -5,6 +5,8 @@
 `misterwtheface-oss/gd-build-calc` (public, `main`, GitHub Pages from root). Cloudflare Web
 Analytics beacon active (shared github.io token). Verified serving 200 (html/js/css/icons).
 
+**Mastery tabs one size (2026-12-16, LIVE, user ask).** Every skill-tree mastery tab is one fixed 11rem button (`.st-tab` in the game-UI block of styles.css): name (`.st-tab-name`) and x pulled 10px into the button end caps (clear of the ornament at mid-height), x pinned right. Widest rendered name is Necromancer (80px), not Demolitionist (76px); "Necromancer 50 x" fits at 390px.
+
 **C3 close-out (2026-12-15, LIVE).** Installable: icons from the game's own program icon (`_gd_extract/tools/
 extract_exe_icon.py` → `build_ui.py` → `tools/app/pwa.py`), manifest + theme colour; pwa_check pass. Painted art (24
 class/skill/paperdoll images) ships as lossy WebP via Shipper (`data/painted.json` maps source → WebP for the data
