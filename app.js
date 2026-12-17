@@ -540,7 +540,7 @@
           <span class="cpb-count ${devUsedN > devAvail ? "over" : ""}">${devUsedN} / ${devAvail}</span>
         </button>
       </div>
-      ${FEATURES.dossier && dossierFor() ? `<button class="cp-guide" data-action="dossier">Read the ${esc(comboName())} guide</button>` : ""}
+      ${FEATURES.dossier ? `<button class="cp-guide" data-action="dossier">${dossierFor() ? `Read the ${esc(comboName())} guide` : "Read class guides"}</button>` : ""}
       ${attrPanelHTML()}
     </section>`;
   }
@@ -1436,10 +1436,38 @@
     out.push(`<details class="dz-how"><summary>Sources</summary><ul class="dz-rows">${src.join("")}</ul></details>`);
     return `<div class="dossier">${out.join("")}</div>`;
   }
-  function openDossier() {
-    const D = dossierFor();
-    if (D) renderDetail(`${esc(D.name)} guide`, dossierHTML(D));
+  // Guide browser (DAT-7): any mastery or pair from two drop-downs in the guide's footer, without touching the build.
+  // Opens on the build's own class (or the first mastery); switching keeps the scroll place, since every guide has
+  // the same sections in the same order (A-no-scroll-reset).
+  function guideKey(a, b) {
+    return b ? DOSS.combos[[a, b].sort().join("")] : (DOSS.single || {})[a];
   }
+  function guidePickHTML(a, b) {
+    const ids = Object.keys(DOSS.single || {}).sort();
+    const nm = (c) => esc(ST.classes[c]?.name || c);
+    const opt = (v, label, on) => `<option value="${v}"${on ? " selected" : ""}>${label}</option>`;
+    return `<div class="dz-pick">
+      <select class="devo-jump" data-role="dz-a" aria-label="Mastery">${ids.map((c) => opt(c, nm(c), c === a)).join("")}</select>
+      <select class="devo-jump" data-role="dz-b" aria-label="Second mastery">${opt("", "Single", !b)}${ids.filter((c) => c !== a)
+        .map((c) => opt(c, `${nm(c)} · ${esc(guideKey(a, c)?.name || "")}`, c === b)).join("")}</select></div>`;
+  }
+  function openDossier(a, b) {
+    if (!a) [a, b] = state.masteries.length ? state.masteries : [Object.keys(DOSS.single || {}).sort()[0]];
+    const D = guideKey(a, b || null);
+    if (!D) return;
+    const scroller = document.querySelector("#detail-overlay-root .detail-main");
+    const top = scroller ? scroller.scrollTop : 0;
+    renderDetail(`${esc(D.name)} guide`, dossierHTML(D), guidePickHTML(a, b || null));
+    const s = document.querySelector("#detail-overlay-root .detail-main");
+    if (s) s.scrollTop = top;
+  }
+  document.addEventListener("change", (e) => {
+    const r = e.target.dataset?.role;
+    if (r !== "dz-a" && r !== "dz-b") return;
+    const pick = e.target.closest(".dz-pick");
+    const a = pick.querySelector('[data-role="dz-a"]').value, b = pick.querySelector('[data-role="dz-b"]').value;
+    openDossier(a, b && b !== a ? b : null);
+  });
 
   // ══ EVENT DELEGATION ══════════════════════════════════════════════════════════
   function onAppClick(e) {
@@ -1449,7 +1477,7 @@
       case "open-slot": openOverlay(el.dataset.slot); break;
       case "skills": openSkillTree(); break;
       case "devotion": openDevotion(); break;
-      case "dossier": openDossier(); break;
+      case "dossier": openDossier(); break;   // the build's class, or the first mastery; the footer switches
       case "share": shareBuild(); break;
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
