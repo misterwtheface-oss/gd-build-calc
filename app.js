@@ -1257,7 +1257,7 @@
     if (!info) return;
     tipPath = path; clearHide();
     const el = ensureTip();
-    el.innerHTML = buildTooltipHTML(info.node, info.cid, state.skills[path] || 0);
+    el.innerHTML = buildTooltipHTML(info.node, info.cid, state.skills[path] || 0); el.classList.remove("ref-card");
     placeTip(el, nodeEl.getBoundingClientRect());
   }
   // show the tooltip beside the anchor rect, or above/below it when neither side fits (phones)
@@ -1360,7 +1360,7 @@
     if (!ref) return;
     tipPath = null;                                  // read-only: the rank buttons are not drawn, nothing to allocate
     const tip = ensureTip();
-    tip.innerHTML = refCardHTML(ref);
+    tip.innerHTML = refCardHTML(ref); tip.classList.add("ref-card");
     placeTip(tip, el.getBoundingClientRect());
   });
   function dossierHTML(D) {

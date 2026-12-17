@@ -600,6 +600,8 @@ body { background: var(--bg); color: var(--text); font-family: var(--font); }
   background: var(--surface); background-clip: padding-box; border-radius: 0; box-shadow: none; }
 /* full-screen windows are opaque (the 0.9 alpha is the game's tooltip background, kept for tooltips/toasts) */
 .overlay-panel { background: var(--surface2); }
+/* a guide reference card sits over running text, so it is opaque like a window */
+.st-tooltip.ref-card { background: var(--surface2); }
 .overlay-header, .overlay-footer, .app-header { background: transparent; }
 .overlay-header, .ovl-center-search, .ovl-right-top { border-bottom: 3px solid transparent; border-image: var(--t-divider) 0 0 3 0 / 0 0 3px 0 stretch; }
 .overlay-footer { border-top: 3px solid transparent; border-image: var(--t-divider) 3 0 0 0 / 3px 0 0 0 stretch; }
