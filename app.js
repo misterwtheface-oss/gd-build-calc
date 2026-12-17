@@ -1193,11 +1193,25 @@
     const type = node.kind || (node.circular ? "Modifier" : "Skill");
     const baseName = node.requires ? nodeByPath.get(node.requires)?.node?.name : null;
     const valAt = (sc, r) => sc.scalar ? sc.values[0] : sc.values[Math.min(Math.max(r, 1), sc.values.length) - 1];
-    const stats = (node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
+    // node.lines (DAT-9): the game's tooltip lines, tpl with {i} / {i:1} placeholders over per-rank args; a line
+    // without tpl is a generic labelled stat (labels.json fallback)
+    const stats = (node.lines || node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
       .sort((a, b) => (TIP_CAT[a.cat] ?? 8) - (TIP_CAT[b.cat] ?? 8));
+    const argAt = (a, r) => a[Math.min(Math.max(r, 1), a.length) - 1];
+    const num = (v, d) => (d ? (Math.round(v * 10) / 10) : Math.round(v)).toLocaleString("en-US");
+    const fill = (sc, r, bold) => esc(sc.tpl).replace(/\{(\d)(?::1)?\}/g, (m, i) => {
+      const v = num(argAt(sc.args[i], r), m.includes(":1"));
+      return bold ? `<b>${v}</b>` : v;
+    });
     const line = (sc) => {
-      const cur = valAt(sc, rank > 0 ? rank : 1);
-      const nxt = rank > 0 && rank < node.maxLevel && !sc.scalar ? valAt(sc, rank + 1) : null;
+      const r = rank > 0 ? rank : 1, last = rank > 0 && rank < node.maxLevel && !sc.scalar;
+      if (sc.tpl) {
+        const cur = fill(sc, r, true).replace(/(^|[^\d.,])1(<\/b>)? Seconds/g, "$11$2 Second");   // the game says "1 Second"
+        const pv = (rr) => sc.args.slice(0, sc.nx || 1).map((a, i) => num(argAt(a, rr), /\{\d:1\}/.test(sc.tpl) && sc.tpl.includes(`{${i}:1}`))).join("-");
+        return `<li>${cur}${last && pv(r + 1) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(r + 1))}</span>` : ""}</li>`;
+      }
+      const cur = valAt(sc, r);
+      const nxt = last ? valAt(sc, rank + 1) : null;
       return `<li>${tipStat(sc, cur)}${nxt != null && nxt !== cur ? ` <span class="tip-next">→ ${esc(String(nxt) + tipUnit(sc.conv))}</span>` : ""}</li>`;
     };
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");

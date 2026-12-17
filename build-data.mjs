@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { skillLines, fallbackFields } from "./tools/skill_lines.mjs";
 
 // the game-UI kit first (gd-ui.css, fonts, frames, data/affinities.json); it fails the build on any unresolved piece
 execFileSync("python", [path.join("tools", "build_ui.py")], { stdio: "inherit" });
@@ -258,20 +259,9 @@ const stSrc = uiLayout.skilltree;
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
 // per-rank / scalar labelled stats for a skill record (drives node tooltips)
-// A conversion is three fields (conversionInType/OutType/Percentage, suffix "", 2, 3); the two types are text, so
-// they become one line in the game's words ("100% Fire Damage converted to Chaos Damage") instead of a bare %.
-const CONV_TYPE = { Poison: "Acid", Life: "Vitality" };
 function skillScaling(rec, ranks) {
   const out = [];
-  for (const sfx of ["", "2", "3"]) {
-    const from = rec["conversionInType" + sfx], to = rec["conversionOutType" + sfx], pct = rec["conversionPercentage" + sfx];
-    if (!from || !to || !pct) continue;
-    const vals = (Array.isArray(pct) ? pct.slice(0, ranks || pct.length) : [pct]).map(N);
-    out.push({ field: "conversion" + sfx, name: `${CONV_TYPE[from] || from} Damage converted to ${CONV_TYPE[to] || to} Damage`,
-               conv: "percent", cat: "conversion", values: vals, ...(Array.isArray(pct) ? {} : { scalar: true }) });
-  }
   for (const [field, val] of Object.entries(rec)) {
-    if (/^conversion(In|Out)?(Type|Percentage)\d*$/.test(field)) continue;   // folded into the lines above
     const lbl = labelOf(field);
     if (!lbl) continue;                                   // labels.json = curated whitelist
     if (Array.isArray(val)) {
@@ -437,6 +427,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       }
       const ranks = N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1;
       const _scaling = n.masteryBar ? [] : skillScaling(sRec, ranks);
+      const _lines = n.masteryBar ? [] : skillLines(sRec, ranks, labelOf);     // tooltip lines in the game's words (DAT-9)
       // classify from the record Class (drives the tooltip subtitle AND local-vs-global edge scope)
       const rc = String(sRec.Class || rec.Class || "");
       const kind = /Passive/.test(rc) ? "Passive"
@@ -467,6 +458,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         deals: _edge.deals.length ? _edge.deals : undefined,
         buffs: _edge.buffs.length ? _edge.buffs : undefined,
         scaling: _scaling,
+        lines: _lines,
       };
     }),
   };
@@ -655,4 +647,5 @@ console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${
 execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), "."], { stdio: "inherit" });
 // combo guides (DAT-4/5): one dossier per mastery pair, from the skill trees just written into data.js, with the
 // authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
+{ const fb = fallbackFields(); if (fb.length) console.log(`  skill tooltips: ${fb.length} stat fields still use a generic label: ${fb.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
 execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });
