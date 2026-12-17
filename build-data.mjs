@@ -258,9 +258,20 @@ const stSrc = uiLayout.skilltree;
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
 // per-rank / scalar labelled stats for a skill record (drives node tooltips)
+// A conversion is three fields (conversionInType/OutType/Percentage, suffix "", 2, 3); the two types are text, so
+// they become one line in the game's words ("100% Fire Damage converted to Chaos Damage") instead of a bare %.
+const CONV_TYPE = { Poison: "Acid", Life: "Vitality" };
 function skillScaling(rec, ranks) {
   const out = [];
+  for (const sfx of ["", "2", "3"]) {
+    const from = rec["conversionInType" + sfx], to = rec["conversionOutType" + sfx], pct = rec["conversionPercentage" + sfx];
+    if (!from || !to || !pct) continue;
+    const vals = (Array.isArray(pct) ? pct.slice(0, ranks || pct.length) : [pct]).map(N);
+    out.push({ field: "conversion" + sfx, name: `${CONV_TYPE[from] || from} Damage converted to ${CONV_TYPE[to] || to} Damage`,
+               conv: "percent", cat: "conversion", values: vals, ...(Array.isArray(pct) ? {} : { scalar: true }) });
+  }
   for (const [field, val] of Object.entries(rec)) {
+    if (/^conversion(In|Out)?(Type|Percentage)\d*$/.test(field)) continue;   // folded into the lines above
     const lbl = labelOf(field);
     if (!lbl) continue;                                   // labels.json = curated whitelist
     if (Array.isArray(val)) {
