@@ -185,13 +185,22 @@ for _pp, _pr in PETS.items():
             if re.search(r"/playerclass\d+/pets/", ap_) and "/modifier_" not in ap_:
                 PET_ABILITIES[_sb["path"]].add(ap_)
                 PET_SKILL_OWNER.setdefault(ap_, _sb["path"])
+# A summon whose creatures are all PetPlayerScaling is not a pet build: Game.dll's PetPlayerScaling overrides every
+# Pet::ContributeMisc* with the plain Character one, so the owner's "to all pets" pool never reaches it, and
+# CreateUISummaryText @ 102dc480 drops the pet-bonus lines for it (runes, mines, totems, Wind Devil, Blade Spirit,
+# Guardian of Empyrion). Its creatures' damage is counted as the skill's own.
+_spawn_cls = defaultdict(set)
+for _pp, _pr in PETS.items():
+    for _sb in _pr.get("summonedBy") or []:
+        _spawn_cls[_sb["path"]].add(_pr.get("class"))
+PLAYER_SCALED = {p for p, cs in _spawn_cls.items() if cs == {"PetPlayerScaling"}}
 
 def pet_profile(paths):
     hit, dot, rr, deb = set(), set(), [], set()
     for p in paths:
         a = analyse(p)
         hit |= a["hit"]; dot |= a["dot"]; rr += a["rr"]; deb |= set(a["deb"])
-    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb))
+    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb), hit=hit, dot=dot)
 
 def lanes_from(types):
     out = set()
@@ -243,6 +252,18 @@ def mastery_skills(cid):
         elif s["role"] == "pet modifier":
             ps = rec(s["path"]).get("petSkillName")
             s["pet"] = pet_profile([ps] if ps else [])
+    # a player-scaled summon (PLAYER_SCALED) and its modifiers: the creatures' damage, RR and debuffs are the skill's own
+    for s in out.values():
+        par = out.get(s["parent"])
+        if s["role"] == "summon" and s["path"] in PLAYER_SCALED:
+            s["scaled"] = True
+        elif s["role"] == "pet modifier" and par and par["path"] in PLAYER_SCALED:
+            s["scaled"] = True
+        if s.get("scaled") and s["pet"]:
+            pp = s["pet"]
+            s["hit"] |= pp["hit"]; s["dot"] |= pp["dot"]; s["rr"] = list(s["rr"]) + pp["rr"]
+            s["deb"] = list(dict.fromkeys(list(s["deb"]) + pp["deb"]))
+            s["pet"] = None
     for s in out.values():
         par = out.get(s["parent"])
         s["global"] = s["role"] in GLOBAL_ROLES or bool(par and s["role"] in CHILD_ROLES and par["role"] in GLOBAL_ROLES)
@@ -407,7 +428,7 @@ def build(*ids):
     top = shared[:3]
     strong = ([l for l in shared if strength(a, l) >= 2] if single else
               [l for l in shared if min(strength(a, l), strength(b, l)) >= 1.5 or strength(a, l) + strength(b, l) >= 6])
-    summons = {c: [s for s in M[c].values() if s["role"] == "summon"] for c in M}
+    summons = {c: [s for s in M[c].values() if s["role"] == "summon" and not s.get("scaled")] for c in M}
     D = {"key": a if single else "".join(sorted((a, b))), "name": A if single else combo_name(a, b),
          "ids": list(ids), "a": a, "b": b, "A": A, "B": B,
          "strong": strong, "thin": [l for l in shared if l not in strong],

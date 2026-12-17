@@ -196,7 +196,7 @@
    "**War Cry** is the only resistance reduction in either tree, so every route leans on it and on devotions.",
    "Dual-wielding through **Dual Blades** shuts off **Forcewave**, **Menhir's Will** and **Menhir's Bulwark**, which need a two-hander or a shield.",
    "**Ring of Frost**, **Nidalla's Hidden Hand** and **Discord** all pull damage out of a shared lane (Pierce or Physical). Take them only when moving that skill to Cold, Acid/Poison or elemental damage.",
-   "The only pet is **Blade Spirit**, so this is not a pet pairing."
+   "**Blade Spirit** is a summon but gets no pet bonuses, so this is not a pet pairing."
   ]
  },
  "0105": {
@@ -251,7 +251,7 @@
  },
  "0106": {
   "overview": [
-   "Warder is a natural melee pairing that meets in Physical and Bleeding. Soldier carries Physical with **Cadence**, **Forcewave** and **Blitz**. Shaman adds **Savagery**, **Primal Strike** and **Grasping Vines** to both lanes, plus Bleeding weapon pool skills. Both trees bring resistance reduction: **Break Morale** for Physical, **Devouring Swarm** for Bleeding and Vitality, and **Terrify** for everything. Shaman also brings the most pets of any Soldier pair, from **Summon Briarthorn** to **Wind Devil** and totems.",
+   "Warder is a natural melee pairing that meets in Physical and Bleeding. Soldier carries Physical with **Cadence**, **Forcewave** and **Blitz**. Shaman adds **Savagery**, **Primal Strike** and **Grasping Vines** to both lanes, plus Bleeding weapon pool skills. Both trees bring resistance reduction: **Break Morale** for Physical, **Devouring Swarm** for Bleeding and Vitality, and **Terrify** for everything. Shaman also brings pets, **Summon Briarthorn** and **Conjure Primal Spirit**, while **Wind Devil** and the totems are summons that get no pet bonuses.",
    "A two-handed weapon is the obvious choice. Shaman's **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** require one, and it also satisfies Soldier's **Forcewave** and **Menhir's Bulwark**. A shield keeps Soldier's shield skills but loses Shaman's two-hander kit. The Exclusive is the other decision. **Primal Bond** boosts Physical and Bleeding, **Menhir's Bulwark** and **Oleron's Rage** boost Physical, and **Stormcaller's Pact** moves you towards Lightning."
   ],
   "routes": [
@@ -402,7 +402,7 @@
  "0109": {
   "overview": [
    "Warlord is Soldier's deepest Physical pairing. Both trees bring many real Physical attacks, and Oathkeeper adds Fire on most of them. Oathkeeper brings **Righteous Fervor**, **Vire's Might**, **Judgment**, **Aegis of Menhir** and **Eye of Reckoning**. Physical resistance reduction comes from **Break Morale** and the **Shattering Smash** weapon pool skill, with **Terrify** for everything. Both trees love shields: **Aegis of Menhir** and **Safeguard** need one, and **Forcewave**, **Overguard** and **Menhir's Bulwark** accept one.",
-   "The big decision is Physical, Fire or Acid. A Physical build can use any of three Exclusives: **Menhir's Bulwark**, **Oleron's Rage** or **Divine Mandate**, which boosts both Physical and Fire. A Fire build uses **Volcanic Might** and **Divine Mandate**. **Path of the Three** and the Dreeg transmuters turn much of Oathkeeper's damage into Acid, leaving Soldier's Physical behind. The **Summon Guardian of Empyrion** pet lowers Physical and Bleeding resistance."
+   "The big decision is Physical, Fire or Acid. A Physical build can use any of three Exclusives: **Menhir's Bulwark**, **Oleron's Rage** or **Divine Mandate**, which boosts both Physical and Fire. A Fire build uses **Volcanic Might** and **Divine Mandate**. **Path of the Three** and the Dreeg transmuters turn much of Oathkeeper's damage into Acid, leaving Soldier's Physical behind. **Summon Guardian of Empyrion** lowers Physical and Bleeding resistance."
   ],
   "routes": [
    {
@@ -649,7 +649,7 @@
  },
  "0205": {
   "overview": [
-   "Sorcerer is a true elemental pair: both trees deal real Fire and Lightning, and both can reach Chaos. Arcanist brings the strongest resistance reduction of any Demolitionist pairing: **Olexra's Flash Freeze** for Fire, **Nullification** for all elemental types, and **Distortion** on **Panetti's Replicating Missile**, on top of Demolitionist's **Agonizing Flames**. Arcanist also adds boosts (**Iskandra's Elemental Exchange**, **Overload**, **Elemental Balance**) and **Maiven's Sphere of Protection**. Demolitionist adds bombs, **Fire Strike**, pets and crowd control.",
+   "Sorcerer is a true elemental pair: both trees deal real Fire and Lightning, and both can reach Chaos. Arcanist brings the strongest resistance reduction of any Demolitionist pairing: **Olexra's Flash Freeze** for Fire, **Nullification** for all elemental types, and **Distortion** on **Panetti's Replicating Missile**, on top of Demolitionist's **Agonizing Flames**. Arcanist also adds boosts (**Iskandra's Elemental Exchange**, **Overload**, **Elemental Balance**) and **Maiven's Sphere of Protection**. Demolitionist adds bombs, **Fire Strike**, mines and crowd control.",
    "The key choice is the Exclusive. **Reckless Power** boosts Fire and Aether; **Star Pact** boosts Cold and Lightning and converts Aether to Cold. Pick Fire or Lightning first, then the matching Exclusive. Weapon setup comes second: **Albrecht's Aether Ray** and **Devastation** need a caster off-hand, which rules out a shield. A melee **Fire Strike** build still gets every Arcanist debuff and toggle, while a caster leans on **Panetti's Replicating Missile** or **Callidor's Tempest**."
   ],
   "routes": [
@@ -899,7 +899,7 @@
  "0210": {
   "overview": [
    "Dreadnaught meets in Pierce, Chaos and Physical, largely through conversions. Berserker carries Pierce through **Leap**, **Bloodfangs** and **Avalanche**, and reaches Chaos when **Covenant of Ch'thon** or **Talons of Ch'thon** converts **Onslaught** or **Wereraven**. Demolitionist meets it with Chaos from **Brimstone** and **Demon Fire**, Pierce from **Canister Bomb**, and plenty of Physical. Resistance reduction is a strength: **Bonechilling Cry** lowers Bleeding, Chaos, Cold and Pierce resistance, and **Agonizing Flames** lowers all.",
-   "The Exclusive decides the lane. **Bloodborne** boosts Bleeding, Chaos and Pierce, matching the shared lanes. **Heart of Asterkarn** boosts Cold, which Demolitionist does not deal, so it suits a Berserker-led Cold build with Demolitionist as support. Both trees have a default attack replacement, **Onslaught** and **Fire Strike**, so pick one. Neither tree locks weapons, and only Demolitionist has pets. Berserker is the newest mastery, so test its forms in game before committing."
+   "The Exclusive decides the lane. **Bloodborne** boosts Bleeding, Chaos and Pierce, matching the shared lanes. **Heart of Asterkarn** boosts Cold, which Demolitionist does not deal, so it suits a Berserker-led Cold build with Demolitionist as support. Both trees have a default attack replacement, **Onslaught** and **Fire Strike**, so pick one. Neither tree locks weapons, and neither has pets. Berserker is the newest mastery, so test its forms in game before committing."
   ],
   "routes": [
    {
@@ -1134,7 +1134,7 @@
      "Summon Hellhound",
      "Summon Familiar"
     ],
-    "text": "Put points into the summons and let them fight. Shaman's **Summon Briarthorn** taunts and stuns, **Wind Devil** slows, and **Wendigo Totem** deals Vitality; Occultist adds **Summon Hellhound** and **Summon Familiar**. The pets share Physical, Cold and Lightning, so look for devotions with pet bonuses such as **Rhowan's Crown**, **Huntress**, **Dying God** or **Fiend**. **Curse of Frailty** still helps by lowering Physical resistance for the pets."
+    "text": "Put points into the summons and let them fight. Shaman's **Summon Briarthorn** taunts and stuns, **Wind Devil** slows, and **Wendigo Totem** deals Vitality; Occultist adds **Summon Hellhound** and **Summon Familiar**. **Wind Devil** and **Wendigo Totem** get no pet bonuses, so pet gear and devotions lift only the other three. The pets share Physical, Cold and Lightning, so look for devotions with pet bonuses such as **Rhowan's Crown**, **Huntress**, **Dying God** or **Fiend**. **Curse of Frailty** still helps by lowering Physical resistance for the pets."
    }
   ],
   "watch": [
@@ -1332,7 +1332,7 @@
  "04": {
   "overview": [
    "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Amarasta's Blade Burst** is the main attack. **Blade Trap** lingers, so it is cast and left, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
-   "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the only pet, and it deals Bleeding, Cold and Pierce."
+   "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the tree's one summon; it gets no pet bonuses and deals Bleeding, Cold and Pierce."
   ],
   "routes": [
    {
@@ -1743,7 +1743,7 @@
      "Stormcaller's Pact",
      "Nullification"
     ],
-    "text": "Cast **Trozan's Sky Shard** (with **Shattered Star**) and **Callidor's Tempest** (with **Inferno**) as your attacks, and drop **Storm Totem** as extra Lightning. **Stormcaller's Pact** is the Exclusive. **Nullification** and the **Distortion** modifier on **Panetti's Replicating Missile** handle resistance reduction. Use a one-handed weapon with a caster off-hand so you can also use **Devastation**. **Wind Devil** adds pet Lightning and slows enemies."
+    "text": "Cast **Trozan's Sky Shard** (with **Shattered Star**) and **Callidor's Tempest** (with **Inferno**) as your attacks, and drop **Storm Totem** as extra Lightning. **Stormcaller's Pact** is the Exclusive. **Nullification** and the **Distortion** modifier on **Panetti's Replicating Missile** handle resistance reduction. Use a one-handed weapon with a caster off-hand so you can also use **Devastation**. **Wind Devil** adds Lightning and slows enemies."
    },
    {
     "name": "Two-handed thunder",
@@ -1944,7 +1944,7 @@
  "06": {
   "overview": [
    "Shaman on its own is a two-handed fighter. Its main lanes are Bleeding, Physical and Lightning, with some Vitality. **Savagery** is the main attack, **Primal Strike** is the cooldown hit, and **Feral Hunger** and **Upheaval** fire on default attacks. **Devouring Swarm** is the only resistance cut, and it lowers Bleeding and Vitality. Nothing in the tree lowers Physical or Lightning resistance. That must come from gear and devotions such as **Assassin's Blade**, **Manticore** and **Rhowan's Crown**. The tree also has five summons.",
-   "The first choice is the weapon. **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A one-hander or shield loses all four. The second choice is the Exclusive. **Primal Bond** boosts Bleeding and Physical. **Stormcaller's Pact** boosts Lightning and Cold and turns some Physical into Lightning. The third is pets: **Summon Briarthorn**, **Conjure Primal Spirit**, **Wind Devil**, **Wendigo Totem** and **Storm Totem** can be the damage or just support."
+   "The first choice is the weapon. **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A one-hander or shield loses all four. The second choice is the Exclusive. **Primal Bond** boosts Bleeding and Physical. **Stormcaller's Pact** boosts Lightning and Cold and turns some Physical into Lightning. The third is pets: **Summon Briarthorn** and **Conjure Primal Spirit** can be the damage or just support. **Wind Devil**, **Wendigo Totem** and **Storm Totem** are summons that get no pet bonuses."
   ],
   "routes": [
    {
@@ -1981,7 +1981,7 @@
      "Wendigo Totem",
      "Devouring Swarm"
     ],
-    "text": "The summons do the damage. **Summon Briarthorn** deals Bleeding and Physical and taunts. **Conjure Primal Spirit** adds Bleeding and Physical. **Wind Devil** adds Lightning and slows enemies, and **Wendigo Totem** adds Vitality. **Devouring Swarm** lowers Bleeding and Vitality resistance, and **Grasping Vines** traps and slows packs. Devotions with pet bonuses suit this route: **Rhowan's Crown**, **Huntress**, **Manticore** and **Stag**."
+    "text": "The summons do the damage. **Summon Briarthorn** deals Bleeding and Physical and taunts. **Conjure Primal Spirit** adds Bleeding and Physical. **Wind Devil** adds Lightning and slows enemies, and **Wendigo Totem** adds Vitality; neither gets pet bonuses. **Devouring Swarm** lowers Bleeding and Vitality resistance, and **Grasping Vines** traps and slows packs. Devotions with pet bonuses suit this route: **Rhowan's Crown**, **Huntress**, **Manticore** and **Stag**."
    }
   ],
   "watch": [
@@ -2093,7 +2093,7 @@
  },
  "0609": {
   "overview": [
-   "Archon is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, and Shaman carries Bleeding with its two-handed skills. Both trees bring Physical boosts, and **Presence of Virtue** boosts Physical and Bleeding at once, so the overlap is real. Resistance reduction is modest: **Shattering Smash** for Physical, **Devouring Swarm** for Bleeding, plus the **Summon Guardian of Empyrion** pet, which lowers both.",
+   "Archon is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, and Shaman carries Bleeding with its two-handed skills. Both trees bring Physical boosts, and **Presence of Virtue** boosts Physical and Bleeding at once, so the overlap is real. Resistance reduction is modest: **Shattering Smash** for Physical, **Devouring Swarm** for Bleeding, plus **Summon Guardian of Empyrion**, which lowers both.",
    "The defining choice is the weapon. Shaman's best weapon skills need a two-hander, while Oathkeeper's **Aegis of Menhir** and **Safeguard** need a shield, and those cannot share a loadout. A two-hander keeps both trees dealing damage; a shield turns Shaman into a support tree. **Savagery** and **Righteous Fervor** both replace the default attack, so pick one. **Divine Mandate** or **Primal Bond** is the Exclusive, depending on whether Physical or Bleeding leads."
   ],
   "routes": [
@@ -2269,7 +2269,7 @@
      "Word of Pain",
      "Spectral Binding"
     ],
-    "text": "Channel **Drain Essence** with **Gravechill**, use **Bone Harvest** and **Ill Omen** as cooldowns, and add **Word of Pain** from Inquisitor. **Steel Resolve** and **Soul Harvest** boost Cold. **Spectral Binding** gives Cold reduction through **Spectral Wrath**; **Rune of Hagarrad** adds a Cold pet that freezes."
+    "text": "Channel **Drain Essence** with **Gravechill**, use **Bone Harvest** and **Ill Omen** as cooldowns, and add **Word of Pain** from Inquisitor. **Steel Resolve** and **Soul Harvest** boost Cold. **Spectral Binding** gives Cold reduction through **Spectral Wrath**; **Rune of Hagarrad** adds Cold damage that freezes."
    },
    {
     "name": "Cold gunslinger",
@@ -2369,7 +2369,7 @@
      "Amatok's Pact",
      "Bonechilling Cry"
     ],
-    "text": "Channel **Winds of Asterkarn** and add **Word of Pain** and **Rune of Hagarrad**, a Cold pet that freezes. **Amatok's Pact**, **Icebound** and **Steel Resolve** boost Cold. **Heart of Asterkarn** is the Exclusive and **Bonechilling Cry** lowers Cold resistance. No weapon lock applies."
+    "text": "Channel **Winds of Asterkarn** and add **Word of Pain** and **Rune of Hagarrad**, which deals Cold and freezes. **Amatok's Pact**, **Icebound** and **Steel Resolve** boost Cold. **Heart of Asterkarn** is the Exclusive and **Bonechilling Cry** lowers Cold resistance. No weapon lock applies."
    },
    {
     "name": "Chaos convert",
@@ -2481,7 +2481,7 @@
      "Scion of Dreeg",
      "Master of Death"
     ],
-    "text": "Field **Raise Skeletons** and **Summon Blight Fiend**, and convert **Summon Guardian of Empyrion** with **Scion of Dreeg** so its Physical becomes Vitality and its elemental damage becomes Acid. Now all pets share Vitality. **Master of Death** is the undead-focused Exclusive; **Ravenous Earth** supplies reduction."
+    "text": "Field **Raise Skeletons** and **Summon Blight Fiend**, and convert **Summon Guardian of Empyrion** with **Scion of Dreeg** so its Physical becomes Vitality and its elemental damage becomes Acid. Now all three share Vitality, though the Guardian gets no pet bonuses. **Master of Death** is the undead-focused Exclusive; **Ravenous Earth** supplies reduction."
    }
   ],
   "watch": [
@@ -2544,7 +2544,7 @@
  "09": {
   "overview": [
    "Oathkeeper on its own is a Physical and Fire tree, with Acid as a third lane through conversions. **Righteous Fervor** and **Eye of Reckoning** are the main attacks, and **Aegis of Menhir**, **Judgment** and **Vire's Might** are the cooldown hitters. The only resistance reduction in the tree is **Shattering Smash**, which lowers Physical resistance. Nothing lowers Fire or Acid resistance, so those builds need devotions such as **Solael's Witchblade**, **Manticore** or **Murmur, Mistress of Rumors**, or gear with resistance reduction.",
-   "The first decisions are the lane and the off-hand. **Aegis of Menhir** and **Safeguard** need a shield, and **Eye of Reckoning** needs a melee weapon. The two Exclusives split the lanes: **Divine Mandate** boosts Physical and Fire, and **Path of the Three** boosts Acid and Vitality while converting Physical and Fire into Acid. Only one can run. **Summon Guardian of Empyrion** is the tree's one pet, and its **Scion of Dreeg** modifier changes what it deals."
+   "The first decisions are the lane and the off-hand. **Aegis of Menhir** and **Safeguard** need a shield, and **Eye of Reckoning** needs a melee weapon. The two Exclusives split the lanes: **Divine Mandate** boosts Physical and Fire, and **Path of the Three** boosts Acid and Vitality while converting Physical and Fire into Acid. Only one can run. **Summon Guardian of Empyrion** is the tree's one summon; it gets no pet bonuses, and its **Scion of Dreeg** modifier changes what it deals."
   ],
   "routes": [
    {
@@ -2593,7 +2593,7 @@
  },
  "0910": {
   "overview": [
-   "Zealot is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, Berserker carries Bleeding through **Onslaught**, **Leap**, **Werewolf** and **Bloodfangs**. Each tree crosses over once: **Leap** deals Physical, and **Vire's Might** with **Tectonic Shift** deals Bleeding. **Presence of Virtue** boosts both lanes. Reduction is split: **Shattering Smash** for Physical, **Bonechilling Cry** for Bleeding, plus the **Summon Guardian of Empyrion** pet for both.",
+   "Zealot is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, Berserker carries Bleeding through **Onslaught**, **Leap**, **Werewolf** and **Bloodfangs**. Each tree crosses over once: **Leap** deals Physical, and **Vire's Might** with **Tectonic Shift** deals Bleeding. **Presence of Virtue** boosts both lanes. Reduction is split: **Shattering Smash** for Physical, **Bonechilling Cry** for Bleeding, plus **Summon Guardian of Empyrion** for both.",
    "Pick which lane leads. Physical-led builds take **Divine Mandate**; Bleeding-led builds take **Bloodborne**. The off-hand is the other fork: **Aegis of Menhir** and **Safeguard** need a shield, while **Implements of War** is a dual-weapon bonus. **Werewolf** turns off default attacks and weapon pool skills, including **Shattering Smash**. **Righteous Fervor** and **Onslaught** both replace the default attack."
   ],
   "routes": [
@@ -2631,7 +2631,7 @@
      "Presence of Virtue",
      "Bonechilling Cry"
     ],
-    "text": "Fight in **Werewolf** with **Voracity**, using **Leap** and **Vire's Might** as cooldowns. The form stops weapon pool skills, so Physical reduction from **Shattering Smash** is gone; lean on Bleeding and **Bonechilling Cry**. Oathkeeper adds **Presence of Virtue** and the Guardian pet."
+    "text": "Fight in **Werewolf** with **Voracity**, using **Leap** and **Vire's Might** as cooldowns. The form stops weapon pool skills, so Physical reduction from **Shattering Smash** is gone; lean on Bleeding and **Bonechilling Cry**. Oathkeeper adds **Presence of Virtue** and the Guardian."
    }
   ],
   "watch": [
