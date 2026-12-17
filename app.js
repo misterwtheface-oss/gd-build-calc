@@ -75,6 +75,7 @@
     skill: null,              // { cid } skill-tree overlay
     devo: null,               // { z, sel } devotion overlay
     edge: "off",              // synergy focus: "off" | "all" | <damage-type key>
+    preview: null,            // a guide route on trial: { name, prev } (prev = the saved build it stands in for)
   };
 
   // the shared damage-type edges for the two selected masteries (null unless 2 selected + shared)
@@ -116,7 +117,29 @@
   function load() {
     try { return fromSaved(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch { return {}; }
   }
-  function persist() { localStorage.setItem(STORAGE_KEY, JSON.stringify(toSaved())); }
+  // a preview is never written over the stored build: a reload while previewing comes back to the build it stood in for
+  function persist() { if (!state.preview) localStorage.setItem(STORAGE_KEY, JSON.stringify(toSaved())); }
+  // replace the whole build with a saved shape (a saved build, a share link, a guide route)
+  function applySaved(v) {
+    Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {} }, fromSaved(v));
+    for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
+    legalizeSkills(); legalizeDevotion(); trimToBudget(); trimAttrToBudget();
+  }
+  const hasContent = (v) => !!(v.masteries.length || Object.values(v.build).some(Boolean) || Object.keys(v.devotion).length);
+
+  // saved builds (UX-8): named copies of the saved shape, kept on this device
+  const SAVED_KEY = "gdbc.saved";
+  function savedList() { try { const a = JSON.parse(localStorage.getItem(SAVED_KEY)); return Array.isArray(a) ? a : []; } catch { return []; } }
+  const writeSaved = (a) => localStorage.setItem(SAVED_KEY, JSON.stringify(a));
+  const isSaved = (v) => savedList().some((e) => JSON.stringify(e.data) === JSON.stringify(v));
+  // a name already in the list is updated in place; returns true on an update
+  function saveBuild(name, data) {
+    const list = savedList(), i = list.findIndex((e) => e.name === name);
+    const entry = { id: i >= 0 ? list[i].id : Date.now().toString(36), name, at: new Date().toLocaleDateString("en-CA"), data };
+    if (i >= 0) list[i] = entry; else list.unshift(entry);
+    writeSaved(list);
+    return i >= 0;
+  }
 
   // share link: #b=<base64url of the deflated save>. Skill paths drop their common "records/skills/" / ".dbr"
   // wrapping and empty gear slots are left out, to keep the link short.
@@ -139,7 +162,7 @@
     const v = JSON.parse(json);
     const skills = {};
     for (const [p, r] of Object.entries(v.skills || {})) skills[p.includes("/") && !p.startsWith("records/") ? SKILL_PRE + p + SKILL_EXT : p] = r;
-    return fromSaved({ ...v, skills });
+    return { ...v, skills };
   }
   async function shareBuild() {
     let url;
@@ -190,10 +213,10 @@
   }
 
   // ══ BUDGETS ═════════════════════════════════════════════════════════════════
-  function skillPointsAvailable() {
+  function skillPointsAvailable(level = state.level) {
     const arr = PROG.skillPointsPerLevel || [];
     let sum = PROG.initialSkillPoints || 0;
-    for (let i = 0; i < state.level && i < arr.length; i++) sum += arr[i];
+    for (let i = 0; i < level && i < arr.length; i++) sum += arr[i];
     return sum;
   }
   function skillPointsUsed() {
@@ -217,11 +240,11 @@
   }
   const masteryLevel = (cid) => state.bar[cid] || 0;
   const tierUnlocked = (cid, tier) => masteryLevel(cid) >= (TIER_LEVELS[tier - 1] || 1);
-  function comboName() {
-    if (!state.masteries.length) return "";
-    if (state.masteries.length === 1) return ST.classes[state.masteries[0]]?.name || "";
-    const key = state.masteries.map((c) => String(Number(c))).sort((a, b) => a - b).join("");
-    return (PROG.dualClassNames || {})[key] || state.masteries.map((c) => ST.classes[c]?.name).join(" / ");
+  function comboName(ms = state.masteries) {
+    if (!ms.length) return "";
+    if (ms.length === 1) return ST.classes[ms[0]]?.name || "";
+    const key = ms.map((c) => String(Number(c))).sort((a, b) => a - b).join("");
+    return (PROG.dualClassNames || {})[key] || ms.map((c) => ST.classes[c]?.name).join(" / ");
   }
 
   // ══ LEGALIZE (cascading un-allocation after any change) ══════════════════════
@@ -573,6 +596,101 @@
     return `<div class="cp-attrs">${rows}<span class="cpa-left ${left < 0 ? "over" : ""}">Attribute points <b>${left}</b></span></div>`;
   }
 
+  // allocated skills (UX-9): each mastery's ranked skills in tree order, a modifier under its base; tap = its card
+  function allocatedSkillsHTML() {
+    if (!state.masteries.length) return "";
+    const cols = state.masteries.map((cid) => {
+      const cls = ST.classes[cid]; if (!cls) return "";
+      const ranked = cls.nodes.filter((n) => !n.masteryBar && state.skills[n.skill] > 0);
+      const has = new Set(ranked.map((n) => n.skill));
+      const rows = [];
+      const add = (n, depth) => {
+        rows.push(`<button class="as-skill${depth ? " mod" : ""}" style="--d:${depth}" data-skillcard="${esc(n.skill)}">
+          ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="">` : `<span class="asset-missing">?</span>`}
+          <span class="as-name">${esc(n.name)}</span><span class="as-rank">${state.skills[n.skill]} / ${n.maxLevel}</span></button>`);
+        for (const m of ranked) if (m.requires === n.skill) add(m, depth + 1);
+      };
+      ranked.filter((n) => !n.requires || !has.has(n.requires)).sort((a, b) => a.tier - b.tier).forEach((n) => add(n, 0));
+      return `<div class="as-class"><div class="as-head">${esc(cls.name)} <b>${masteryLevel(cid)}</b></div>${rows.join("")}</div>`;
+    }).join("");
+    return `<section class="alloc-skills"><div class="totals-head"><h2>Skills</h2></div><div class="as-grid">${cols}</div></section>`;
+  }
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.("#app [data-skillcard]");
+    const info = el && nodeByPath.get(el.dataset.skillcard);
+    if (!info) return;
+    tipPath = null;                                  // read-only card at the allocated rank
+    const tip = ensureTip();
+    tip.innerHTML = buildTooltipHTML(info.node, info.cid, state.skills[info.node.skill] || 0, true); tip.classList.add("ref-card");
+    placeTip(tip, el.getBoundingClientRect());
+  });
+
+  // ══ SAVED BUILDS + ROUTE PREVIEWS ═════════════════════════════════════════════
+  // close every open layer (one history step per layer; popstate closes the last)
+  function closeAllLayers() {
+    hideTip();
+    const n = layers.length; if (!n) return;
+    while (layers.length > 1) layers.pop() === "det" ? hideDetail() : closeOverlayRoot();
+    history.go(-n);
+  }
+  function openBuilds() {
+    const name = state.preview ? state.preview.name : comboName() || "New build";
+    const rows = savedList().map((e) => {
+      const v = fromSaved(e.data);
+      return `<div class="sb-row"><div class="sb-info"><span class="sb-name">${esc(e.name)}</span>
+        <span class="muted sb-sub">${esc([comboName(v.masteries) || "No class", "Level " + v.level, e.at].join(" · "))}</span></div>
+        <span class="sb-actions"><button data-action="sb-load" data-id="${esc(e.id)}">Load build</button>
+        <button class="ghost" data-action="sb-del" data-id="${esc(e.id)}">Delete</button></span></div>`;
+    }).join("");
+    renderDetail("Manage builds", `<div class="sb-save"><input class="sb-input" data-role="sb-name" maxlength="60" value="${esc(name)}" aria-label="Build name">
+      <button data-action="sb-save">Save build</button></div>${rows || `<p class="muted">No saved builds.</p>`}`);
+  }
+  function loadBuild(id) {
+    const e = savedList().find((x) => x.id === id); if (!e) return;
+    if (!state.preview && hasContent(toSaved()) && !isSaved(toSaved()) && !confirm("Replace your current build? It is not saved.")) return;
+    state.preview = null;
+    applySaved(e.data); persist(); renderApp(); closeAllLayers();
+    toast(`Loaded ${e.name}`);
+  }
+  // a guide route as a build (DAT-12): its masteries at the levels the route needs, its skills at one rank, then the
+  // core skills and the rest raised to full rank in that order while the level-100 points last; attribute points to
+  // the route's damage attribute. No gear or devotions: the guide only suggests those.
+  function routeBuild(D, i) {
+    const plan = D.plans[i], route = D.tc.routes[i];
+    const cids = plan.bars.map((b) => b.t).filter((c) => ST.classes[c]);
+    const find = (name) => { for (const c of cids) { const n = ST.classes[c].nodes.find((x) => x.name === name && !x.masteryBar); if (n) return n; } return null; };
+    const skills = {}, bar = {};
+    const want = [...new Set([...route.core, ...plan.skills])].map(find).filter(Boolean);
+    for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) skills[x.skill] = 1;
+    for (const b of plan.bars) bar[b.t] = Math.max(1, b.lvl);
+    for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
+    let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
+    for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
+    const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr);
+    const attr = attrKey ? { [attrKey]: (PROG.maxLevel - 1) * (PROG.attributePointsPerLevel ?? 1) } : {};
+    return { v: SAVE_VERSION, level: PROG.maxLevel, masteries: cids, bar, attr, skills, devotion: {}, build: {}, comp: {}, aug: {}, difficulty: state.difficulty };
+  }
+  function previewRoute(i) {
+    const D = curGuide; if (!D || !D.plans || !D.plans[i]) return;
+    const prev = state.preview ? state.preview.prev : toSaved();
+    applySaved(routeBuild(D, i));
+    state.preview = { name: `${D.tc.routes[i].name} (${D.name})`, prev };
+    renderApp(); closeAllLayers();
+  }
+  function keepPreview() {
+    const { name, prev } = state.preview;
+    const kept = hasContent(fromSaved(prev)) && !isSaved(prev);
+    if (kept) saveBuild(`Earlier build: ${comboName(fromSaved(prev).masteries) || "no class"} (${new Date().toLocaleDateString("en-CA")})`, prev);
+    state.preview = null;
+    saveBuild(name, toSaved()); persist(); renderApp();
+    toast(kept ? "Build kept; your earlier build is in Manage builds" : "Build kept");
+  }
+  function discardPreview() {
+    const prev = state.preview.prev;
+    state.preview = null;
+    applySaved(prev); persist(); renderApp();
+  }
+
   // ══ HOME VIEW ════════════════════════════════════════════════════════════════
   function renderApp() {
     const app = document.getElementById("app");
@@ -585,13 +703,18 @@
       <header class="app-header">
         <h1>Grim Dawn <span>Build Calculator</span></h1>
         <div class="header-actions">
+          <button class="ghost" data-action="builds">Manage builds</button>
           <button class="ghost" data-action="share">Share build</button>
           <button class="ghost" data-action="clear">Reset build</button>
         </div>
       </header>
       <main class="planning-main">
+        ${state.preview ? `<section class="preview-bar"><span>Previewing <b>${esc(state.preview.name)}</b></span>
+          <span class="pv-actions"><button data-action="keep-preview">Keep build</button>
+          <button class="ghost" data-action="discard-preview">Discard preview</button></span></section>` : ""}
         ${classPanelHTML()}
         <section class="paperdoll">${renderPaperdoll()}</section>
+        ${allocatedSkillsHTML()}
         ${totals ? `<section class="totals">
           <div class="totals-head"><h2>Totals</h2>${diffSel}</div>
           ${totals}
@@ -1397,7 +1520,7 @@
   // Guide references (DAT-8): every skill, devotion and item a guide names opens a read-only card on tap. Names
   // resolve to the guide's own masteries first (a name can repeat across trees), then any tree, a constellation,
   // an item; an unresolved name stays plain text.
-  let refMaps = null, guideIds = [];
+  let refMaps = null, guideIds = [], curGuide = null;
   function refFind(name) {
     if (!refMaps) {
       refMaps = { skill: new Map(), devo: new Map(), item: new Map() };
@@ -1478,7 +1601,7 @@
       // DAT-11: each route's points (mastery levels + skill points vs the level-100 budget) and what to boost
       (tc.routes || []).forEach((r, i) => out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
         <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p>
-        ${D.plans && D.plans[i] ? `<p class="dz-sub">${esc(D.plans[i].text)}</p>` : ""}</div>`));
+        ${D.plans && D.plans[i] ? `<p class="dz-sub">${esc(D.plans[i].text)}</p><button data-action="route-preview" data-i="${i}">Preview build</button>` : ""}</div>`));
       if ((tc.watch || []).length) out.push(`<div class="dz-card"><div class="dz-card-h">Watch out for</div><ul class="dz-watch">${tc.watch.map((x) => `<li>${prose(x)}</li>`).join("")}</ul></div>`);
     }
     // lanes
@@ -1583,6 +1706,7 @@
     if (!a) [a, b] = state.masteries.length ? state.masteries : [Object.keys(DOSS.single || {}).sort()[0]];
     const D = guideKey(a, b || null);
     if (!D) return;
+    curGuide = D;
     const scroller = document.querySelector("#detail-overlay-root .detail-main");
     const top = scroller ? scroller.scrollTop : 0;
     renderDetail(`${esc(D.name)} guide`, dossierHTML(D), guidePickHTML(a, b || null));
@@ -1607,8 +1731,12 @@
       case "devotion": openDevotion(); break;
       case "dossier": openDossier(); break;   // the build's class, or the first mastery; the footer switches
       case "share": shareBuild(); break;
+      case "builds": openBuilds(); break;
+      case "keep-preview": keepPreview(); break;
+      case "discard-preview": discardPreview(); break;
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
+        state.preview = null;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
         state.comp = {}; state.aug = {};
         state.masteries = []; state.bar = {}; state.attr = {}; state.skills = {}; state.devotion = {};
@@ -1688,6 +1816,17 @@
     switch (el.dataset.action) {
       case "close-detail": closeTop(); break;
       case "equip-detail": equipPending(el.dataset.id); break;
+      case "route-preview": previewRoute(Number(el.dataset.i)); break;
+      case "sb-save": {
+        const name = (document.querySelector('#detail-overlay-root [data-role="sb-name"]')?.value || "").trim();
+        if (!name) { toast("Name the build first"); break; }
+        toast(saveBuild(name, toSaved()) ? `Updated ${name}` : `Saved ${name}`); openBuilds(); break;
+      }
+      case "sb-load": loadBuild(el.dataset.id); break;
+      case "sb-del":
+        if (el.dataset.armed) { writeSaved(savedList().filter((x) => x.id !== el.dataset.id)); openBuilds(); }
+        else { el.dataset.armed = "1"; el.textContent = "Confirm delete"; }
+        break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
       case "nav-item": openDetail(el.dataset.id); break;
     }
@@ -1710,9 +1849,8 @@
       history.replaceState(history.state, "", location.pathname + location.search);
       const hasBuild = state.masteries.length || Object.values(state.build).some(Boolean) || devoUsed();
       if (hasBuild && !confirm("Replace your current build with the shared one?")) return;
-      Object.assign(state, { masteries: [], bar: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {} }, v);
-      for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
-      legalizeSkills(); legalizeDevotion(); persist(); renderApp();
+      state.preview = null;
+      applySaved(v); persist(); renderApp();
       toast("Loaded the shared build");
     }).catch(() => toast("That build link is damaged"));
   }

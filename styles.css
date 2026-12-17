@@ -167,7 +167,7 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 /* ═══ SKILL TREE (authentic per-mastery class panel) ═══ */
 .header-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 .header-actions button { white-space: nowrap; }
-@media (max-width: 600px) { .header-actions { gap: .35rem; } .header-actions button { padding: .4rem .6rem; font-size: .85rem; } }
+@media (max-width: 600px) { .app-header { flex-wrap: wrap; } .header-actions { gap: .35rem; flex-basis: 100%; } .header-actions button { font-size: .85rem; } }
 .skilltree-panel { width: 96vw; max-width: 1040px; height: 88vh; max-height: 88vh; }
 .st-header { gap: .5rem; }
 .st-tabs { display: flex; flex-wrap: wrap; gap: .3rem; flex: 1; min-width: 0; }
@@ -597,7 +597,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font); }
 .stat-grid, .cpb-count, .cp-level-input, .st-rank, .st-points, .st-tab-lvl, .mb-level, .tip-rank, .devo-count,
 .devo-con-prog, .aff-chip b, .ovl-row-lvl, .player-xref td, .stat-total, .stat-src, .stat-base { font-family: var(--font-num); }
 
-.overlay-panel, .class-panel, .totals, .xref-wrap, .st-tooltip, .toast, .st-select-preview {
+.overlay-panel, .class-panel, .totals, .alloc-skills, .preview-bar, .xref-wrap, .st-tooltip, .toast, .st-select-preview {
   border: 8px solid transparent; border-image: var(--t-box) 8 fill / 8px stretch;
   background: var(--surface); background-clip: padding-box; border-radius: 0; box-shadow: none; }
 /* full-screen windows are opaque (the 0.9 alpha is the game's tooltip background, kept for tooltips/toasts) */
@@ -638,12 +638,12 @@ button:disabled, button:disabled:hover { border-image-source: var(--t-btn-off); 
 .mb-btn:disabled, .tip-step:disabled { opacity: .35; border-image: none; }
 
 /* text fields and drop-downs: genericbox frame, the game's drop-down arrow */
-.ovl-search, .cp-level-input, .ovl-filters select, .craft-pick select, .devo-jump, .diff-select {
+.ovl-search, .sb-input, .cp-level-input, .ovl-filters select, .craft-pick select, .devo-jump, .diff-select {
   border: 8px solid transparent; border-image: var(--t-box) 8 fill / 8px stretch; border-radius: 0;
   background: #000; background-clip: padding-box; color: var(--gd-text); font-family: var(--font); padding: .15rem .3rem; }
 .ovl-filters select, .craft-pick select, .devo-jump, .diff-select { appearance: none; -webkit-appearance: none; padding-right: 28px;
   background: #000 var(--t-arrow) right 0 center / 24px 24px no-repeat; background-clip: padding-box; }
-.ovl-search:focus, .cp-level-input:focus, .ovl-filters select:focus, .craft-pick select:focus, .devo-jump:focus, .diff-select:focus { outline: 1px solid var(--gd-gold); outline-offset: -5px; }
+.ovl-search:focus, .sb-input:focus, .cp-level-input:focus, .ovl-filters select:focus, .craft-pick select:focus, .devo-jump:focus, .diff-select:focus { outline: 1px solid var(--gd-gold); outline-offset: -5px; }
 /* CRAFT-1: component + augment for the picked item */
 .craft-picks { display: grid; gap: .35rem; margin: .3rem 0 .6rem; }
 .craft-pick { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
@@ -769,3 +769,34 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .dz-watch li { margin: .2rem 0; }
 .dz-rec { color: var(--text-dim); font-size: .72rem; overflow-wrap: anywhere; }
 @media (max-width: 420px) { .dz-dl { grid-template-columns: 1fr; } .dz-dl dt { margin-top: .2rem; } }
+
+/* route preview bar (DAT-12) */
+.preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem;
+  max-width: 620px; margin: 0 auto 1rem; padding: .5rem .75rem; }
+.preview-bar b { color: var(--gd-effect-heading); }
+.pv-actions { display: flex; gap: .5rem; }
+/* allocated skills under the paperdoll (UX-9) */
+.alloc-skills { margin: 0 auto 1.25rem; max-width: 620px; padding: .75rem 1rem; }
+.as-grid { display: grid; grid-template-columns: 1fr; gap: .75rem; }
+@media (min-width: 600px) { .as-grid { grid-template-columns: 1fr 1fr; } }
+.as-head { color: var(--gd-effect-heading); font-weight: 700; margin-bottom: .3rem; }
+.as-head b { color: var(--gd-number); }
+.as-skill, .as-skill:hover, .as-skill:active { display: flex; align-items: center; gap: .5rem; width: 100%; height: auto; min-width: 0;
+  padding: .15rem 0 .15rem calc(var(--d, 0) * 1.25rem); border: 0; border-image: none; background: none;
+  font-weight: 400; color: var(--text); text-shadow: none; text-align: left; white-space: normal; }
+.as-skill img, .as-skill .asset-missing { width: 32px; height: 32px; flex-shrink: 0; }
+.as-skill.mod img { width: 26px; height: 26px; }
+.as-name { flex: 1; }
+.as-rank { color: var(--gd-number); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* saved builds (UX-8) */
+.sb-save { display: flex; gap: .5rem; align-items: center; margin-bottom: .75rem; }
+.sb-input { flex: 1; min-width: 0; }
+.sb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem;
+  padding: .45rem 0; border-top: 1px solid var(--border); }
+.sb-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 12rem; }
+.sb-name { font-weight: 700; color: var(--text); }
+.sb-sub { font-size: .8rem; }
+.sb-actions { display: flex; gap: .4rem; }
+.dz-card > button[data-action="route-preview"] { margin-top: .35rem; }
+/* phone header: the three actions share one row under the title, with narrower button ends */
+@media (max-width: 600px) { .header-actions button, .header-actions button.ghost { flex: 1 1 0; min-width: 0; padding: 0; border-width: 0 14px; border-image-width: 0 14px; } }
