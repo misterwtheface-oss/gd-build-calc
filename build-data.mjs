@@ -438,9 +438,11 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   // pre-index this class's non-modifier ("base") nodes for prereq resolution
   const enriched = rawNodes.map((n) => {
     const rec = skillsRaw[n.skill] || skillsRaw[(n.skill || "").toLowerCase()] || {};
-    return { n, rec, mod: isModCls(rec.Class), stem: famStem(n.skill), base: null };
+    // the layout leaves a wrapper button (pet modifier) unnamed; its name is the record's, as on the node below
+    const name = n.name || effectiveSkillRec(n.skill).name || rec.name || null;
+    return { n, rec, name, mod: isModCls(rec.Class), stem: famStem(n.skill), base: null };
   });
-  const namedBases = enriched.filter((e) => !e.mod && e.n.name && !e.n.masteryBar);
+  const namedBases = enriched.filter((e) => !e.mod && e.name && !e.n.masteryBar);
   const byStem = new Map();
   for (const e of namedBases) { if (!byStem.has(e.stem)) byStem.set(e.stem, []); byStem.get(e.stem).push(e); }
 
@@ -480,7 +482,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       else warnings.push(`skill icon missing: class ${cid} ${mastery.name} · ${n.name || sRec.name || rec.name || n.skill}${n.icon ? ` (${n.icon} not on disk)` : " (no icon in ui_layout)"}`);
       // resolve modifier prereq
       let requires = null;
-      if (mod && n.name && !n.masteryBar) {
+      if (mod && e.name && !n.masteryBar) {
         stMods++;
         const cand = byStem.get(e.stem) || [];
         let base = cand.length === 1 ? cand[0] : null;
