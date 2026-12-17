@@ -1805,14 +1805,14 @@
      "Ranged Expertise",
      "Nullification"
     ],
-    "text": "Shoot your default attack with a one-handed ranged weapon so **Chilling Rounds**, **Storm Spread** and **Bursting Round** fire from it, all boosted by **Ranged Expertise**. Put a caster off-hand in the other hand. Arcanist adds **Iskandra's Elemental Exchange**, **Overload** and **Elemental Balance** across all three elements, plus **Nullification** and **Olexra's Flash Freeze** for resistance reduction. Pick the Exclusive that matches the element you lean on most."
+    "text": "Shoot your default attack with two pistols so **Chilling Rounds**, **Storm Spread** and **Bursting Round** fire from them, all boosted by **Ranged Expertise**, which also lets you dual-wield ranged weapons. No caster off-hand is needed, because the route uses none of the Arcanist skills that require one. Arcanist adds **Iskandra's Elemental Exchange**, **Overload** and **Elemental Balance** across all three elements, plus **Nullification** and **Olexra's Flash Freeze** for resistance reduction. Pick the Exclusive that matches the element you lean on most."
    }
   ],
   "watch": [
    "**Tainted Flame** and **Tainted Power** turn Fire and Lightning into Chaos, and **Allagast's Arcane Net** turns Lightning into Aether. Each one drains a shared lane.",
    "**Star Pact** moves part of your Aether into Cold, so it fights an Aether-leaning **Albrecht's Aether Ray** build.",
    "Inquisitor adds no resistance reduction of its own here, so all of it comes from Arcanist or from devotions such as **Rhowan's Crown** and **Solael's Witchblade**.",
-   "A two-handed ranged weapon loses **Albrecht's Aether Ray** and **Devastation**. Only a one-handed gun keeps both trees' weapon skills."
+   "**Albrecht's Aether Ray** and **Devastation** need a caster off-hand, so they rule out both two pistols and a two-handed gun. Only a pistol with a caster off-hand keeps both trees' weapon skills."
   ]
  },
  "0508": {
