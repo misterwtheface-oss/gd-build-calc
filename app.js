@@ -891,7 +891,8 @@
       : `<div class="st-scroll">${canvas}</div>`;
     body.innerHTML = framed;
     const ns = body.querySelector(".st-scroll");
-    if (ns) { ns.scrollLeft = sx; ns.scrollTop = sy; }
+    // remember the restored position so the scroll event it fires isn't taken for a pan (which drops the tooltip)
+    if (ns) { ns.scrollLeft = sx; ns.scrollTop = sy; ns._restored = { x: ns.scrollLeft, y: ns.scrollTop }; }
     refreshTip();
   }
 
@@ -1315,7 +1316,8 @@
   function refreshTip() {
     if (!tipPath || !tipEl || tipEl.style.display === "none") return;
     const nd = document.querySelector(`#overlay-root .st-node[data-skill="${tipPath}"]`);
-    if (nd) showTip(nd); else hideTip();
+    const st = tipEl.scrollTop;
+    if (nd) { showTip(nd); tipEl.scrollTop = st; } else hideTip();
   }
   const hoverCapable = () => window.matchMedia("(hover: hover)").matches;
   document.addEventListener("mouseover", (e) => { const nd = e.target.closest?.(".st-node"); if (nd && nd.dataset.skill) showTip(nd); });
@@ -1323,7 +1325,11 @@
   // tapping/clicking off any node (and not on the tooltip itself) drops the tooltip
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.(".st-node") && !e.target.closest?.(".st-tooltip")) hideTip(); });
   // hide when the TREE is panned, but not when scrolling inside the tooltip
-  document.addEventListener("scroll", (e) => { if (!e.target.closest?.(".st-tooltip")) hideTip(); }, true);
+  document.addEventListener("scroll", (e) => {
+    const t = e.target, r = t._restored;
+    if (r && t.scrollLeft === r.x && t.scrollTop === r.y) return;    // re-render restoring its scroll, not a pan
+    if (!t.closest?.(".st-tooltip")) hideTip();
+  }, true);
   // synergy-edge dropdown
   document.addEventListener("change", (e) => { const s = e.target.closest?.('[data-role="edge"]'); if (s) { state.edge = s.value; renderSkillTree(); } });
 
