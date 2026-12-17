@@ -30,6 +30,9 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `dossiers.js` (`window.GD_DOSSIERS`: one dossier per mastery pair + each tree's skill records) for the in-app
   guide, and a markdown copy per combo to `docs/dossiers/<combo>.md` (private, git-ignored). `--only <Combo>` writes
   one; `--dump <mastery id>` prints how each skill of a tree is classified.
+- **Single-mastery guides (DAT-6):** the same run builds one guide per mastery (`build(a)`: same sections over one
+  tree) into `dossiers.js` `single` and `docs/dossiers/mastery_<name>.md`; `--only Soldier` writes one. Their gear
+  merges every pair edge holding the mastery; their devotions are scored on the tree's own top lanes.
 - **Dossier prose (DAT-5):** each section's lead paragraph is generated from the same data (`leads()`), so it never
   drifts from the tables. The Strategy block (overview, build routes, watch-outs) is authored per combo in
   `tools/dossier_notes.json`; only exact skill / devotion / item names may be **bold**, and `--strict` fails on any

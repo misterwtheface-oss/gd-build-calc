@@ -1,4 +1,54 @@
 {
+ "01": {
+  "overview": [
+   "Soldier alone is a Physical tree with Bleeding and Pierce beside it. **Cadence** is the main attack and carries all three, with **Fighting Form** adding Bleeding and Pierce. **Forcewave** with **Internal Trauma** and **Blitz** are the cooldown hitters, and **Blade Arc** is a second main attack for Bleeding. Resistance reduction comes from one button, **War Cry**: **Break Morale** lowers Physical resistance and **Terrify** lowers all resistances. The tree has no Bleeding or Pierce reduction of its own beyond **Terrify**, so gear and devotions such as **Assassin's Blade**, **Huntress** and **Vire, the Stone Matron** fill that gap.",
+   "The first decision is the weapon. **Forcewave**, **Menhir's Will** and **Menhir's Bulwark** need a two-handed melee weapon or a shield, and **Overguard** and **Shield Training** need a shield. So a sword and board keeps every Soldier skill, while a two-hander keeps all but the shield pair. The second is the Exclusive: **Menhir's Bulwark** for Physical, or **Oleron's Rage** for Physical and Pierce. The weapon pool skills **Markovian's Advantage** and **Zolhan's Technique** fire on the default weapon attack, so they are free damage for any **Cadence** build."
+  ],
+  "routes": [
+   {
+    "name": "Sword and board Physical",
+    "lane": "Physical, Internal Trauma",
+    "core": [
+     "Cadence",
+     "Forcewave",
+     "War Cry",
+     "Menhir's Bulwark",
+     "Overguard"
+    ],
+    "text": "**Cadence** with **Deadly Momentum** is the main attack, and **Forcewave** with **Internal Trauma** and **Rending Force** is the cooldown hitter. **Blitz** with **Blindside** closes the gap and lowers enemy Defensive Ability. **War Cry** with **Break Morale** and **Terrify** handles resistance reduction. A shield unlocks **Overguard** and **Shield Training**, and **Menhir's Bulwark** adds Physical. **Markovian's Advantage** and **Zolhan's Technique** fill the default attack."
+   },
+   {
+    "name": "Bleeding blademaster",
+    "lane": "Bleeding, Physical",
+    "core": [
+     "Blade Arc",
+     "Forcewave",
+     "Counter Strike",
+     "War Cry",
+     "Oleron's Rage"
+    ],
+    "text": "**Blade Arc** with **Laceration** and **Clean Sweep** is the main attack, and **Forcewave** with **Internal Trauma** adds Bleeding on a cooldown. **Counter Strike** fires on its own and deals Bleeding and Physical. **Terrify** is the only Bleeding resistance reduction in the tree, so **Huntress** or gear such as **Ravager's Gaze** should add more. **Oleron's Rage** boosts Physical, which still helps the hits. A two-hander keeps **Forcewave**."
+   },
+   {
+    "name": "Pierce Cadence",
+    "lane": "Pierce, Physical, Bleeding",
+    "core": [
+     "Cadence",
+     "Fighting Form",
+     "Oleron's Rage",
+     "War Cry",
+     "Assassin's Blade"
+    ],
+    "text": "**Cadence** with **Fighting Form** and **Deadly Momentum** spreads damage over Pierce, Bleeding and Physical. **Oleron's Rage** is the Exclusive here, since it is the only one that boosts Pierce. **Assassin's Blade** adds Physical and Pierce resistance reduction on top of **Terrify**. Gear conversions such as **Murderer's Epaulets** and **Murderer's Breastplate** can push more damage into Pierce."
+   }
+  ],
+  "watch": [
+   "**Discord** turns all of **Cadence**'s Physical damage into elemental damage. The tree barely boosts Fire, Cold or Lightning, so leave it alone unless gear carries an elemental build.",
+   "A one-handed weapon with an off-hand that is not a shield loses **Forcewave**, **Menhir's Will** and **Menhir's Bulwark** together.",
+   "**Menhir's Bulwark** and **Oleron's Rage** are both Exclusive, so only one can run. Only **Oleron's Rage** boosts Pierce.",
+   "Some weapons pull Physical out of the lane, such as **Barthollem's Warmaul**, **Olman's Axe** and **Krieg's Cleaver**. **Bonescythe** pulls Pierce into Vitality."
+  ]
+ },
  "0102": {
   "overview": [
    "Commando is one of Soldier's strongest meeting points. Physical is shared evenly: Soldier brings **Cadence**, **Forcewave**, **Blitz** and its weapon pool skills, while Demolitionist adds Physical through **Fire Strike**, **Grenado**, **Canister Bomb** and **Stun Jacks**. Demolitionist alone carries Fire and Lightning. Soldier brings toughness, Physical boosts and **War Cry**. Resistance reduction comes from three places: **Agonizing Flames** on **Blackwater Cocktail**, plus **Break Morale** and **Terrify** on **War Cry**.",
@@ -449,6 +499,56 @@
    "**Bonechilling Cry** lowers four resistances but not Physical, so a Physical build relies on **Break Morale** and **Terrify**."
   ]
  },
+ "02": {
+  "overview": [
+   "Demolitionist alone splits evenly between Physical, Lightning and Fire, with Chaos as a smaller side lane. **Fire Strike** is the main attack for all of them, and its modifiers pick the flavour: **Static Strike** for Lightning, **Brimstone** for Chaos. **Grenado**, **Stun Jacks** and **Canister Bomb** are the cooldown hitters. All of the tree's resistance reduction comes from **Blackwater Cocktail** with **Agonizing Flames**, which lowers all resistances. **Flame Touched** boosts Fire and Lightning and **Temper** boosts Physical and Pierce. The tree has no Exclusive skill.",
+   "Nothing in the tree is locked to a weapon, so the weapon and off-hand are free. The first real decision is the lane. **Skyfire Grenado** and **Concussive Bomb** turn their skills' Physical into Lightning, so they decide whether the bombs feed Physical or Lightning. **Thermite Mine** and **Mortar Trap** are summons that fit any build as extra damage and debuffs. **Flashbang** lowers enemy Defensive Ability and confuses packs."
+  ],
+  "routes": [
+   {
+    "name": "Lightning bomber",
+    "lane": "Lightning, Electrocute",
+    "core": [
+     "Fire Strike",
+     "Grenado",
+     "Canister Bomb",
+     "Stun Jacks",
+     "Blackwater Cocktail"
+    ],
+    "text": "**Fire Strike** with **Static Strike** is the main attack. **Grenado** with **Skyfire Grenado** and **Canister Bomb** with **Concussive Bomb** turn fully to Lightning. **Stun Jacks** with **Full Spread** adds Lightning and Electrocute. **Blackwater Cocktail** with **Agonizing Flames** lowers all resistances, and **Flame Touched** boosts the lane. **Vindictive Flame** with **Ulzuin's Wrath** adds Lightning on its own."
+   },
+   {
+    "name": "Fire and Burn",
+    "lane": "Fire, Burn",
+    "core": [
+     "Blackwater Cocktail",
+     "Fire Strike",
+     "Grenado",
+     "Flame Touched",
+     "Thermite Mine"
+    ],
+    "text": "**Blackwater Cocktail** with **Agonizing Flames** and **High Potency** can be spammed as the main attack, or **Fire Strike** with **Explosive Strike** fills that role. **Grenado** with **High Impact** and **Shattering Blast** adds Fire, and **Canister Bomb** adds Burn. **Flame Touched** boosts Fire. **Thermite Mine** adds Fire damage. **Solael's Witchblade** adds Fire resistance reduction, and **Ulzuin's Torch** adds Fire procs."
+   },
+   {
+    "name": "Physical demolisher",
+    "lane": "Physical, Internal Trauma",
+    "core": [
+     "Fire Strike",
+     "Stun Jacks",
+     "Grenado",
+     "Canister Bomb",
+     "Temper"
+    ],
+    "text": "**Fire Strike** is the main attack, with **Stun Jacks**, **Grenado** and **Canister Bomb** kept on their Physical side. **Full Spread**, **Improved Casing** and **Shattering Blast** add Internal Trauma. **Temper** boosts Physical. **Agonizing Flames** is the only resistance reduction in the tree, so **Vire, the Stone Matron** or **Assassin's Blade** should add Physical reduction."
+   }
+  ],
+  "watch": [
+   "**Skyfire Grenado** and **Concussive Bomb** turn all of their skills' Physical into Lightning. Take them only for a Lightning build.",
+   "**Agonizing Flames** is the tree's only resistance reduction, so **Blackwater Cocktail** belongs in every build.",
+   "**Brimstone** and **Demon Fire** push damage into Chaos, which the tree does not boost. Keep them for a dedicated Chaos plan.",
+   "**Shadowspark Hood** turns Lightning into Fire, and **Bloodsworn Vestments** turns Fire into Chaos. Check gear conversions against the lane you chose."
+  ]
+ },
  "0203": {
   "overview": [
    "Pyromancer meets in Fire and Chaos, but each lane is carried by a different tree. Demolitionist owns Fire through **Fire Strike**, **Blackwater Cocktail**, **Canister Bomb**, **Grenado** and the **Vindictive Flame** proc. Occultist owns Chaos through **Doom Bolt** and **Sigil of Consumption** with **Destruction**, and boosts it with **Solael's Witchfire** and **Possession**. Demolitionist also supplies the pair's only resistance reduction that covers these lanes, **Agonizing Flames**. Occultist adds two pets and its Chaos boosts.",
@@ -846,6 +946,56 @@
    "**Werewolf** and **Wereraven** reach the shared lanes only through their modifiers and transmuters (**Everwinter**, **Talons of Ch'thon**, **Blight of Ch'thon**), so a form build must take those to fit this pair."
   ]
  },
+ "03": {
+  "overview": [
+   "Occultist alone carries Vitality, Chaos and Acid/Poison. **Bloody Pox** and **Dreeg's Evil Eye** are the main attacks, and **Sigil of Consumption** and **Doom Bolt** are the cooldown hitters. **Solael's Witchfire** boosts Chaos and Vitality, **Blood of Dreeg** boosts Acid/Poison, and **Possession** boosts all three. The tree's only resistance reduction is **Curse of Frailty**, which lowers Bleeding and Physical. Nothing lowers Vitality, Chaos or Acid/Poison resistance, so that must come from devotions such as **Rattosh, the Veilwarden**, **Solael's Witchblade**, **Murmur, Mistress of Rumors** or **Manticore**.",
+   "Nothing in the tree is locked to a weapon, so the weapon and off-hand are free. The Exclusive is easy: **Possession** is the only one and it boosts every main lane. The first real decision is the lane: Vitality with **Doom Bolt** and **Sigil of Consumption**, Acid/Poison with **Dreeg's Evil Eye** and **Black Death**, or Chaos with **Destruction**. **Summon Familiar** and **Summon Hellhound** are the pets, and a pet build can put its points there instead."
+  ],
+  "routes": [
+   {
+    "name": "Vitality decay caster",
+    "lane": "Vitality, Vitality Decay",
+    "core": [
+     "Bloody Pox",
+     "Sigil of Consumption",
+     "Doom Bolt",
+     "Solael's Witchfire",
+     "Possession"
+    ],
+    "text": "**Bloody Pox** with **Wasting** and **Fevered Rage** is the main attack. **Sigil of Consumption** and **Doom Bolt** are the cooldown hitters, and **Sigil of Consumption** adds Vitality Decay. **Solael's Witchfire**, **Second Rite** and **Possession** boost Vitality. The tree has no Vitality resistance reduction, so take **Rattosh, the Veilwarden**."
+   },
+   {
+    "name": "Poison evil eye",
+    "lane": "Acid/Poison, Poison",
+    "core": [
+     "Dreeg's Evil Eye",
+     "Bloody Pox",
+     "Blood of Dreeg",
+     "Possession",
+     "Curse of Frailty"
+    ],
+    "text": "**Dreeg's Evil Eye** is the main attack, with **Bloody Pox** and **Black Death** adding Acid/Poison and confusing packs. **Blood of Dreeg** and **Possession** boost Acid/Poison. **Curse of Frailty** does not lower Acid/Poison resistance, so **Murmur, Mistress of Rumors** or **Manticore** must add it. **Mantle of Dreeg** and **Vestments of Dreeg** turn Vitality into Acid/Poison to focus the build."
+   },
+   {
+    "name": "Chaos sigil",
+    "lane": "Chaos, Vitality",
+    "core": [
+     "Sigil of Consumption",
+     "Doom Bolt",
+     "Solael's Witchfire",
+     "Possession",
+     "Solael's Witchblade"
+    ],
+    "text": "**Sigil of Consumption** with **Destruction** and **Doom Bolt** deal Chaos on cooldown. The tree has no Chaos main attack, so that comes from a weapon. **Solael's Witchfire** with **Consecrated Blade** turns part of its Physical into Chaos. **Possession** boosts Chaos and Vitality together. **Solael's Witchblade** adds Chaos resistance reduction, and **Abomination** adds Chaos procs."
+   }
+  ],
+  "watch": [
+   "The tree lowers no Vitality, Chaos or Acid/Poison resistance. **Curse of Frailty** helps only Bleeding and Physical, so plan devotions or gear for the reduction.",
+   "The Chaos lane has no main attack in the tree. It needs a weapon attack or a weapon pool skill from gear.",
+   "**Destruction** adds Fire to **Sigil of Consumption**, which the tree does not boost.",
+   "Several chest and shoulder pieces pull damage out of the lanes: **Ascended Vestment** and **Dreadchill Grasp** move Vitality out, and **Incendiary Shoulderplates** moves Chaos to Fire."
+  ]
+ },
  "0304": {
   "overview": [
    "Witch Hunter meets in Vitality, Acid/Poison and Bleeding, and the trees support each other well. Occultist carries Vitality and Acid with **Dreeg's Evil Eye**, **Bloody Pox**, **Sigil of Consumption** and **Doom Bolt**. Nightblade carries Bleeding with **Phantasmal Blades**, **Blade Trap**, **Ring of Steel** and **Whirling Death**, and reaches Acid through **Nidalla's Hidden Hand** and **Nidalla's Justifiable Ends**. Boosts come from both trees: **Possession**, **Solael's Witchfire**, **Blood of Dreeg**, **Anatomy of Murder** and **Merciless Repertoire**.",
@@ -1179,6 +1329,56 @@
    "Gear that moves Chaos into other types, such as **Spiritweaver Circlet** and **Incendiary Shoulderplates**, works against the Chaos route."
   ]
  },
+ "04": {
+  "overview": [
+   "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Blade Trap** and **Amarasta's Blade Burst** are the main attacks, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
+   "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the only pet, and it deals Bleeding, Cold and Pierce."
+  ],
+  "routes": [
+   {
+    "name": "Pierce blade dancer",
+    "lane": "Pierce, Bleeding",
+    "core": [
+     "Blade Trap",
+     "Phantasmal Blades",
+     "Ring of Steel",
+     "Whirling Death",
+     "Assassin's Blade"
+    ],
+    "text": "**Blade Trap** is the main attack, with **Phantasmal Blades** and **Ring of Steel** with **Circle of Slaughter** on cooldown. **Amarasta's Quick Cut** and **Whirling Death** fill the default attack. **Dual Blades** and **Pneumatic Burst** boost Pierce, and **Anatomy of Murder** boosts Bleeding. **Assassin's Blade** and **Huntress** supply the resistance reduction the tree lacks."
+   },
+   {
+    "name": "Frost blades",
+    "lane": "Cold, Frostburn",
+    "core": [
+     "Amarasta's Blade Burst",
+     "Phantasmal Blades",
+     "Shadow Strike",
+     "Merciless Repertoire",
+     "Night's Chill"
+    ],
+    "text": "**Amarasta's Blade Burst** with **Lethal Assault** is the main attack. **Phantasmal Blades** with **Ring of Frost** turns fully to Cold, and **Shadow Strike** adds Cold on cooldown. **Execution** fires on the default attack. **Merciless Repertoire**, **Night's Chill** and **Dual Blades** boost Cold. **Murmur, Mistress of Rumors** and **Rhowan's Crown** add Cold resistance reduction, as does **Crescent Moon**."
+   },
+   {
+    "name": "Venom shears",
+    "lane": "Acid/Poison, Cold",
+    "core": [
+     "Belgothian's Shears",
+     "Nidalla's Hidden Hand",
+     "Shadow Strike",
+     "Merciless Repertoire",
+     "Murmur, Mistress of Rumors"
+    ],
+    "text": "**Belgothian's Shears** with **Nidalla's Hidden Hand** turns most of its Pierce into Acid, and **Shadow Strike** with **Nidalla's Justifiable Ends** adds Acid/Poison. **Merciless Repertoire** and **Lethal Assault** boost both Acid/Poison and Cold, so the build can lean on Cold skills too. This needs a melee weapon for **Shadow Strike**. **Murmur, Mistress of Rumors** brings Acid/Poison procs and Cold resistance reduction."
+   }
+  ],
+  "watch": [
+   "The tree lowers no enemy resistances. Every build needs reduction from devotions or gear.",
+   "**Ring of Frost** turns all of **Phantasmal Blades**' Pierce into Cold, and **Nidalla's Hidden Hand** turns most of **Belgothian's Shears**' Pierce into Acid. Both drain Pierce.",
+   "**Shadow Strike** needs a melee weapon, so a ranged build loses it.",
+   "**Demonslayer's Hat** gives Nightblade skills but turns Cold into Vitality. **Bonescythe** and **Blaze Herald** pull Pierce out of the lane."
+  ]
+ },
  "0405": {
   "overview": [
    "Spellbreaker meets in Cold; Fire and Lightning are mostly Arcanist's. Cold is genuinely shared: Nightblade has **Amarasta's Blade Burst**, **Execution**, **Shadow Strike** and **Phantasmal Blades** with **Ring of Frost**, while Arcanist has **Panetti's Replicating Missile** and **Trozan's Sky Shard**. Arcanist also supplies the resistance reduction (**Nullification**, **Distortion**, **Olexra's Flash Freeze**) and **Star Pact**, which boosts Cold. Nightblade adds Cold boosts such as **Night's Chill** and **Merciless Repertoire**, plus the timed buffs **Blade Barrier** and **Pneumatic Burst**.",
@@ -1477,6 +1677,56 @@
    "**Bloodborne** and **Heart of Asterkarn** are both Exclusive, so a hybrid of Cold and Bleeding gets only one of them."
   ]
  },
+ "05": {
+  "overview": [
+   "Arcanist on its own is an elemental caster. It deals Lightning, Fire and Cold, with Aether as a lighter fourth lane. Three main attacks carry them: **Albrecht's Aether Ray**, **Panetti's Replicating Missile** and **Callidor's Tempest**. **Trozan's Sky Shard** adds Cold and Lightning on a cooldown. Resistance reduction is good: **Nullification** lowers Elemental resistance, **Distortion** on **Panetti's Replicating Missile** lowers all resistances, and **Olexra's Flash Freeze** lowers Fire. What the tree lacks is a Cold or Lightning resistance cut of its own, and it has no pets. Gear and devotions such as **Rhowan's Crown** and **Murmur, Mistress of Rumors** fill that gap.",
+   "Pick the lane first: Fire and Aether, or Cold and Lightning. That choice also picks the Exclusive. **Reckless Power** boosts Fire and Aether, and **Star Pact** boosts Cold and Lightning. Then pick the off-hand. **Albrecht's Aether Ray** and **Devastation** need a caster off-hand. **Panetti's Replicating Missile** and **Callidor's Tempest** do not, so those builds can carry a shield. **Iskandra's Elemental Exchange** boosts all three elements and fits any route."
+  ],
+  "routes": [
+   {
+    "name": "Fire and Aether ray",
+    "lane": "Fire, Aether, Burn",
+    "core": [
+     "Albrecht's Aether Ray",
+     "Devastation",
+     "Reckless Power",
+     "Olexra's Flash Freeze",
+     "Nullification"
+    ],
+    "text": "Channel **Albrecht's Aether Ray** as the main attack, with **Disintegration** for extra Lightning. **Devastation** is the big cooldown. **Reckless Power** boosts Fire and Aether and turns some Physical into Aether. **Olexra's Flash Freeze** lowers Fire resistance, **Nullification** lowers Elemental resistance, and **Fabric of Reality** boosts Aether. This route needs a caster off-hand. Leave **Tainted Power** off unless you want Chaos."
+   },
+   {
+    "name": "Cold and Lightning missile",
+    "lane": "Cold, Lightning, Frostburn",
+    "core": [
+     "Panetti's Replicating Missile",
+     "Trozan's Sky Shard",
+     "Star Pact",
+     "Nullification",
+     "Iskandra's Elemental Exchange"
+    ],
+    "text": "**Panetti's Replicating Missile** with **Distortion** and **Proliferation** is the main attack. **Trozan's Sky Shard** with **Frozen Core** adds Cold, a freeze and a slow on a short cooldown. **Star Pact** boosts Cold and Lightning and turns most Aether into Cold. **Nullification** and **Distortion** are the resistance cuts. No skill here needs a caster off-hand, so a shield is free. **Murmur, Mistress of Rumors** adds Cold resistance reduction."
+   },
+   {
+    "name": "Tempest elementalist",
+    "lane": "Fire, Lightning, Burn, Electrocute",
+    "core": [
+     "Callidor's Tempest",
+     "Inferno",
+     "Iskandra's Elemental Exchange",
+     "Olexra's Flash Freeze",
+     "Nullification"
+    ],
+    "text": "**Callidor's Tempest** with **Inferno** deals Fire and Lightning. **Wrath of Agrivix** adds a knockdown. **Iskandra's Elemental Exchange** and **Elemental Balance** boost both elements. **Olexra's Flash Freeze** and **Nullification** cut resistance. **Reckless Power** suits a Fire lean and **Star Pact** a Lightning lean. Like the missile route, it needs no caster off-hand."
+   }
+  ],
+  "watch": [
+   "**Albrecht's Aether Ray** and **Devastation** need a caster off-hand, so a ray build cannot carry a shield.",
+   "**Tainted Power** turns all of **Albrecht's Aether Ray**'s Aether and Lightning into Chaos. Take it only for a Chaos build.",
+   "**Star Pact** turns 60% of Aether into Cold across the whole build. It fights an Aether build, so Aether routes take **Reckless Power**.",
+   "**Olexra's Flash Freeze** lowers only Fire resistance. A Cold or Lightning build relies on **Nullification** and **Distortion**, plus devotions such as **Rhowan's Crown**."
+  ]
+ },
  "0506": {
   "overview": [
    "Druid meets in one lane only: Lightning. Both trees bring real Lightning attacks there. Arcanist has **Trozan's Sky Shard**, **Callidor's Tempest** with **Inferno**, and **Panetti's Replicating Missile**. Shaman has **Savagery**, **Primal Strike** and **Upheaval**. Arcanist supplies the resistance reduction through **Nullification** and **Distortion**. Shaman adds totems and pets, plus **Stormcaller's Pact**, which boosts Lightning and turns some Physical into it. Cold overlaps only lightly, and everything else belongs to one tree.",
@@ -1691,6 +1941,56 @@
    "Arcanist's only Chaos source is **Albrecht's Aether Ray** with **Tainted Power**, so a Chaos build leans almost entirely on Berserker."
   ]
  },
+ "06": {
+  "overview": [
+   "Shaman on its own is a two-handed fighter. Its main lanes are Bleeding, Physical and Lightning, with some Vitality. **Savagery** is the main attack, **Primal Strike** is the cooldown hit, and **Feral Hunger** and **Upheaval** fire on default attacks. **Devouring Swarm** is the only resistance cut, and it lowers Bleeding and Vitality. Nothing in the tree lowers Physical or Lightning resistance. That must come from gear and devotions such as **Assassin's Blade**, **Manticore** and **Rhowan's Crown**. The tree also has five summons.",
+   "The first choice is the weapon. **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A one-hander or shield loses all four. The second choice is the Exclusive. **Primal Bond** boosts Bleeding and Physical. **Stormcaller's Pact** boosts Lightning and Cold and turns some Physical into Lightning. The third is pets: **Summon Briarthorn**, **Conjure Primal Spirit**, **Wind Devil**, **Wendigo Totem** and **Storm Totem** can be the damage or just support."
+  ],
+  "routes": [
+   {
+    "name": "Bleeding two-hander",
+    "lane": "Bleeding, Physical",
+    "core": [
+     "Savagery",
+     "Primal Strike",
+     "Devouring Swarm",
+     "Primal Bond",
+     "Feral Hunger"
+    ],
+    "text": "**Savagery** is the main attack, with **Primal Strike** as the cooldown hit and stun. **Feral Hunger** and **Upheaval** add Bleeding on default attacks. **Devouring Swarm** lowers Bleeding resistance. **Primal Bond** boosts Bleeding and Physical, and **Mogdrogen's Pact** boosts Physical. **Huntress** adds Bleeding resistance reduction, and **Assassin's Blade** adds Physical resistance reduction."
+   },
+   {
+    "name": "Storm caller",
+    "lane": "Lightning, Electrocute",
+    "core": [
+     "Savagery",
+     "Primal Strike",
+     "Upheaval",
+     "Stormcaller's Pact",
+     "Brute Force"
+    ],
+    "text": "**Savagery** and **Primal Strike** with **Storm Surge** carry Lightning, and **Upheaval** adds Lightning on default attacks. **Stormcaller's Pact** boosts Lightning and turns some Physical into Lightning. **Brute Force** boosts Lightning and Physical. The tree has no Lightning resistance cut, so take **Rhowan's Crown** or gear such as **Shard of Asterkarn**. **Storm Totem** adds Lightning on a short cooldown."
+   },
+   {
+    "name": "Primal summoner",
+    "lane": "Pets: Bleeding, Physical",
+    "core": [
+     "Summon Briarthorn",
+     "Conjure Primal Spirit",
+     "Wind Devil",
+     "Wendigo Totem",
+     "Devouring Swarm"
+    ],
+    "text": "The summons do the damage. **Summon Briarthorn** deals Bleeding and Physical and taunts. **Conjure Primal Spirit** adds Bleeding and Physical. **Wind Devil** adds Lightning and slows enemies, and **Wendigo Totem** adds Vitality. **Devouring Swarm** lowers Bleeding and Vitality resistance, and **Grasping Vines** traps and slows packs. Devotions with pet bonuses suit this route: **Rhowan's Crown**, **Huntress**, **Manticore** and **Stag**."
+   }
+  ],
+  "watch": [
+   "**Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A shield build gives them up.",
+   "**Stormcaller's Pact** turns 15% of Physical into Lightning across the whole build. It drains a Physical or Bleeding build, which wants **Primal Bond** instead.",
+   "**Corrupted Storm** turns all of **Storm Totem**'s Lightning into Vitality. Skip it in a Lightning build.",
+   "The tree lowers no Physical or Lightning resistance. Plan for gear or devotions such as **Assassin's Blade**, **Vire, the Stone Matron** or **Rhowan's Crown**."
+  ]
+ },
  "0607": {
   "overview": [
    "Vindicator meets in Lightning, and both trees bring real attacks there. Shaman has **Savagery**, **Primal Strike** and **Upheaval**. Inquisitor has **Storm Box of Elgoloth**, **Flames of Ignaffar**, **Word of Pain** and **Storm Spread**. Physical is a second lane that Shaman carries, while Inquisitor adds only **Bursting Round**. Both trees summon, so a pet or totem build is possible. The big gap is resistance reduction: neither tree lowers Lightning or Physical resistance, so it has to come from gear or devotions.",
@@ -1891,6 +2191,56 @@
    "**Stormcaller's Pact** and **Heart of Asterkarn** both convert Physical away and only one can run."
   ]
  },
+ "07": {
+  "overview": [
+   "Inquisitor on its own deals Lightning, Fire and Pierce, with lighter Cold and Physical. **Flames of Ignaffar** and **Storm Box of Elgoloth** are the casting attacks. Pierce has no main attack in the tree. It comes from **Chilling Rounds** and **Storm Spread** on default attacks, plus **Horn of Gandarr**. The tree lowers no enemy resistances at all. Every point of resistance reduction must come from gear and devotions, such as **Rhowan's Crown**, **Solael's Witchblade**, **Assassin's Blade** and **Manticore**. What it does offer is defence through debuffs: **Aura of Censure**, **Horn of Gandarr** and **Word of Pain** weaken enemy attacks.",
+   "First pick caster or gunslinger. A caster leans on **Flames of Ignaffar** or **Storm Box of Elgoloth**. A gunslinger uses a pistol, rifle or crossbow so **Bursting Round**, **Chilling Rounds** and **Storm Spread** fire. Then pick the Exclusive. **Aura of Censure** boosts Fire and lowers enemy damage. **Aura of Conviction** boosts Physical and Pierce. **Ranged Expertise** boosts Cold, Fire, Lightning and Pierce, so it fits every route. The tree also has three summons: **Inquisitor Seal**, **Rune of Kalastor** and **Rune of Hagarrad**."
+  ],
+  "routes": [
+   {
+    "name": "Flames of Ignaffar caster",
+    "lane": "Fire, Lightning, Burn",
+    "core": [
+     "Flames of Ignaffar",
+     "Intensify",
+     "Aura of Censure",
+     "Word of Pain",
+     "Solael's Witchblade"
+    ],
+    "text": "Channel **Flames of Ignaffar** as the main attack. **Intensify**, **Infernal Purge** and **Endless Flame** add Lightning, and **Intensify** lowers enemy Defensive Ability. **Aura of Censure** boosts Fire and lowers enemy damage. **Word of Pain** adds Fire and slows enemy attacks. With no resistance cut in the tree, take **Solael's Witchblade** or **Rhowan's Crown**, or gear such as **Ulzuin's Flamespreader**."
+   },
+   {
+    "name": "Storm Box caster",
+    "lane": "Lightning, Electrocute",
+    "core": [
+     "Storm Box of Elgoloth",
+     "Lightning Tether",
+     "Word of Pain",
+     "Ranged Expertise",
+     "Rhowan's Crown"
+    ],
+    "text": "**Storm Box of Elgoloth** with **Lightning Tether** deals Lightning and slows enemies. **Word of Pain** with **Word of Agony** and **Death Sentence** adds more Lightning. **Ranged Expertise** and **Steel Resolve** boost it. Neither Exclusive boosts Lightning, so **Aura of Censure** is the pick for its lower enemy damage. **Rhowan's Crown** brings the resistance cut the tree lacks."
+   },
+   {
+    "name": "Pierce gunslinger",
+    "lane": "Pierce, Cold",
+    "core": [
+     "Chilling Rounds",
+     "Storm Spread",
+     "Horn of Gandarr",
+     "Aura of Conviction",
+     "Assassin's Blade"
+    ],
+    "text": "Fire a pistol, rifle or crossbow so **Chilling Rounds** and **Storm Spread** add Pierce, Cold and Lightning on default attacks. **Horn of Gandarr** is the Pierce cooldown, and it lowers enemy damage and confuses. **Aura of Conviction** and **Ranged Expertise** boost Pierce. **Assassin's Blade** lowers Pierce resistance, and gear such as **Nyarlathon's Gaze** adds more."
+   }
+  ],
+  "watch": [
+   "The tree lowers no enemy resistance in any lane. Every build needs resistance reduction from gear or devotions.",
+   "**Tainted Flame** turns all of **Flames of Ignaffar**'s Fire and Lightning into Chaos. **Allagast's Arcane Net** turns all of **Storm Box of Elgoloth**'s Lightning into Aether. Take them only for those lanes.",
+   "**Bursting Round**, **Chilling Rounds** and **Storm Spread** need a pistol, rifle or crossbow. They do nothing for a caster that never uses default attacks.",
+   "Neither Exclusive boosts Lightning. **Aura of Censure** boosts Fire, and **Aura of Conviction** boosts only Physical and Pierce."
+  ]
+ },
  "0708": {
   "overview": [
    "Apostate meets in Cold and Aether. Cold is evenly shared: Inquisitor brings **Word of Pain** and **Chilling Rounds**, Necromancer brings **Drain Essence** with **Gravechill**, **Bone Harvest** and **Ill Omen**. Aether belongs to Necromancer, with Inquisitor adding only **Storm Box of Elgoloth** through **Allagast's Arcane Net**. All resistance reduction comes from Necromancer: **Foul Eruption** and **Spectral Wrath**. Inquisitor's real gifts are Cold boosts, healing from **Word of Renewal** and its runes.",
@@ -2041,6 +2391,56 @@
    "Inquisitor's Fire and Lightning get no reduction or boosts from Berserker."
   ]
  },
+ "08": {
+  "overview": [
+   "Necromancer on its own is a Vitality tree first, with Aether and Cold close behind. **Drain Essence** is the main attack for all three lanes, and **Siphon Souls**, **Ravenous Earth** and **Bone Harvest** are the cooldown hitters. Resistance reduction comes from two places. **Foul Eruption** on **Ravenous Earth** lowers all resistances, and **Spectral Wrath** on **Spectral Binding** lowers Vitality, Aether, Cold, Physical and Acid resistance on its own. What the tree lacks is elemental resistance reduction beyond Cold and any weapon skills worth building around, so gear and devotions such as **Rattosh, the Veilwarden** and **Rhowan's Crown** fill those gaps.",
+   "The first decision is the lane. Vitality and Aether share most of their skills, while Cold needs **Gravechill** on **Drain Essence** and **Harvester of Death** on **Bone Harvest**. No skill in the tree is locked to a weapon, so a shield or a caster off-hand costs nothing. Two Exclusives are on offer and only one can run: **Harbinger of Souls** boosts Vitality and Aether, and **Master of Death** shows no lane boost. The tree also summons three pets, **Reap Spirit**, **Summon Blight Fiend** and **Raise Skeletons**, so decide early whether they are the damage or just distractions."
+  ],
+  "routes": [
+   {
+    "name": "Vitality drain caster",
+    "lane": "Vitality, Aether, Vitality Decay",
+    "core": [
+     "Drain Essence",
+     "Siphon Souls",
+     "Ravenous Earth",
+     "Harbinger of Souls",
+     "Spectral Binding"
+    ],
+    "text": "**Drain Essence** with **Hungering Reach** and **Decomposition** is the main attack. **Siphon Souls** with **Blood Boil** and **Ravenous Earth** with **Foul Eruption** are the cooldowns, and **Foul Eruption** lowers all resistances. **Harbinger of Souls** boosts Vitality and Aether and turns part of your Physical into Vitality. **Spectral Binding** stays on, and its **Spectral Wrath** adds Vitality and Aether resistance reduction. **Ill Omen** and **Call of the Grave** add Vitality. **Rattosh, the Veilwarden** brings more Vitality resistance reduction."
+   },
+   {
+    "name": "Cold harvester",
+    "lane": "Cold",
+    "core": [
+     "Drain Essence",
+     "Gravechill",
+     "Bone Harvest",
+     "Harvester of Death",
+     "Soul Harvest"
+    ],
+    "text": "**Gravechill** turns all of **Drain Essence**'s Aether into Cold, and **Harvester of Death** turns all of **Bone Harvest**'s Physical into Cold. **Soul Harvest** boosts Cold, and **Ill Omen** adds Cold damage and a confuse. **Spectral Wrath** and **Foul Eruption** lower Cold resistance. **Murmur, Mistress of Rumors** and **Rhowan's Crown** add more from devotions. Neither Exclusive boosts Cold, so the Exclusive slot does less for this route."
+   },
+   {
+    "name": "Undead pet master",
+    "lane": "Vitality, Physical, Acid/Poison (pets)",
+    "core": [
+     "Raise Skeletons",
+     "Summon Blight Fiend",
+     "Reap Spirit",
+     "Ravenous Earth",
+     "Spectral Binding"
+    ],
+    "text": "Let the pets deal the damage. **Raise Skeletons** with **Undead Legion** and **Will of the Crypt** hit with Physical and Vitality. **Summon Blight Fiend** with **Rotting Fumes**, **Blight Burst** and **Unstable Anomaly** adds Acid and a taunt. **Reap Spirit** adds Cold and Vitality with a stun. You keep **Ravenous Earth** with **Foul Eruption** and **Spectral Binding** for resistance reduction. **Toad**, **Manticore** and **Dying God** carry pet bonuses on the devotion map."
+   }
+  ],
+  "watch": [
+   "**Gravechill** turns **Drain Essence**'s Aether into Cold, and **Sear Souls** turns **Siphon Souls**'s Vitality into Aether. Each one drains a main lane, so take them only for the lane they feed.",
+   "**Reaping Strike** and **Necrotic Edge** fire only on the default weapon attack. A **Drain Essence** caster gets nothing from them.",
+   "**Spectral Wrath** fires by itself rather than on a button, so its resistance reduction lands only when the proc triggers.",
+   "Gear such as **Ascended Vestment**, **Mantle of Dreeg** and **Vestments of Dreeg** pulls Vitality into other types. Avoid them on a Vitality build."
+  ]
+ },
  "0809": {
   "overview": [
    "Oppressor meets in Vitality and Acid. Necromancer carries Vitality almost alone; Oathkeeper adds boosts there, not attacks. Acid is the true meeting point: **Ravenous Earth** from Necromancer and Oathkeeper's converted **Aegis of Menhir** and **Righteous Fervor**. **Path of the Three** boosts both Acid and Vitality, making it the bridge. Reduction is strong: **Foul Eruption** lowers all resistances and **Spectral Wrath** lowers Acid and Vitality.",
@@ -2141,6 +2541,56 @@
    "**Drain Essence** only reaches Cold through **Gravechill**, and **Bone Harvest** only through **Harvester of Death**."
   ]
  },
+ "09": {
+  "overview": [
+   "Oathkeeper on its own is a Physical and Fire tree, with Acid as a third lane through conversions. **Righteous Fervor** and **Eye of Reckoning** are the main attacks, and **Aegis of Menhir**, **Judgment** and **Vire's Might** are the cooldown hitters. The only resistance reduction in the tree is **Shattering Smash**, which lowers Physical resistance. Nothing lowers Fire or Acid resistance, so those builds need devotions such as **Solael's Witchblade**, **Manticore** or **Murmur, Mistress of Rumors**, or gear with resistance reduction.",
+   "The first decisions are the lane and the off-hand. **Aegis of Menhir** and **Safeguard** need a shield, and **Eye of Reckoning** needs a melee weapon. The two Exclusives split the lanes: **Divine Mandate** boosts Physical and Fire, and **Path of the Three** boosts Acid and Vitality while converting Physical and Fire into Acid. Only one can run. **Summon Guardian of Empyrion** is the tree's one pet, and its **Scion of Dreeg** modifier changes what it deals."
+  ],
+  "routes": [
+   {
+    "name": "Physical shield crusader",
+    "lane": "Physical, Internal Trauma",
+    "core": [
+     "Eye of Reckoning",
+     "Aegis of Menhir",
+     "Judgment",
+     "Divine Mandate",
+     "Shattering Smash"
+    ],
+    "text": "Carry a melee weapon and a shield. **Eye of Reckoning** is the main attack, with **Aegis of Menhir** and **Judgment** as cooldowns. **Crushing Verdict** on **Judgment** lowers enemy Defensive Ability and slows them. **Divine Mandate**, **Presence of Virtue** and **Safeguard** all boost Physical. **Shattering Smash** lowers Physical resistance, and **Assassin's Blade** or **Vire, the Stone Matron** add more from devotions."
+   },
+   {
+    "name": "Fire fervor",
+    "lane": "Fire, Burn",
+    "core": [
+     "Righteous Fervor",
+     "Vire's Might",
+     "Volcanic Might",
+     "Divine Mandate",
+     "Heart of Wrath"
+    ],
+    "text": "**Righteous Fervor** is the main attack. **Vire's Might** with **Volcanic Might** turns its Physical into Fire, and **Volcanic Stride** adds Burn and slows enemies. **Judgment** with **Heart of Wrath** adds Fire. **Divine Mandate** boosts both Fire and Physical, so the leftover Physical still counts. The tree has no Fire resistance reduction, so take **Solael's Witchblade** or **Rhowan's Crown**, or gear such as **Ulzuin's Flamespreader**."
+   },
+   {
+    "name": "Acid oath of Dreeg",
+    "lane": "Acid/Poison, Poison",
+    "core": [
+     "Path of the Three",
+     "Righteous Fervor",
+     "Dreeg's Reproach",
+     "Aegis of Menhir",
+     "Aegis of Thorns"
+    ],
+    "text": "**Path of the Three** turns part of your Physical and most of your Fire into Acid across the whole build. **Righteous Fervor** with **Dreeg's Reproach** becomes all Acid, and **Aegis of Menhir** with **Aegis of Thorns** turns its Fire to Acid. **Summon Guardian of Empyrion** with **Scion of Dreeg** can join in. The tree has no Acid resistance reduction, so **Manticore**, **Murmur, Mistress of Rumors** or gear such as **Plaguebearer of Dreeg** must supply it."
+   }
+  ],
+  "watch": [
+   "**Aegis of Menhir** and **Safeguard** need a shield. A two-handed weapon gives them up, and a caster off-hand does too.",
+   "**Path of the Three** drains Physical and Fire from the whole build. Take it only for an Acid build, never alongside a Physical or Fire plan.",
+   "**Shattering Smash** is the tree's only resistance reduction, and it fires only on the default weapon attack. Fire and Acid builds get none from the tree.",
+   "**Volcanic Might**, **Dreeg's Reproach** and **Aegis of Thorns** each convert one skill. Mixing them leaves your damage split across lanes."
+  ]
+ },
  "0910": {
   "overview": [
    "Zealot is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, Berserker carries Bleeding through **Onslaught**, **Leap**, **Werewolf** and **Bloodfangs**. Each tree crosses over once: **Leap** deals Physical, and **Vire's Might** with **Tectonic Shift** deals Bleeding. **Presence of Virtue** boosts both lanes. Reduction is split: **Shattering Smash** for Physical, **Bonechilling Cry** for Bleeding, plus the **Summon Guardian of Empyrion** pet for both.",
@@ -2189,6 +2639,56 @@
    "**Shattering Smash** is the only Physical reduction in either tree and it needs default attacks, which **Werewolf** blocks.",
    "**Path of the Three**, **Volcanic Might**, **Dreeg's Reproach** and **Heart of Asterkarn** all move damage out of Physical.",
    "**Divine Mandate** and **Bloodborne** each boost only one of the shared lanes, and only one can run."
+  ]
+ },
+ "10": {
+  "overview": [
+   "Berserker on its own is a Cold, Bleeding and Pierce tree, with Chaos reached through its Ch'thon modifiers. **Onslaught** is the main attack for Cold and Bleeding, **Winds of Asterkarn** is a second Cold choice, and **Leap** is the cooldown hitter. All of the tree's resistance reduction comes from one button, **Bonechilling Cry**, which lowers Bleeding, Pierce, Cold and Chaos resistance. Pierce has no main attack in the tree and Physical has no resistance reduction, so gear and devotions such as **Huntress** and **Assassin's Blade** fill those gaps.",
+   "The first decision is Cold or Bleeding and Pierce, and that also settles the Exclusive. **Heart of Asterkarn** boosts Cold and turns part of your Physical into Cold. **Bloodborne** boosts Bleeding, Pierce and Chaos. Only one can run. No skill in the tree is locked to a weapon, so the weapon choice follows the gear you find. The two transforms, **Wereraven** and **Werewolf**, are optional extras, each with modifiers that move it into a lane. The tree has no pets."
+  ],
+  "routes": [
+   {
+    "name": "Frost onslaught",
+    "lane": "Cold, Frostburn",
+    "core": [
+     "Onslaught",
+     "Winds of Asterkarn",
+     "Heart of Asterkarn",
+     "Bonechilling Cry",
+     "Amatok's Pact"
+    ],
+    "text": "**Onslaught** is the main attack, and **Winds of Asterkarn** with **Hailstorm** adds Cold and slows enemies. **Heart of Asterkarn**, **Amatok's Pact** and **Icebound** all boost Cold. **Wereraven** with **Glacial Talons** adds more Cold and a strong slow. **Bonechilling Cry** lowers Cold resistance, and **Murmur, Mistress of Rumors** or gear such as **Shard of Asterkarn** add more."
+   },
+   {
+    "name": "Blood leaper",
+    "lane": "Bleeding, Pierce",
+    "core": [
+     "Onslaught",
+     "Leap",
+     "Bloodborne",
+     "Bonechilling Cry",
+     "Bloodfangs"
+    ],
+    "text": "**Onslaught** with **Open Wounds** and **Endless Rage** deals Bleeding, and **Leap** with **Fault Line** is the cooldown. **Bloodborne**, **Bloodfrenzy** and **Implements of War** boost Bleeding. **Bloodfangs** adds Bleeding and Pierce on default attacks. **Werewolf** with **Voracity** adds Bleeding, and **Recklessness** lowers enemy Defensive Ability. **Bonechilling Cry** lowers Bleeding and Pierce resistance, and **Huntress** and **Assassin's Blade** add more."
+   },
+   {
+    "name": "Ch'thon chaos raider",
+    "lane": "Chaos",
+    "core": [
+     "Onslaught",
+     "Covenant of Ch'thon",
+     "Wereraven",
+     "Talons of Ch'thon",
+     "Bloodborne"
+    ],
+    "text": "**Covenant of Ch'thon** turns **Onslaught**'s Cold and Pierce into Chaos. **Wereraven** with **Talons of Ch'thon** and **Werewolf** with **Blight of Ch'thon** do the same for the transforms. **Bloodborne** and **Bloodfrenzy** boost Chaos. **Bonechilling Cry** is the only Chaos resistance reduction this dossier lists, so it is a must."
+   }
+  ],
+  "watch": [
+   "**Covenant of Ch'thon**, **Talons of Ch'thon** and **Blight of Ch'thon** drain Cold and Pierce into Chaos. Take them only for a Chaos build.",
+   "**Heart of Asterkarn** and **Bloodborne** compete for the single Exclusive slot. Pick the one that matches your lane.",
+   "Pierce has no main attack in the tree. **Bloodfangs** and **Avalanche** add it, but only on the default weapon attack.",
+   "**Bonechilling Cry** is the tree's only resistance reduction, so it belongs on every hotbar. Gear such as **Bonescythe** or **Blaze Herald** pulls Pierce out of the lane."
   ]
  }
 }

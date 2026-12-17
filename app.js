@@ -30,7 +30,7 @@
   // names, not proven from game data (A-tags-from-code); hidden until rebuilt through the synergy-graph skill.
   // dossier: the per-combination guide (DAT-4), generated into dossiers.js by tools/combo_dossiers.py.
   const FEATURES = { synergy: false, dossier: true };
-  const DOSS = window.GD_DOSSIERS || { combos: {}, records: {} };
+  const DOSS = window.GD_DOSSIERS || { combos: {}, single: {}, records: {} };
 
   const byId = new Map((DATA.items || []).map((it) => [it.id, it]));
   const traitById = new Map((DATA.traits || []).map((t) => [t.id, t]));
@@ -1295,9 +1295,11 @@
   }
 
   // ══ COMBO GUIDE (DAT-4) ═══════════════════════════════════════════════════════
-  // One dossier per mastery pair: where the two trees overlap as a build. Data and wording come from
-  // tools/combo_dossiers.py (same source as docs/dossiers/*.md); this only lays it out for a phone.
+  // One dossier per mastery pair (where the two trees overlap as a build) and one per single mastery (DAT-6: the
+  // same sections over one tree, b = null). Data and wording come from tools/combo_dossiers.py (same source as
+  // docs/dossiers/*.md); this only lays it out for a phone.
   function dossierFor() {
+    if (state.masteries.length === 1) return (DOSS.single || {})[state.masteries[0]] || null;
     if (state.masteries.length !== 2) return null;
     return DOSS.combos[state.masteries.slice().sort().join("")] || null;
   }
@@ -1308,6 +1310,7 @@
   }
   function dossierHTML(D) {
     const T = (c) => esc(c === D.a ? D.A : D.B);
+    const single = !D.b, ids = single ? [D.a] : [D.a, D.b];
     const sk = (n) => `<span class="dz-skill">${esc(n)}</span>`;
     const none = `<span class="muted">none</span>`;
     const list = (xs) => (xs.length ? xs.map(sk).join(", ") : none);
@@ -1324,8 +1327,8 @@
     out.push(`<details class="dz-how"><summary>How to read this</summary>
       <p>A <b>lane</b> is one damage type: its hit and its damage over time together. <b>Deals</b> lists skills, with
       their modifiers, that put out that type; <b>boosts</b> are always-on or buff skills that raise it for everything;
-      <b>RR</b> skills lower the enemy's resistance to it. The <b>bars</b> weigh each tree's stake in a lane (a skill
-      that deals it counts 1, a boost counts half); a lopsided pair means one tree carries the lane.</p>
+      <b>RR</b> skills lower the enemy's resistance to it. The <b>bars</b> weigh ${single ? "the tree's" : "each tree's"} stake in a lane (a skill
+      that deals it counts 1, a boost counts half)${single ? "" : "; a lopsided pair means one tree carries the lane"}.</p>
       <p>The <b>hotbar</b> is the few buttons you press: one main attack plus some cooldowns. Modifiers ride on their
       base skill and cost no slot. <b>Always-on</b> skills need no button: passives, toggled auras, procs and weapon
       pool skills (<b>WPS</b>, which fire on your default attack). Values are at each skill's top manual rank.</p>
@@ -1333,12 +1336,12 @@
       same resistance stack is not yet traced in the game code.</p></details>`);
     // in short
     const short = [];
-    if (D.strong.length) short.push(`<li><b>Shared lanes:</b> ${D.strong.map(esc).join(", ")}</li>`);
-    if (D.thin.length) short.push(`<li><b>Thin overlaps:</b> ${D.thin.map(esc).join(", ")}</li>`);
-    if (!D.strong.length && !D.thin.length) short.push(`<li><b>No shared lane:</b> the pair works through debuffs, conversions or pets</li>`);
-    for (const c of [D.a, D.b]) if (D.solo[c].length) short.push(`<li><b>${T(c)} alone:</b> ${D.solo[c].map(esc).join(", ")}</li>`);
+    if (D.strong.length) short.push(`<li><b>${single ? "Main lanes" : "Shared lanes"}:</b> ${D.strong.map(esc).join(", ")}</li>`);
+    if (D.thin.length) short.push(`<li><b>${single ? "Minor lanes" : "Thin overlaps"}:</b> ${D.thin.map(esc).join(", ")}</li>`);
+    if (!single && !D.strong.length && !D.thin.length) short.push(`<li><b>No shared lane:</b> the pair works through debuffs, conversions or pets</li>`);
+    for (const c of ids) if (D.solo[c].length) short.push(`<li><b>${T(c)} alone:</b> ${D.solo[c].map(esc).join(", ")}</li>`);
     if (D.exclusive.length) short.push(`<li><b>Exclusive, pick one:</b> ${D.exclusive.map((x) => `${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`).join(", ")}</li>`);
-    if (D.pets) short.push(`<li><b>Pets:</b> ${D.pets === "both" ? "both trees" : `${T(D.pets)} only`}</li>`);
+    if (D.pets) short.push(`<li><b>Pets:</b> ${single ? "yes" : D.pets === "both" ? "both trees" : `${T(D.pets)} only`}</li>`);
     out.push(`<ul class="dz-short">${short.join("")}</ul>`);
     // strategy (DAT-5): authored theorycraft from tools/dossier_notes.json
     const tc = D.tc;
@@ -1350,13 +1353,12 @@
     }
     // lanes
     if (D.lanes.length) {
-      const maxA = Math.max(...D.lanes.map((r) => r.w[0])), maxB = Math.max(...D.lanes.map((r) => r.w[1]));
-      out.push(`<h3>Shared damage lanes</h3>${lead("lanes")}`);
+      const max = ids.map((_, i) => Math.max(...D.lanes.map((r) => r.w[i])));
+      out.push(`<h3>${single ? "Damage lanes" : "Shared damage lanes"}</h3>${lead("lanes")}`);
       for (const r of D.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div>
-        <div class="dz-w"><span>${T(D.a)}</span>${magBarHTML(r.w[0], maxA)}<span>${T(D.b)}</span>${magBarHTML(r.w[1], maxB)}</div>
+        <div class="dz-w">${ids.map((c, i) => `<span>${T(c)}</span>${magBarHTML(r.w[i], max[i])}`).join("")}</div>
         <dl class="dz-dl">
-          <dt>${T(D.a)} deals</dt><dd>${r.deal[0].length ? r.deal[0].map(dealt).join(", ") : none}</dd>
-          <dt>${T(D.b)} deals</dt><dd>${r.deal[1].length ? r.deal[1].map(dealt).join(", ") : none}</dd>
+          ${ids.map((c, i) => `<dt>${single ? "Deals" : `${T(c)} deals`}</dt><dd>${r.deal[i].length ? r.deal[i].map(dealt).join(", ") : none}</dd>`).join("")}
           <dt>Boosts</dt><dd>${list(r.boost)}</dd>
           <dt>RR</dt><dd>${list(r.rr)}</dd>
         </dl></div>`);
@@ -1399,7 +1401,8 @@
     if (G.chase) {
       gear.push(dd("Stats to chase", G.chase.map((x) =>
         `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}`).join("<br>")));
-      gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${d.items.map(esc).join(", ")}`).join("<br>") : "none"));
+      if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? G.plus.map(esc).join(", ") : "none"));
+      else gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${d.items.map(esc).join(", ")}`).join("<br>") : "none"));
       if (G.rr.length) gear.push(dd("RR on gear", G.rr.map((x) => `${esc(x.type)}: ${x.items.map(esc).join(", ")}`).join("<br>")));
       if (G.into.length) gear.push(dd("Converts into a lane", G.into.map(esc).join("<br>")));
       if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(esc).join("<br>")));
@@ -1410,8 +1413,8 @@
     if (D.devotions.length) out.push(`<h3>Devotions</h3>${lead("devotions")}<ul class="dz-rows">${D.devotions.map((d) =>
       row(`<span class="dz-what">${esc(d.n)}</span>${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
         d.why.map(esc).join(", "))).join("")}</ul>`);
-    // sources: every skill of both trees with its game record
-    const src = [D.a, D.b].flatMap((c) => (DOSS.records[c] || []).map(([n, role, rec]) =>
+    // sources: every skill of the tree(s) with its game record
+    const src = ids.flatMap((c) => (DOSS.records[c] || []).map(([n, role, rec]) =>
       row(`${esc(n)} <span class="dz-tag">${T(c)} · ${esc(role)}</span>`, `<span class="dz-rec">${esc(rec)}</span>`)));
     out.push(`<details class="dz-how"><summary>Sources</summary><ul class="dz-rows">${src.join("")}</ul></details>`);
     return `<div class="dossier">${out.join("")}</div>`;
