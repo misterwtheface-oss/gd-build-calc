@@ -1317,8 +1317,11 @@
     const secs = (v) => (v ? `${v}s` : "none");
     const fam = (e) => `${sk(e.n)}${e.mods.length ? ` <span class="muted">+ ${e.mods.map(esc).join(", ")}</span>` : ""}`
       + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}</span>`
-      + (e.only ? ` <span class="dz-note">only with ${esc(e.only)}</span>` : "");
-    const dealt = (x) => sk(x.n) + (x.with ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "");
+      + (e.only ? ` <span class="dz-note">only with ${esc(e.only)}</span>` : "")
+      + (e.without ? ` <span class="dz-note">not with ${e.without.map(esc).join(" or ")}</span>` : "");
+    // a 100% conversion on a child (Tainted Flame) takes the skill out of the lane it converts away from: "not with"
+    const dealt = (x) => sk(x.n) + (x.with && x.with.length ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "")
+      + (x.without ? ` <span class="dz-note">not with ${x.without.map(esc).join(" or ")}</span>` : "");
     // prose from the generator: escaped, then **x** -> bold
     const prose = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
     const lead = (k) => (D.lead && D.lead[k] ? `<p class="dz-lead">${prose(D.lead[k])}</p>` : "");

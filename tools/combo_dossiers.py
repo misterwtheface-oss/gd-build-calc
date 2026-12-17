@@ -295,6 +295,18 @@ def family(ms, s):
                 lanes |= lanes_from({to})
     return kids, lanes
 
+def drains(ms, s):
+    """Lane -> the children that convert all (100% at top rank) of this family's damage of that lane away. With one
+    of them taken the skill no longer deals that lane (Tainted Flame: Flames of Ignaffar stops dealing Fire and
+    Lightning, its modifiers' Lightning included, and deals Chaos instead)."""
+    out = defaultdict(list)
+    for k in (ms[c] for c in s["children"]):
+        for fr, to, pc in k["conv"]:
+            if pc >= 100:
+                for l in lanes_from({fr}) - lanes_from({to}):
+                    if k["name"] not in out[l]: out[l].append(k["name"])
+    return out
+
 def conv_kid(ms, s, lane):
     """The modifier whose conversion is what puts this family into the lane, if any."""
     for k in (ms[c] for c in s["children"]):
@@ -327,12 +339,16 @@ def build(*ids):
             if s["parent"] in ms:
                 continue                                  # counted with its base below
             kids, lanes = family(ms, s)
+            dr = drains(ms, s)
             for l in lanes:
                 if l in lanes_of(s):
-                    deal[c][l].append({"n": s["name"]})
+                    e = {"n": s["name"]}
                 else:
-                    via = [k["name"] for k in kids if l in lanes_of(k) or any(l in lanes_from({t}) for _, t, _ in k["conv"])]
-                    deal[c][l].append({"n": s["name"], "with": via})
+                    via = [k["name"] for k in kids if (l in lanes_of(k) or any(l in lanes_from({t}) for _, t, _ in k["conv"]))
+                           and k["name"] not in dr.get(l, [])]
+                    e = {"n": s["name"], "with": via}
+                if dr.get(l): e["without"] = dr[l]
+                deal[c][l].append(e)
     def strength(c, l):
         return len(deal[c][l]) + 0.5 * len(amp[c][l])
     if single:   # the tree's own lanes, ranked by its stake (RR breaks ties)
@@ -359,9 +375,11 @@ def build(*ids):
 
     def fam_entry(c, s, lane=None):
         kids, _ = family(M[c], s)
-        e = {"n": s["name"], "t": c, "mods": [k["name"] for k in kids], "cd": s["cd"] or 0}
+        dr = drains(M[c], s).get(lane, []) if lane else []
+        e = {"n": s["name"], "t": c, "mods": [k["name"] for k in kids if k["name"] not in dr], "cd": s["cd"] or 0}
         ck = conv_kid(M[c], s, lane) if lane else None
         if ck: e["only"] = ck
+        if dr: e["without"] = dr
         return e
     D["hotbar"] = []
     for l in top:
@@ -546,6 +564,11 @@ def _and(xs):
     xs = list(xs)
     return "" if not xs else xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
 
+def dealt_text(x):
+    """A skill in a lane: "Flames of Ignaffar (with Intensify; not with Tainted Flame)"."""
+    bits = ([f"with {', '.join(x['with'])}"] if x.get("with") else []) + ([f"not with {' or '.join(x['without'])}"] if x.get("without") else [])
+    return x["n"] + (f" ({'; '.join(bits)})" if bits else "")
+
 def leads(D):
     T = lambda c: D["A"] if c == D["a"] else D["B"]
     A, B, P = D["A"], D["B"], {}
@@ -558,7 +581,7 @@ def leads(D):
             s.append(f"{A}'s damage centres on **{_and(D['strong'][:3])}**"
                      + (f", with lighter investment in {_and(rest)}" if rest else "") + ".")
             for l in D["strong"][:3]:
-                adds = uniq(dl["n"] + (f" (with {', '.join(dl['with'])})" if dl.get("with") else "") for dl in lanes[l]["deal"][0])[:3]
+                adds = uniq(dealt_text(dl) for dl in lanes[l]["deal"][0])[:3]
                 if adds: s.append(f"{l} comes from {_and(adds)}.")
         else:
             s.append(f"{A} never commits to one damage type: its lanes ({_and(rest)}) are each thin, so a single-mastery "
@@ -584,7 +607,7 @@ def leads(D):
                 continue
             si = 1 if who == A else 0
             other = B if who == A else A
-            adds = uniq(dl["n"] + (f" (with {', '.join(dl['with'])})" if dl.get("with") else "")
+            adds = uniq(dealt_text(dl)
                         for l in ls for dl in lanes[l]["deal"][si])[:3]
             s.append(f"{who} carries {_and(ls)}; {other} contributes "
                      + (f"{_and(adds)} there, plus its boosts." if adds else "boosts rather than attacks there."))
@@ -745,8 +768,7 @@ def to_md(D):
     T = lambda c: D["A"] if c == D["a"] else D["B"]
     L = []
     w = L.append
-    def dl(x):
-        return x["n"] + (f" (with {', '.join(x['with'])})" if x.get("with") else "")
+    dl = dealt_text
     def secs(v):
         return f"{v:g}s" if v else "none"
     single = D["b"] is None
@@ -800,6 +822,7 @@ def to_md(D):
         mods = f" + {', '.join(e['mods'])}" if e["mods"] else ""
         cd = f", cooldown {secs(e['cd'])}" if e["cd"] else ""
         only = f" - {e.get('lane', '')}only with {e['only']}" if e.get("only") else ""
+        if e.get("without"): only += f" - not with {' or '.join(e['without'])}"
         return f"{e['n']}{mods} *({T(e['t'])}{cd})*{only}"
     for h in D["hotbar"]:
         w(f"**{h['lane']} lane**\n")
