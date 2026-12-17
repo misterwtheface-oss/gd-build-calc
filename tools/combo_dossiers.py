@@ -27,6 +27,8 @@ SK = jload(os.path.join(EXT, "data", "tables", "skills.json"))
 TEXT = jload(os.path.join(EXT, "data", "text_en.json"))
 ME = jload(os.path.join(EXT, "data", "model", "mastery_edges.json"))
 GE = jload(os.path.join(EXT, "data", "model", "gear_edges.json"))
+IR = jload(os.path.join(EXT, "data", "model", "item_requirements.json"))   # Physique/Cunning/Spirit per item, from code
+ITEMS = jload(os.path.join(EXT, "data", "tables", "items.json"))
 _js = open(os.path.join(APP, "data.js"), encoding="utf-8").read()
 DATA = json.loads(_js[_js.index("{"):_js.rstrip().rstrip(";").rindex("}") + 1])
 TREE = DATA["skilltree"]["classes"]
@@ -543,9 +545,58 @@ def build(*ids):
     else:
         devs = next((e for e in ME["edges"] if {e["a"], e["b"]} == {a, b}), {}).get("devotions", [])
     D["devotions"] = [{"n": d["name"], "needs": d.get("requires") or "", "why": d["why"]} for d in devs[:8]]
+    D["attrs"] = attributes(D, single)
     D["lead"] = leads(D)
     D["tc"] = NOTES.get(D["key"])
     return D
+
+# ---------------------------------------------------------------- attributes (DAT-10)
+# Points go first to what the wanted gear requires, the rest to the attribute that boosts the main lane. Which
+# attribute boosts which damage is the game's own text: tagCharAttributeDescription01 (Cunning: physical, pierce,
+# bleed, internal trauma) and the tagCharStats*PercentDmgInfo lines (every other type: "the bonus from Spirit").
+# Requirements: _gd_extract/data/model/item_requirements.json (tools/item_requirements.py, Game.dll's own formulas).
+CUNNING_LANES = {"Physical", "Pierce", "Bleeding"}
+ATTR_BASE, ATTR_STEP = 50, 8                     # each attribute starts at 50; one point adds 8 (PRD DAT-1)
+ATTR_POINTS = DATA["progression"]["maxLevel"] - 1     # one point per level after the first
+SLOT_OF = {"ArmorJewelry_Amulet": "Amulet", "ArmorJewelry_Ring": "Ring", "ArmorJewelry_Medal": "Medal",
+           "ArmorProtective_Head": "Head", "ArmorProtective_Chest": "Chest", "ArmorProtective_Shoulders": "Shoulders",
+           "ArmorProtective_Hands": "Hands", "ArmorProtective_Legs": "Legs", "ArmorProtective_Feet": "Feet",
+           "ArmorProtective_Waist": "Belt", "WeaponArmor_Shield": "Shield", "WeaponArmor_Offhand": "Off-hand",
+           "WeaponHunting_Ranged1h": "Pistol", "WeaponHunting_Ranged2h": "Rifle", "WeaponMagical_Staff": "Staff",
+           "WeaponMelee_Axe": "Axe", "WeaponMelee_Axe2h": "Two-handed axe", "WeaponMelee_Dagger": "Dagger",
+           "WeaponMelee_Mace": "Mace", "WeaponMelee_Mace2h": "Two-handed mace", "WeaponMelee_Scepter": "Scepter",
+           "WeaponMelee_Sword": "Sword", "WeaponMelee_Sword2h": "Two-handed sword", "WeaponHunting_Spear": "Spear",
+           "WeaponMelee_Spear2h": "Two-handed spear"}
+ITEM_BY_NAME = {}
+for _p, _r in ITEMS.items():                     # a name used at several levels: the highest-level record
+    _n = _r.get("name")
+    if _n and _p in IR and (_n not in ITEM_BY_NAME or (_r.get("itemLevel") or 0) > (ITEMS[ITEM_BY_NAME[_n]].get("itemLevel") or 0)):
+        ITEM_BY_NAME[_n] = _p
+
+def attr_points(v):
+    return max(0, -(-(v - ATTR_BASE) // ATTR_STEP))
+
+def attributes(D, single):
+    G = D["gear"]
+    names = G.get("plus", []) if single else [n for d in G.get("dual", []) for n in d["items"]]
+    rows = []
+    for n in uniq(names):
+        p = ITEM_BY_NAME.get(n)
+        if not p:
+            continue
+        r = IR[p]
+        rows.append({"n": n, "slot": SLOT_OF.get(ITEMS[p].get("Class"), ""), "phy": r["str"] or 0,
+                     "cun": r["dex"] or 0, "spi": r["int"] or 0, "approx": r["approx"]})
+    rows.sort(key=lambda x: -max(x["phy"], x["cun"], x["spi"]))
+    need = {}
+    for k in ("phy", "cun", "spi"):
+        t = max(rows, key=lambda x: x[k], default=None)
+        if t and t[k]:
+            need[k] = {"v": t[k], "n": t["n"], "pts": attr_points(t[k]), "approx": t["approx"]}
+    lanes = D["strong"][:3] or D["thin"][:3]
+    main = None if not lanes else ("Cunning" if lanes[0] in CUNNING_LANES else "Spirit")
+    return {"main": main, "cun": [l for l in lanes if l in CUNNING_LANES],
+            "spi": [l for l in lanes if l not in CUNNING_LANES], "items": rows, "need": need, "points": ATTR_POINTS}
 
 def gear_single(A):
     """The pair gear model has no single-mastery edge: merge every edge that holds A (its +A items, and the RR and
@@ -766,6 +817,31 @@ def leads(D):
     if D["gear"].get("plus"): s.append(f"Items that add ranks to {A} skills (such as {_and(D['gear']['plus'][:3])}) let the tree go past its normal caps.")
     P["gear"] = " ".join(s)
 
+    X, s = D["attrs"], []
+    if X["main"]:
+        mine = X["cun"] if X["main"] == "Cunning" else X["spi"]
+        other, rest = ("Spirit", X["spi"]) if X["main"] == "Cunning" else ("Cunning", X["cun"])
+        s.append(f"Spend attribute points on what your gear asks for first, then put the rest into {X['main']}, "
+                 f"which boosts {_and(mine)} damage.")
+        if rest:
+            s.append(f"{_and(rest)} scale{'s' if len(rest) == 1 else ''} with {other} instead, so a build that leans on "
+                     f"{'it' if len(rest) == 1 else 'them'} puts the rest there.")
+    else:
+        s.append("Spend attribute points on what your gear asks for first, then the rest into the attribute that "
+                 "boosts your main damage type: Cunning for Physical, Pierce and Bleeding, Spirit for every other type.")
+    word = {"phy": "Physique", "cun": "Cunning", "spi": "Spirit"}
+    if X["need"]:
+        s.append("The table lists options, not a full set; the heaviest ask for "
+                 + _and([f"{'about ' if v['approx'] else ''}{v['v']} {word[k]} ({v['n']}, {v['pts']} points)"
+                         for k, v in X["need"].items()])
+                 + f". Each point adds {ATTR_STEP} to one attribute, which starts at {ATTR_BASE}; a level "
+                 f"{X['points'] + 1} character has {X['points']} points.")
+        over = [v["n"] for v in X["need"].values() if v["pts"] > X["points"]]
+        if over:
+            s.append(f"{_and(over)} need{'s' if len(over) == 1 else ''} more than points alone can buy.")
+    s.append("Physique adds no damage, only health and Defensive Ability, so past requirements it is a defensive choice.")
+    P["attrs"] = " ".join(s)
+
     if D["devotions"]:
         d0 = D["devotions"][0]
         rrd = [d["n"] for d in D["devotions"] if any(w.endswith(" RR") for w in d["why"])]
@@ -930,8 +1006,19 @@ def to_md(D):
                        ("between", f"Gear conversions between two {sh} lanes (concentrate damage in one)"),
                        ("out", f"Gear conversions that pull damage out of a {sh} lane (avoid, or build around)")):
             if G[k]: w(f"**{lbl}:** {'; '.join(G[k])}\n")
+    w("## 8. Attributes\n")
+    lead("attrs")
+    X = D["attrs"]
+    if X["items"]:
+        w("**What the signature gear asks for** (Game.dll's requirement formulas; jewelry within about 3 points):\n")
+        w("| Item | Slot | Physique | Cunning | Spirit |")
+        w("|---|---|---|---|---|")
+        for x in X["items"]:
+            v = lambda k: (("~" if x["approx"] else "") + str(x[k])) if x[k] else "-"
+            w(f"| {x['n']} | {x['slot']} | {v('phy')} | {v('cun')} | {v('spi')} |")
+        w("")
     if D["devotions"]:
-        w("## 8. Devotions that back the lanes\n")
+        w("## 9. Devotions that back the lanes\n")
         lead("devotions")
         for d in D["devotions"]:
             w(f"- **{d['n']}** (needs {d['needs'] or 'nothing'}): {', '.join(d['why'])}")

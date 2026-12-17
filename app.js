@@ -1508,6 +1508,14 @@
       if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(gconv).join("<br>")));
     }
     out.push(`<h3>Weapons and gear</h3>${lead("gear")}<dl class="dz-dl">${gear.join("")}</dl>`);
+    // attributes (DAT-10): requirements of the signature gear, then the damage attribute
+    const X = D.attrs;
+    if (X) {
+      const req = (x, k) => (x[k] ? `${x.approx ? "~" : ""}${x[k]}` : `<span class="muted">-</span>`);
+      out.push(`<h3>Attributes</h3>${lead("attrs")}${X.items.length ? `<ul class="dz-rows">${X.items.map((x) =>
+        row(`${ref(x.n)} <span class="dz-tag">${esc(x.slot)}</span>`,
+          `Physique ${req(x, "phy")} · Cunning ${req(x, "cun")} · Spirit ${req(x, "spi")}`)).join("")}</ul>` : ""}`);
+    }
     // devotions
     if (D.devotions.length) out.push(`<h3>Devotions</h3>${lead("devotions")}<ul class="dz-rows">${D.devotions.map((d) =>
       row(`${ref(d.n, "dz-what")}${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
