@@ -722,6 +722,8 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 /* guide browser (DAT-7): two drop-downs share the footer with Close and take the spare width */
 .dz-pick { display: flex; gap: .4rem; flex: 1; min-width: 0; }
 .dz-pick select { flex: 1 1 0; min-width: 0; }
+/* guide references (DAT-8): a tap opens the read-only card */
+.dossier [data-ref] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
 .dossier { font-size: .86rem; line-height: 1.4; color: var(--text); }
 .dossier h3 { margin-top: 1.1rem; }
 .dz-how { margin: .2rem 0 .6rem; color: var(--text-muted); }

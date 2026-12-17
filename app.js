@@ -1045,7 +1045,10 @@
   }
   function devoInfoHTML(aff) {
     const sel = state.devo.sel && devoById.get(state.devo.sel.id);
-    if (!sel) return "";
+    return sel ? devoConHTML(sel, aff, false) : "";
+  }
+  // one constellation panel; view = read-only (guide reference card: no star toggling)
+  function devoConHTML(sel, aff, view) {
     const allocN = Object.keys(state.devotion).filter((k) => k.startsWith(sel.id + ":")).length;
     const complete = allocN >= sel.starCount;
     const reqHTML = (sel.affinityRequired || []).map((r) => {
@@ -1057,7 +1060,7 @@
     const starsHTML = sel.stars.map((s) => {
       const on = !!state.devotion[`${sel.id}:${s.i}`];
       const stats = (s.stats || []).map((st) => `<li>${esc(st.name)} <b>${esc(fmtVal(Array.isArray(st.value) ? st.value[0] : st.value, st.conv))}</b></li>`).join("");
-      return `<div class="devo-starrow ${on ? "on" : ""}" data-action="devo-star" data-cid="${esc(sel.id)}" data-i="${s.i}">
+      return `<div class="devo-starrow ${on ? "on" : ""}"${view ? "" : ` data-action="devo-star" data-cid="${esc(sel.id)}" data-i="${s.i}"`}>
         <div class="dsr-head"><span class="dsr-dot ${on ? "on" : ""}"></span><span class="dsr-name">${esc(s.name)}</span>${s.power ? `<span class="dsr-power">✦ Celestial Power</span>` : ""}</div>
         ${stats ? `<ul class="dsr-stats">${stats}</ul>` : ""}</div>`;
     }).join("");
@@ -1129,12 +1132,14 @@
   }
 
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
+  function itemBodyHTML(it) {
+    return `<div class="detail-sub muted">${esc(it.rarity)}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
+      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`;
+  }
   function openDetail(id) {
     const it = byId.get(id);
     if (!it) return;
-    renderDetail(`<span class="${raritySlug(it.rarity)}">${esc(it.name)}</span>`, `
-      <div class="detail-sub muted">${esc(it.rarity)}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
-      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`,
+    renderDetail(`<span class="${raritySlug(it.rarity)}">${esc(it.name)}</span>`, itemBodyHTML(it),
       state.ovl && slotById.get(state.ovl.slotId)?.type === it.slot ? `<button data-action="equip-detail" data-id="${esc(it.id)}">Equip</button>` : "");
   }
   function openTraitDetail(id) {
@@ -1182,7 +1187,7 @@
     const sign = v > 0 && mod ? "+" : "";
     return `<b>${sign}${v}${tipUnit(sc.conv)}</b> ${esc(nm)}`;
   }
-  function buildTooltipHTML(node, cid, rank) {
+  function buildTooltipHTML(node, cid, rank, view = false) {
     const cname = ST.classes[cid]?.name || "";
     const tierReq = TIER_LEVELS[node.tier - 1] || 1;
     const type = node.kind || (node.circular ? "Modifier" : "Skill");
@@ -1198,14 +1203,14 @@
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · Modifies ${esc(baseName)}` : ""}</div>
-      <div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
+      ${view ? `<div class="tip-rank"><span>Rank <b>${rank}</b> / ${node.maxLevel} <span class="muted">(top rank, as in the guide)</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
-        <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>
+        <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}
       ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
       ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
       ${eff.length ? `<ul class="tip-stats">${eff.map(line).join("")}</ul>` : ""}
-      ${synergyHTML(node, cid)}`;
+      ${view ? "" : synergyHTML(node, cid)}`;
   }
   // per-skill "why + magnitude": for each focused shared type this skill touches, whether it DEALS
   // or AMPLIFIES it, and how both masteries stock that type (dealers/amplifiers = the magnitude).
@@ -1253,8 +1258,12 @@
     tipPath = path; clearHide();
     const el = ensureTip();
     el.innerHTML = buildTooltipHTML(info.node, info.cid, state.skills[path] || 0);
+    placeTip(el, nodeEl.getBoundingClientRect());
+  }
+  // show the tooltip beside the anchor rect, or above/below it when neither side fits (phones)
+  function placeTip(el, r) {
     el.style.display = "block"; el.scrollTop = 0; el.style.maxHeight = "";
-    const r = nodeEl.getBoundingClientRect(), gap = 12;
+    const gap = 12;
     let tw = el.offsetWidth, x = r.right + gap, y = r.top - 4, beside = true;
     if (x + tw > innerWidth - 8) {                    // no room on the right
       const lx = r.left - tw - gap;
@@ -1322,22 +1331,59 @@
     const pct = max > 0 ? Math.round((v / max) * 100) : 0;
     return `<span class="mag"><i style="width:${pct}%"></i></span>`;
   }
+  // Guide references (DAT-8): every skill, devotion and item a guide names opens a read-only card on tap. Names
+  // resolve to the guide's own masteries first (a name can repeat across trees), then any tree, a constellation,
+  // an item; an unresolved name stays plain text.
+  let refMaps = null, guideIds = [];
+  function refFind(name) {
+    if (!refMaps) {
+      refMaps = { skill: new Map(), devo: new Map(), item: new Map() };
+      for (const [, info] of nodeByPath) if (info.node.name && !info.node.masteryBar)
+        (refMaps.skill.get(info.node.name) || refMaps.skill.set(info.node.name, []).get(info.node.name)).push(info);
+      for (const c of DV.constellations || []) if (!refMaps.devo.has(c.name)) refMaps.devo.set(c.name, c);
+      for (const it of DATA.items || []) if (!refMaps.item.has(it.name)) refMaps.item.set(it.name, it);
+    }
+    const sk = refMaps.skill.get(name);
+    if (sk) return { kind: "skill", info: sk.find((i) => guideIds.includes(i.cid)) || sk[0] };
+    if (refMaps.devo.has(name)) return { kind: "devo", con: refMaps.devo.get(name) };
+    if (refMaps.item.has(name)) return { kind: "item", it: refMaps.item.get(name) };
+    return null;
+  }
+  function refCardHTML(ref) {
+    if (ref.kind === "skill") return buildTooltipHTML(ref.info.node, ref.info.cid, ref.info.node.maxLevel, true);
+    if (ref.kind === "devo") return devoConHTML(ref.con, devoAffinityState().aff, true);
+    return `<div class="tip-head ${raritySlug(ref.it.rarity)}">${esc(ref.it.name)}</div>${itemBodyHTML(ref.it)}`;
+  }
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.("#detail-overlay-root [data-ref]");
+    const ref = el && refFind(el.dataset.ref);
+    if (!ref) return;
+    tipPath = null;                                  // read-only: the rank buttons are not drawn, nothing to allocate
+    const tip = ensureTip();
+    tip.innerHTML = refCardHTML(ref);
+    placeTip(tip, el.getBoundingClientRect());
+  });
   function dossierHTML(D) {
     const T = (c) => esc(c === D.a ? D.A : D.B);
     const single = !D.b, ids = single ? [D.a] : [D.a, D.b];
-    const sk = (n) => `<span class="dz-skill">${esc(n)}</span>`;
+    guideIds = ids;
+    // a name the reader can tap for its card (plain text when the game data has no card for it)
+    const ref = (n, cls = "dz-ref") => refFind(n) ? `<span class="${cls}" data-ref="${esc(n)}">${esc(n)}</span>` : `<span class="${cls === "dz-ref" ? "" : cls}">${esc(n)}</span>`;
+    const sk = (n) => ref(n, "dz-skill");
+    const refs = (xs) => xs.map((n) => ref(n)).join(", ");
     const none = `<span class="muted">none</span>`;
     const list = (xs) => (xs.length ? xs.map(sk).join(", ") : none);
     const secs = (v) => (v ? `${v}s` : "none");
-    const fam = (e) => `${sk(e.n)}${e.mods.length ? ` <span class="muted">+ ${e.mods.map(esc).join(", ")}</span>` : ""}`
+    const fam = (e) => `${sk(e.n)}${e.mods.length ? ` <span class="muted">+ ${refs(e.mods)}</span>` : ""}`
       + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}${e.lasts ? ` · lasts ${e.lasts}s` : ""}</span>`
       + ((on) => on.length ? ` <span class="dz-note">only with ${on.map(esc).join(" and ")}</span>` : "")([e.only, e.cdOnly].filter(Boolean))
       + ((off) => off.length ? ` <span class="dz-note">not with ${off.map(esc).join(" or ")}</span>` : "")([...(e.without || []), ...(e.cdWithout || [])]);
     // a 100% conversion on a child (Tainted Flame) takes the skill out of the lane it converts away from: "not with"
-    const dealt = (x) => sk(x.n) + (x.with && x.with.length ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "")
-      + (x.without ? ` <span class="dz-note">not with ${x.without.map(esc).join(" or ")}</span>` : "");
+    const dealt = (x) => sk(x.n) + (x.with && x.with.length ? ` <span class="dz-note">with ${refs(x.with)}</span>` : "")
+      + (x.without ? ` <span class="dz-note">not with ${x.without.map((n) => ref(n)).join(" or ")}</span>` : "");
     // prose from the generator: escaped, then **x** -> bold
-    const prose = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const prose = (t) => String(t).split(/\*\*(.+?)\*\*/).map((s, i) => (i % 2
+      ? (refFind(s) ? `<b class="dz-ref" data-ref="${esc(s)}">${esc(s)}</b>` : `<b>${esc(s)}</b>`) : esc(s))).join("");
     const lead = (k) => (D.lead && D.lead[k] ? `<p class="dz-lead">${prose(D.lead[k])}</p>` : "");
     const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
     const out = [];
@@ -1349,6 +1395,7 @@
       <p>The <b>hotbar</b> is the few buttons you press: one main attack plus some cooldowns. Modifiers ride on their
       base skill and cost no slot. A main attack has a cooldown of 2s or less and leaves nothing behind; a skill that leaves a trap, pool or field counts as a cooldown, and a modifier that changes the cooldown gets its own line. <b>Always-on</b> skills need no button: passives, toggled auras, procs and weapon
       pool skills (<b>WPS</b>, which fire on your default attack). Values are at each skill's top manual rank.</p>
+      <p>Tap any skill, devotion or item name to check its card (values at the top rank, as used here).</p>
       <p>Only one <b>Exclusive</b> skill can be active at any one time (the game's rule). How two reductions of the
       same resistance stack is not yet traced in the game code.</p></details>`);
     // in short
@@ -1396,7 +1443,7 @@
     if (D.debuffs.length) {
       out.push(`<h3>Enemy debuffs</h3>${lead("debuffs")}<ul class="dz-rows">${D.debuffs.map((r) =>
         row(`<span class="dz-what">${esc(r.what)}</span> <span class="dz-val">${esc(r.val)}</span>`,
-          `${esc(r.n)}${r.via ? ` via ${esc(r.via)}` : ""} · ${T(r.t)} · ${esc(r.how)}`)).join("")}</ul>`);
+          `${ref(r.n)}${r.via ? ` via ${ref(r.via)}` : ""} · ${T(r.t)} · ${esc(r.how)}`)).join("")}</ul>`);
       if (D.rrBoth.length) out.push(`<p class="dz-sub">Both trees lower: ${D.rrBoth.map(esc).join(", ")}</p>`);
     }
     // conversions
@@ -1414,21 +1461,23 @@
     const G = D.gear || {};
     const dd = (t, body) => `<dt>${t}</dt><dd>${body}</dd>`;
     const gear = D.weapons.map((x) => dd(`${T(x.t)} needs`, x.needs.length
-      ? x.needs.map((n) => `${esc(n.k)}: ${n.skills.map(esc).join(", ")}`).join("<br>") : "any weapon"));
+      ? x.needs.map((n) => `${esc(n.k)}: ${refs(n.skills)}`).join("<br>") : "any weapon"));
     if (G.chase) {
       gear.push(dd("Stats to chase", G.chase.map((x) =>
         `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}`).join("<br>")));
-      if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? G.plus.map(esc).join(", ") : "none"));
-      else gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${d.items.map(esc).join(", ")}`).join("<br>") : "none"));
-      if (G.rr.length) gear.push(dd("RR on gear", G.rr.map((x) => `${esc(x.type)}: ${x.items.map(esc).join(", ")}`).join("<br>")));
-      if (G.into.length) gear.push(dd("Converts into a lane", G.into.map(esc).join("<br>")));
-      if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(esc).join("<br>")));
-      if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(esc).join("<br>")));
+      // "Item (slot, A to B 30%)" -> the item name is the reference
+      const gconv = (s) => { const m = /^(.*?) (\(.*)$/.exec(s); return m ? `${ref(m[1])} ${esc(m[2])}` : ref(s); };
+      if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? refs(G.plus) : "none"));
+      else gear.push(dd("Both masteries", G.dual.length ? G.dual.map((d) => `${esc(d.slot)}: ${refs(d.items)}`).join("<br>") : "none"));
+      if (G.rr.length) gear.push(dd("RR on gear", G.rr.map((x) => `${esc(x.type)}: ${refs(x.items)}`).join("<br>")));
+      if (G.into.length) gear.push(dd("Converts into a lane", G.into.map(gconv).join("<br>")));
+      if (G.between.length) gear.push(dd("Converts between lanes", G.between.map(gconv).join("<br>")));
+      if (G.out.length) gear.push(dd("Converts out of a lane", G.out.map(gconv).join("<br>")));
     }
     out.push(`<h3>Weapons and gear</h3>${lead("gear")}<dl class="dz-dl">${gear.join("")}</dl>`);
     // devotions
     if (D.devotions.length) out.push(`<h3>Devotions</h3>${lead("devotions")}<ul class="dz-rows">${D.devotions.map((d) =>
-      row(`<span class="dz-what">${esc(d.n)}</span>${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
+      row(`${ref(d.n, "dz-what")}${d.needs ? ` <span class="dz-tag">needs ${esc(d.needs)}</span>` : ""}`,
         d.why.map(esc).join(", "))).join("")}</ul>`);
     // sources: every skill of the tree(s) with its game record
     const src = ids.flatMap((c) => (DOSS.records[c] || []).map(([n, role, rec]) =>
