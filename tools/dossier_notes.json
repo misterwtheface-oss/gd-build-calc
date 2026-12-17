@@ -196,7 +196,7 @@
    "**War Cry** is the only resistance reduction in either tree, so every route leans on it and on devotions.",
    "Dual-wielding through **Dual Blades** shuts off **Forcewave**, **Menhir's Will** and **Menhir's Bulwark**, which need a two-hander or a shield.",
    "**Ring of Frost**, **Nidalla's Hidden Hand** and **Discord** all pull damage out of a shared lane (Pierce or Physical). Take them only when moving that skill to Cold, Acid/Poison or elemental damage.",
-   "**Blade Spirit** is a summon but gets no pet bonuses, so this is not a pet pairing."
+   "**Blade Spirit** is a summon that uses your own damage bonuses, not pet bonuses, so this is not a pet pairing."
   ]
  },
  "0105": {
@@ -251,7 +251,7 @@
  },
  "0106": {
   "overview": [
-   "Warder is a natural melee pairing that meets in Physical and Bleeding. Soldier carries Physical with **Cadence**, **Forcewave** and **Blitz**. Shaman adds **Savagery**, **Primal Strike** and **Grasping Vines** to both lanes, plus Bleeding weapon pool skills. Both trees bring resistance reduction: **Break Morale** for Physical, **Devouring Swarm** for Bleeding and Vitality, and **Terrify** for everything. Shaman also brings pets, **Summon Briarthorn** and **Conjure Primal Spirit**, while **Wind Devil** and the totems are summons that get no pet bonuses.",
+   "Warder is a natural melee pairing that meets in Physical and Bleeding. Soldier carries Physical with **Cadence**, **Forcewave** and **Blitz**. Shaman adds **Savagery**, **Primal Strike** and **Grasping Vines** to both lanes, plus Bleeding weapon pool skills. Both trees bring resistance reduction: **Break Morale** for Physical, **Devouring Swarm** for Bleeding and Vitality, and **Terrify** for everything. Shaman also brings pets, **Summon Briarthorn** and **Conjure Primal Spirit**, while **Wind Devil** and the totems are summons that use your own damage bonuses, not pet bonuses.",
    "A two-handed weapon is the obvious choice. Shaman's **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** require one, and it also satisfies Soldier's **Forcewave** and **Menhir's Bulwark**. A shield keeps Soldier's shield skills but loses Shaman's two-hander kit. The Exclusive is the other decision. **Primal Bond** boosts Physical and Bleeding, **Menhir's Bulwark** and **Oleron's Rage** boost Physical, and **Stormcaller's Pact** moves you towards Lightning."
   ],
   "routes": [
@@ -1134,7 +1134,7 @@
      "Summon Hellhound",
      "Summon Familiar"
     ],
-    "text": "Put points into the summons and let them fight. Shaman's **Summon Briarthorn** taunts and stuns, **Wind Devil** slows, and **Wendigo Totem** deals Vitality; Occultist adds **Summon Hellhound** and **Summon Familiar**. **Wind Devil** and **Wendigo Totem** get no pet bonuses, so pet gear and devotions lift only the other three. The pets share Physical, Cold and Lightning, so look for devotions with pet bonuses such as **Rhowan's Crown**, **Huntress**, **Dying God** or **Fiend**. **Curse of Frailty** still helps by lowering Physical resistance for the pets."
+    "text": "Put points into the summons and let them fight. Shaman's **Summon Briarthorn** taunts and stuns, **Wind Devil** slows, and **Wendigo Totem** deals Vitality; Occultist adds **Summon Hellhound** and **Summon Familiar**. **Wind Devil** and **Wendigo Totem** use your own damage bonuses, not pet bonuses, so pet gear and devotions lift only the other three. The pets share Physical, Cold and Lightning, so look for devotions with pet bonuses such as **Rhowan's Crown**, **Huntress**, **Dying God** or **Fiend**. **Curse of Frailty** still helps by lowering Physical resistance for the pets."
    }
   ],
   "watch": [
@@ -1332,7 +1332,7 @@
  "04": {
   "overview": [
    "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Amarasta's Blade Burst** is the main attack. **Blade Trap** lingers, so it is cast and left, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
-   "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the tree's one summon; it gets no pet bonuses and deals Bleeding, Cold and Pierce."
+   "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the tree's one summon; it uses your own damage bonuses, not pet bonuses, and deals Bleeding, Cold and Pierce."
   ],
   "routes": [
    {
@@ -1944,7 +1944,7 @@
  "06": {
   "overview": [
    "Shaman on its own is a two-handed fighter. Its main lanes are Bleeding, Physical and Lightning, with some Vitality. **Savagery** is the main attack, **Primal Strike** is the cooldown hit, and **Feral Hunger** and **Upheaval** fire on default attacks. **Devouring Swarm** is the only resistance cut, and it lowers Bleeding and Vitality. Nothing in the tree lowers Physical or Lightning resistance. That must come from gear and devotions such as **Assassin's Blade**, **Manticore** and **Rhowan's Crown**. The tree also has five summons.",
-   "The first choice is the weapon. **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A one-hander or shield loses all four. The second choice is the Exclusive. **Primal Bond** boosts Bleeding and Physical. **Stormcaller's Pact** boosts Lightning and Cold and turns some Physical into Lightning. The third is pets: **Summon Briarthorn** and **Conjure Primal Spirit** can be the damage or just support. **Wind Devil**, **Wendigo Totem** and **Storm Totem** are summons that get no pet bonuses."
+   "The first choice is the weapon. **Primal Strike**, **Brute Force**, **Feral Hunger** and **Upheaval** need a two-handed melee weapon or a rifle or crossbow. A one-hander or shield loses all four. The second choice is the Exclusive. **Primal Bond** boosts Bleeding and Physical. **Stormcaller's Pact** boosts Lightning and Cold and turns some Physical into Lightning. The third is pets: **Summon Briarthorn** and **Conjure Primal Spirit** can be the damage or just support. **Wind Devil**, **Wendigo Totem** and **Storm Totem** are summons that use your own damage bonuses, not pet bonuses."
   ],
   "routes": [
    {
@@ -1981,7 +1981,7 @@
      "Wendigo Totem",
      "Devouring Swarm"
     ],
-    "text": "The summons do the damage. **Summon Briarthorn** deals Bleeding and Physical and taunts. **Conjure Primal Spirit** adds Bleeding and Physical. **Wind Devil** adds Lightning and slows enemies, and **Wendigo Totem** adds Vitality; neither gets pet bonuses. **Devouring Swarm** lowers Bleeding and Vitality resistance, and **Grasping Vines** traps and slows packs. Devotions with pet bonuses suit this route: **Rhowan's Crown**, **Huntress**, **Manticore** and **Stag**."
+    "text": "The summons do the damage. **Summon Briarthorn** deals Bleeding and Physical and taunts. **Conjure Primal Spirit** adds Bleeding and Physical. **Wind Devil** adds Lightning and slows enemies, and **Wendigo Totem** adds Vitality; both use your own damage bonuses, not pet bonuses. **Devouring Swarm** lowers Bleeding and Vitality resistance, and **Grasping Vines** traps and slows packs. Devotions with pet bonuses suit this route: **Rhowan's Crown**, **Huntress**, **Manticore** and **Stag**."
    }
   ],
   "watch": [
@@ -2481,7 +2481,7 @@
      "Scion of Dreeg",
      "Master of Death"
     ],
-    "text": "Field **Raise Skeletons** and **Summon Blight Fiend**, and convert **Summon Guardian of Empyrion** with **Scion of Dreeg** so its Physical becomes Vitality and its elemental damage becomes Acid. Now all three share Vitality, though the Guardian gets no pet bonuses. **Master of Death** is the undead-focused Exclusive; **Ravenous Earth** supplies reduction."
+    "text": "Field **Raise Skeletons** and **Summon Blight Fiend**, and convert **Summon Guardian of Empyrion** with **Scion of Dreeg** so its Physical becomes Vitality and its elemental damage becomes Acid. Now all three share Vitality, though the Guardian uses your own damage bonuses rather than pet bonuses. **Master of Death** is the undead-focused Exclusive; **Ravenous Earth** supplies reduction."
    }
   ],
   "watch": [
@@ -2544,7 +2544,7 @@
  "09": {
   "overview": [
    "Oathkeeper on its own is a Physical and Fire tree, with Acid as a third lane through conversions. **Righteous Fervor** and **Eye of Reckoning** are the main attacks, and **Aegis of Menhir**, **Judgment** and **Vire's Might** are the cooldown hitters. The only resistance reduction in the tree is **Shattering Smash**, which lowers Physical resistance. Nothing lowers Fire or Acid resistance, so those builds need devotions such as **Solael's Witchblade**, **Manticore** or **Murmur, Mistress of Rumors**, or gear with resistance reduction.",
-   "The first decisions are the lane and the off-hand. **Aegis of Menhir** and **Safeguard** need a shield, and **Eye of Reckoning** needs a melee weapon. The two Exclusives split the lanes: **Divine Mandate** boosts Physical and Fire, and **Path of the Three** boosts Acid and Vitality while converting Physical and Fire into Acid. Only one can run. **Summon Guardian of Empyrion** is the tree's one summon; it gets no pet bonuses, and its **Scion of Dreeg** modifier changes what it deals."
+   "The first decisions are the lane and the off-hand. **Aegis of Menhir** and **Safeguard** need a shield, and **Eye of Reckoning** needs a melee weapon. The two Exclusives split the lanes: **Divine Mandate** boosts Physical and Fire, and **Path of the Three** boosts Acid and Vitality while converting Physical and Fire into Acid. Only one can run. **Summon Guardian of Empyrion** is the tree's one summon; it uses your own damage bonuses, not pet bonuses, and its **Scion of Dreeg** modifier changes what it deals."
   ],
   "routes": [
    {

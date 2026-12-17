@@ -188,7 +188,8 @@ for _pp, _pr in PETS.items():
 # A summon whose creatures are all PetPlayerScaling is not a pet build: Game.dll's PetPlayerScaling overrides every
 # Pet::ContributeMisc* with the plain Character one, so the owner's "to all pets" pool never reaches it, and
 # CreateUISummaryText @ 102dc480 drops the pet-bonus lines for it (runes, mines, totems, Wind Devil, Blade Spirit,
-# Guardian of Empyrion). Its creatures' damage is counted as the skill's own.
+# Guardian of Empyrion). Skill::CollectCombatParameters @ 0x103c6e10 swaps such a caster for its owner, so its hits
+# take the player's own bonuses (PROCEDURAL_MAP.md section 7): its creatures' damage is counted as the skill's own.
 _spawn_cls = defaultdict(set)
 for _pp, _pr in PETS.items():
     for _sb in _pr.get("summonedBy") or []:
