@@ -307,6 +307,38 @@ def drains(ms, s):
                     if k["name"] not in out[l]: out[l].append(k["name"])
     return out
 
+MAIN_CD = 2   # seconds: an attack at or under this can be pressed constantly
+def is_main(cd, lasts):
+    """Main attack = pressed constantly: a cooldown of MAIN_CD or less and nothing left behind. An attack with an active
+    duration (a trap, a pool, a field: skillActiveDuration) is cast and left to work, so it is a cooldown skill
+    whatever its cooldown (user 2026-12-16). Channel ticks (duration 0.25) and charge timers are not durations."""
+    return cd <= MAIN_CD and not lasts
+
+def hotbar_forms(ms, s, e):
+    """The hotbar listing(s) of one attack. A child's skillCooldownTime is added to the base's (Frenetic Throw -3 puts
+    Phantasmal Blades at 0s; Clean Sweep +3.8 gives Blade Arc a cooldown). A child that moves the skill across the
+    main / cooldown line yields a second listing "only with" it, and the base listing says "not with" it.
+    skillCooldownReduction (a reset chance: Tremor, Reprisal) is not applied."""
+    base, lasts = e["cd"], s["dur"] or 0
+    if lasts: e["lasts"] = lasts
+    e["main"] = is_main(base, lasts)
+    out = [e]
+    for k in (ms[c] for c in s["children"]):
+        if k["name"] not in e["mods"]:
+            continue                                  # drained this lane (conversion): not part of this listing
+        d = top(rec(k["path"]).get("skillCooldownTime"))
+        if not d:
+            continue
+        kcd = round(max(0, base + d), 2)
+        if is_main(kcd, lasts) == e["main"]:
+            continue
+        f = dict(e, cd=kcd, mods=[m for m in e["mods"] if m != k["name"]] + [k["name"]], main=not e["main"])
+        f["cdOnly"] = k["name"]                       # cooldown notes stay apart from conversion ones (only/without)
+        out.append(f)
+        e["mods"] = [m for m in e["mods"] if m != k["name"]]
+        e["cdWithout"] = e.get("cdWithout", []) + [k["name"]]
+    return out
+
 def conv_kid(ms, s, lane):
     """The modifier whose conversion is what puts this family into the lane, if any."""
     for k in (ms[c] for c in s["children"]):
@@ -387,7 +419,8 @@ def build(*ids):
         for c in M:
             for s in M[c].values():
                 if s["role"] in ("attack", "default attack") and l in family(M[c], s)[1]:
-                    (mains if (s["cd"] or 0) <= 2 else cds).append(fam_entry(c, s, l))
+                    for e in hotbar_forms(M[c], s, fam_entry(c, s, l)):
+                        (mains if e.pop("main") else cds).append(e)
         D["hotbar"].append({"lane": l, "main": mains, "cd": cds})
 
     util = defaultdict(list)
@@ -631,7 +664,7 @@ def leads(D):
          "modifiers upgrade a skill without taking a button."]
     for h in D["hotbar"][:1]:
         own = defaultdict(list)
-        for e in h["main"]: own[T(e["t"])].append(e["n"])
+        for e in h["main"]: own[T(e["t"])].append(e["n"] + (f" with {e['cdOnly']}" if e.get("cdOnly") else ""))
         if own:
             s.append(f"For {h['lane']}, the main-attack choices are " + "; ".join(f"{_and(v)} from {k}" for k, v in own.items()) + ".")
         else:
@@ -639,7 +672,7 @@ def leads(D):
     gate = defaultdict(list)                # (skill, modifier) -> lanes it opens
     for h in D["hotbar"]:
         for e in h["main"] + h["cd"]:
-            if e.get("only"): gate[(e["n"], e["only"])].append(h["lane"])
+            if e.get("only") and h["lane"] not in gate[(e["n"], e["only"])]: gate[(e["n"], e["only"])].append(h["lane"])
     if gate:
         s.append(" ".join(f"{n} only deals {_and(ls)} with its {m} modifier." for (n, m), ls in list(gate.items())[:3]))
     dbs = next((g["items"] for g in D["buttons"] if g["kind"] == "Debuff buttons"), [])
@@ -647,6 +680,10 @@ def leads(D):
     if rr_b:
         s.append(f"Of the support buttons, the ones that lower resistance ({_and(rr_b[:4])}) are usually worth a slot "
                  "in any build, because every point of resistance removed adds to all of that type's damage.")
+    linger = uniq(e["n"] for h in D["hotbar"] for e in h["cd"] if e.get("lasts") and e["cd"] <= MAIN_CD)
+    if linger:
+        s.append(f"{_and(linger[:3])} {'has' if len(linger) == 1 else 'have'} a short cooldown but {'leaves' if len(linger) == 1 else 'leave'} "
+                 f"an effect that keeps working for several seconds, so {'it is' if len(linger) == 1 else 'they are'} cast and left, not pressed constantly.")
     P["hotbar"] = " ".join(s)
 
     s = []
@@ -820,9 +857,9 @@ def to_md(D):
     lead("hotbar")
     def fl(e):
         mods = f" + {', '.join(e['mods'])}" if e["mods"] else ""
-        cd = f", cooldown {secs(e['cd'])}" if e["cd"] else ""
-        only = f" - {e.get('lane', '')}only with {e['only']}" if e.get("only") else ""
-        if e.get("without"): only += f" - not with {' or '.join(e['without'])}"
+        cd = (f", cooldown {secs(e['cd'])}" if e["cd"] else "") + (f", lasts {e['lasts']:g}s" if e.get("lasts") else "")
+        on, off = [x for x in (e.get("only"), e.get("cdOnly")) if x], e.get("without", []) + e.get("cdWithout", [])
+        only = (f" - only with {' and '.join(on)}" if on else "") + (f" - not with {' or '.join(off)}" if off else "")
         return f"{e['n']}{mods} *({T(e['t'])}{cd})*{only}"
     for h in D["hotbar"]:
         w(f"**{h['lane']} lane**\n")

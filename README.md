@@ -30,6 +30,9 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `dossiers.js` (`window.GD_DOSSIERS`: one dossier per mastery pair + each tree's skill records) for the in-app
   guide, and a markdown copy per combo to `docs/dossiers/<combo>.md` (private, git-ignored). `--only <Combo>` writes
   one; `--dump <mastery id>` prints how each skill of a tree is classified.
+- **Hotbar split:** main attack = cooldown <= 2s after modifiers (a child's `skillCooldownTime` is added) and no
+  `skillActiveDuration` (traps, pools, fields are cast and left: cooldown). A child that crosses the line gets its own
+  listing (`cdOnly` / `cdWithout`); a 100% conversion child takes the skill out of the lane it drains (`without`).
 - **Single-mastery guides (DAT-6):** the same run builds one guide per mastery (`build(a)`: same sections over one
   tree) into `dossiers.js` `single` and `docs/dossiers/mastery_<name>.md`; `--only Soldier` writes one. Their gear
   merges every pair edge holding the mastery; their devotions are scored on the tree's own top lanes.

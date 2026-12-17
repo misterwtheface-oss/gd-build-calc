@@ -27,7 +27,7 @@
      "War Cry",
      "Oleron's Rage"
     ],
-    "text": "**Blade Arc** with **Laceration** and **Clean Sweep** is the main attack, and **Forcewave** with **Internal Trauma** adds Bleeding on a cooldown. **Counter Strike** fires on its own and deals Bleeding and Physical. **Terrify** is the only Bleeding resistance reduction in the tree, so **Huntress** or gear such as **Ravager's Gaze** should add more. **Oleron's Rage** boosts Physical, which still helps the hits. A two-hander keeps **Forcewave**."
+    "text": "**Blade Arc** with **Laceration** is the main attack, and **Forcewave** with **Internal Trauma** adds Bleeding on a cooldown. **Clean Sweep** gives **Blade Arc** a cooldown, so take it only if another skill is the main attack. **Counter Strike** fires on its own and deals Bleeding and Physical. **Terrify** is the only Bleeding resistance reduction in the tree, so **Huntress** or gear such as **Ravager's Gaze** should add more. **Oleron's Rage** boosts Physical, which still helps the hits. A two-hander keeps **Forcewave**."
    },
    {
     "name": "Pierce Cadence",
@@ -527,7 +527,7 @@
      "Flame Touched",
      "Thermite Mine"
     ],
-    "text": "**Blackwater Cocktail** with **Agonizing Flames** and **High Potency** can be spammed as the main attack, or **Fire Strike** with **Explosive Strike** fills that role. **Grenado** with **High Impact** and **Shattering Blast** adds Fire, and **Canister Bomb** adds Burn. **Flame Touched** boosts Fire. **Thermite Mine** adds Fire damage. **Solael's Witchblade** adds Fire resistance reduction, and **Ulzuin's Torch** adds Fire procs."
+    "text": "**Fire Strike** with **Explosive Strike** is the main attack. **Blackwater Cocktail** with **Agonizing Flames** and **High Potency** leaves a burning pool, so it is cast and left rather than spammed. **Grenado** with **High Impact** and **Shattering Blast** adds Fire, and **Canister Bomb** adds Burn. **Flame Touched** boosts Fire. **Thermite Mine** adds Fire damage. **Solael's Witchblade** adds Fire resistance reduction, and **Ulzuin's Torch** adds Fire procs."
    },
    {
     "name": "Physical demolisher",
@@ -577,7 +577,7 @@
      "Grenado",
      "Flame Touched"
     ],
-    "text": "Throw **Blackwater Cocktail** as the main attack; **Agonizing Flames** lowers all resistances and **High Potency** slows enemy attacks. **Canister Bomb** and **Grenado** with **High Impact** and **Shattering Blast** are the cooldown hits, and **Flame Touched** boosts Fire. Chase Burn damage, which comes from the Cocktail, the Canister and **Explosive Strike**. Occultist is support here: **Summon Hellhound** adds Fire and Chaos and taunts enemies away from you."
+    "text": "Keep **Blackwater Cocktail** down as a lasting pool; **Agonizing Flames** lowers all resistances and **High Potency** slows enemy attacks. **Canister Bomb** and **Grenado** with **High Impact** and **Shattering Blast** are the cooldown hits, and **Flame Touched** boosts Fire. Chase Burn damage, which comes from the Cocktail, the Canister and **Explosive Strike**. Occultist is support here: **Summon Hellhound** adds Fire and Chaos and taunts enemies away from you."
    },
    {
     "name": "Pet pyromancer",
@@ -948,7 +948,7 @@
  },
  "03": {
   "overview": [
-   "Occultist alone carries Vitality, Chaos and Acid/Poison. **Bloody Pox** and **Dreeg's Evil Eye** are the main attacks, and **Sigil of Consumption** and **Doom Bolt** are the cooldown hitters. **Solael's Witchfire** boosts Chaos and Vitality, **Blood of Dreeg** boosts Acid/Poison, and **Possession** boosts all three. The tree's only resistance reduction is **Curse of Frailty**, which lowers Bleeding and Physical. Nothing lowers Vitality, Chaos or Acid/Poison resistance, so that must come from devotions such as **Rattosh, the Veilwarden**, **Solael's Witchblade**, **Murmur, Mistress of Rumors** or **Manticore**.",
+   "Occultist alone carries Vitality, Chaos and Acid/Poison. **Dreeg's Evil Eye** is the main attack. **Bloody Pox** lingers, so it is cast and left like **Sigil of Consumption**, and **Doom Bolt** is the cooldown hitter. **Solael's Witchfire** boosts Chaos and Vitality, **Blood of Dreeg** boosts Acid/Poison, and **Possession** boosts all three. The tree's only resistance reduction is **Curse of Frailty**, which lowers Bleeding and Physical. Nothing lowers Vitality, Chaos or Acid/Poison resistance, so that must come from devotions such as **Rattosh, the Veilwarden**, **Solael's Witchblade**, **Murmur, Mistress of Rumors** or **Manticore**.",
    "Nothing in the tree is locked to a weapon, so the weapon and off-hand are free. The Exclusive is easy: **Possession** is the only one and it boosts every main lane. The first real decision is the lane: Vitality with **Doom Bolt** and **Sigil of Consumption**, Acid/Poison with **Dreeg's Evil Eye** and **Black Death**, or Chaos with **Destruction**. **Summon Familiar** and **Summon Hellhound** are the pets, and a pet build can put its points there instead."
   ],
   "routes": [
@@ -962,7 +962,7 @@
      "Solael's Witchfire",
      "Possession"
     ],
-    "text": "**Bloody Pox** with **Wasting** and **Fevered Rage** is the main attack. **Sigil of Consumption** and **Doom Bolt** are the cooldown hitters, and **Sigil of Consumption** adds Vitality Decay. **Solael's Witchfire**, **Second Rite** and **Possession** boost Vitality. The tree has no Vitality resistance reduction, so take **Rattosh, the Veilwarden**."
+    "text": "**Bloody Pox** with **Wasting** and **Fevered Rage** is recast as it runs out, with **Dreeg's Evil Eye** pressed in between. **Sigil of Consumption** and **Doom Bolt** are the cooldown hitters, and **Sigil of Consumption** adds Vitality Decay. **Solael's Witchfire**, **Second Rite** and **Possession** boost Vitality. The tree has no Vitality resistance reduction, so take **Rattosh, the Veilwarden**."
    },
    {
     "name": "Poison evil eye",
@@ -1183,7 +1183,7 @@
      "Rune of Hagarrad",
      "Horn of Gandarr"
     ],
-    "text": "Play an Occultist caster with **Dreeg's Evil Eye** or **Bloody Pox** as the main attack and **Possession** as the Exclusive. Inquisitor adds no damage of these types, so take it for tools: **Rune of Hagarrad** freezes and lowers enemy Defensive Ability, and **Horn of Gandarr** confuses enemies and weakens their damage. This route trades damage synergy for control, and resistance reduction has to come from gear."
+    "text": "Play an Occultist caster with **Dreeg's Evil Eye** as the main attack and **Bloody Pox** kept up and **Possession** as the Exclusive. Inquisitor adds no damage of these types, so take it for tools: **Rune of Hagarrad** freezes and lowers enemy Defensive Ability, and **Horn of Gandarr** confuses enemies and weakens their damage. This route trades damage synergy for control, and resistance reduction has to come from gear."
    }
   ],
   "watch": [
@@ -1221,7 +1221,7 @@
      "Ravenous Earth",
      "Possession"
     ],
-    "text": "Use **Dreeg's Evil Eye** and **Bloody Pox** with **Black Death** for Poison, plus **Ravenous Earth** as a cooldown. **Possession**, **Blood of Dreeg**, **Aspect of the Guardian** and **Call of the Grave** all boost Acid/Poison, so both trees stack it. **Foul Eruption** and **Spectral Wrath** both lower Acid resistance. For more, look at **Murmur, Mistress of Rumors** or **Manticore** in devotions."
+    "text": "Use **Dreeg's Evil Eye** as the main attack and keep **Bloody Pox** with **Black Death** up for Poison, plus **Ravenous Earth** as a cooldown. **Possession**, **Blood of Dreeg**, **Aspect of the Guardian** and **Call of the Grave** all boost Acid/Poison, so both trees stack it. **Foul Eruption** and **Spectral Wrath** both lower Acid resistance. For more, look at **Murmur, Mistress of Rumors** or **Manticore** in devotions."
    },
    {
     "name": "Undead army",
@@ -1331,7 +1331,7 @@
  },
  "04": {
   "overview": [
-   "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Blade Trap** and **Amarasta's Blade Burst** are the main attacks, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
+   "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Amarasta's Blade Burst** is the main attack. **Blade Trap** lingers, so it is cast and left, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
    "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the only pet, and it deals Bleeding, Cold and Pierce."
   ],
   "routes": [
@@ -1345,7 +1345,7 @@
      "Whirling Death",
      "Assassin's Blade"
     ],
-    "text": "**Blade Trap** is the main attack, with **Phantasmal Blades** and **Ring of Steel** with **Circle of Slaughter** on cooldown. **Amarasta's Quick Cut** and **Whirling Death** fill the default attack. **Dual Blades** and **Pneumatic Burst** boost Pierce, and **Anatomy of Murder** boosts Bleeding. **Assassin's Blade** and **Huntress** supply the resistance reduction the tree lacks."
+    "text": "**Blade Trap** is laid and left to work, with **Phantasmal Blades** and **Ring of Steel** with **Circle of Slaughter** on cooldown. **Amarasta's Quick Cut** and **Whirling Death** fill the default attack. **Dual Blades** and **Pneumatic Burst** boost Pierce, and **Anatomy of Murder** boosts Bleeding. **Assassin's Blade** and **Huntress** supply the resistance reduction the tree lacks."
    },
    {
     "name": "Frost blades",
@@ -1457,7 +1457,7 @@
      "Devouring Swarm",
      "Anatomy of Murder"
     ],
-    "text": "Cast **Blade Trap** with **Devouring Blades** as the main attack, and add **Grasping Vines** with **Entangling Vines**; both deal Bleeding and Vitality. **Devouring Swarm** lowers both resistances and **Anatomy of Murder** boosts both. **Phantasmal Blades** with **Heart Seeker** adds a Vitality cooldown. None of these skills is weapon locked, so any weapon works. **Rattosh, the Veilwarden** adds Vitality resistance reduction."
+    "text": "Lay **Blade Trap** with **Devouring Blades** and **Grasping Vines** with **Entangling Vines** and let them work; both deal Bleeding and Vitality. **Devouring Swarm** lowers both resistances and **Anatomy of Murder** boosts both. **Phantasmal Blades** with **Heart Seeker** adds a Vitality cooldown. None of these skills is weapon locked, so any weapon works. **Rattosh, the Veilwarden** adds Vitality resistance reduction."
    },
    {
     "name": "Frost dual-wielder",

@@ -1330,9 +1330,9 @@
     const list = (xs) => (xs.length ? xs.map(sk).join(", ") : none);
     const secs = (v) => (v ? `${v}s` : "none");
     const fam = (e) => `${sk(e.n)}${e.mods.length ? ` <span class="muted">+ ${e.mods.map(esc).join(", ")}</span>` : ""}`
-      + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}</span>`
-      + (e.only ? ` <span class="dz-note">only with ${esc(e.only)}</span>` : "")
-      + (e.without ? ` <span class="dz-note">not with ${e.without.map(esc).join(" or ")}</span>` : "");
+      + ` <span class="dz-tag">${T(e.t)}${e.cd ? ` · ${secs(e.cd)}` : ""}${e.lasts ? ` · lasts ${e.lasts}s` : ""}</span>`
+      + ((on) => on.length ? ` <span class="dz-note">only with ${on.map(esc).join(" and ")}</span>` : "")([e.only, e.cdOnly].filter(Boolean))
+      + ((off) => off.length ? ` <span class="dz-note">not with ${off.map(esc).join(" or ")}</span>` : "")([...(e.without || []), ...(e.cdWithout || [])]);
     // a 100% conversion on a child (Tainted Flame) takes the skill out of the lane it converts away from: "not with"
     const dealt = (x) => sk(x.n) + (x.with && x.with.length ? ` <span class="dz-note">with ${x.with.map(esc).join(", ")}</span>` : "")
       + (x.without ? ` <span class="dz-note">not with ${x.without.map(esc).join(" or ")}</span>` : "");
@@ -1347,7 +1347,7 @@
       <b>RR</b> skills lower the enemy's resistance to it. The <b>bars</b> weigh ${single ? "the tree's" : "each tree's"} stake in a lane (a skill
       that deals it counts 1, a boost counts half)${single ? "" : "; a lopsided pair means one tree carries the lane"}.</p>
       <p>The <b>hotbar</b> is the few buttons you press: one main attack plus some cooldowns. Modifiers ride on their
-      base skill and cost no slot. <b>Always-on</b> skills need no button: passives, toggled auras, procs and weapon
+      base skill and cost no slot. A main attack has a cooldown of 2s or less and leaves nothing behind; a skill that leaves a trap, pool or field counts as a cooldown, and a modifier that changes the cooldown gets its own line. <b>Always-on</b> skills need no button: passives, toggled auras, procs and weapon
       pool skills (<b>WPS</b>, which fire on your default attack). Values are at each skill's top manual rank.</p>
       <p>Only one <b>Exclusive</b> skill can be active at any one time (the game's rule). How two reductions of the
       same resistance stack is not yet traced in the game code.</p></details>`);
