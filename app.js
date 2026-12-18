@@ -36,6 +36,7 @@
   // components and augments (CRAFT-1): one of each per gear item, if the item's class is in its `fits`
   const compById = new Map((DATA.components || []).map((c) => [c.id, c]));
   const augById = new Map((DATA.augments || []).map((c) => [c.id, c]));
+  const setById = new Map((DATA.sets || []).map((x) => [x.id, x]));   // item sets (UX-16)
   const craftFits = (c, it) => !!(c && it && (c.fits || []).includes(it.cls));
   const traitById = new Map((DATA.traits || []).map((t) => [t.id, t]));
   const slotById = new Map((DATA.slots || []).map((s) => [s.id, s]));
@@ -231,10 +232,16 @@
   }
 
   // ══ BUDGETS ═════════════════════════════════════════════════════════════════
-  function skillPointsAvailable(level = state.level) {
+  // Quest skill points (grimdawn.fandom.com Masteries, user 2026-12-18; the quest records are not extracted): Kasparov's
+  // Experiment and The Hidden Path on each difficulty, The Other You and the four Forgotten Gods quests on Ultimate.
+  // The difficulty picked counts as reached, with every quest on it and below done.
+  const QUEST_SKILL_POINTS = { Normal: 2, Elite: 4, Ultimate: 11 };
+  // Reaching level L awards skillModifierPoints[L - 2]: the level-up handler FUN_1021a110 (Game.dll 0x1021a110) reads
+  // the table at newLevel - 2, so level 1 has none and level 100 has 237 (147 + 80 + 10).
+  function skillPointsAvailable(level = state.level, difficulty = state.difficulty) {
     const arr = PROG.skillPointsPerLevel || [];
-    let sum = PROG.initialSkillPoints || 0;
-    for (let i = 0; i < level && i < arr.length; i++) sum += arr[i];
+    let sum = (PROG.initialSkillPoints || 0) + (QUEST_SKILL_POINTS[difficulty] || 0);
+    for (let i = 0; i < level - 1 && i < arr.length; i++) sum += arr[i];
     return sum;
   }
   function skillPointsUsed() {
@@ -247,26 +254,23 @@
   // from the equipped items and their components / augments. They count only on a skill with a point, can lift it past
   // its top manual rank up to its ultimate level, and never raise the mastery bar. tools/combo_dossiers.py gear_ranks()
   // counts the same for the guides.
-  function gearRanks(v = state) {
-    const out = {}, cids = v.masteries || [];
-    for (const [sid, id] of Object.entries(v.build || {})) {
-      const it = id && byId.get(id); if (!it) continue;
-      for (const x of [it, compById.get((v.comp || {})[sid]), augById.get((v.aug || {})[sid])]) {
-        for (const g of (x && x.skills) || []) {
-          const lv = Number(g.level); if (!(lv > 0)) continue;
-          for (const cid of cids) for (const n of ST.classes[cid]?.nodes || []) {
-            if (n.masteryBar) continue;
-            if ((g.type === "augmentSkill" && n.name === g.name) || (g.type === "augmentMastery" && ST.classes[cid].name === g.name))
-              out[n.skill] = (out[n.skill] || 0) + lv;
-          }
-        }
+  function gearRanks() {
+    const out = {}, cids = state.masteries || [], g0 = gearState();
+    const grants = [...g0.active].flatMap((sid) => slotParts(sid).flatMap((x) => x.skills || []))
+      .concat(setTiers(g0.counts).flatMap((t) => t.tier.skills));
+    for (const g of grants) {
+      const lv = Number(g.level); if (!(lv > 0)) continue;
+      for (const cid of cids) for (const n of ST.classes[cid]?.nodes || []) {
+        if (n.masteryBar) continue;
+        if ((g.type === "augmentSkill" && n.name === g.name) || (g.type === "augmentMastery" && ST.classes[cid].name === g.name))
+          out[n.skill] = (out[n.skill] || 0) + lv;
       }
     }
     return out;
   }
   let gearRankKey = "", gearRankCache = {};
   function gearBonus(path) {                         // recomputed whenever the gear or the masteries change
-    const k = JSON.stringify([state.build, state.comp, state.aug, state.masteries]);
+    const k = gearStateKey();
     if (k !== gearRankKey) { gearRankKey = k; gearRankCache = gearRanks(); }
     return gearRankCache[path] || 0;
   }
@@ -444,22 +448,96 @@
   function equippedItems() {
     return (DATA.slots || []).map((s) => state.build[s.id]).filter(Boolean).map((id) => byId.get(id)).filter(Boolean);
   }
-  // gear: flat sums per field; armour on an armour piece is kept per body region (it only protects that region)
+  // an equipped slot's item and the component / augment that fit it
+  function slotParts(sid) {
+    const it = byId.get(state.build[sid]); if (!it) return [];
+    return [it, compById.get(state.comp[sid]), augById.get(state.aug[sid])].filter((x, i) => x && (!i || craftFits(x, it)));
+  }
+  // ── item sets (UX-16): the count of a set's distinct items worn picks the tier (ItemSet::SkillAugmentInstall,
+  // Game.dll 0x102bb5a0, after Character::AddItemToSet keyed by the item's record name). Tiers are cumulative: the
+  // highest one reached holds the set's whole bonus.
+  function setCounts(sids) {
+    const c = new Map(), seen = new Set();
+    for (const sid of sids) {
+      const it = byId.get(state.build[sid]);
+      if (!it || !it.set || seen.has(it.id)) continue;
+      seen.add(it.id); c.set(it.set, (c.get(it.set) || 0) + 1);
+    }
+    return c;
+  }
+  function setTiers(counts) {                         // [{ set, tier }]: each set's highest tier reached
+    const out = [];
+    for (const [id, n] of counts) {
+      const st = setById.get(id); if (!st) continue;
+      const tier = st.tiers.filter((t) => t.n <= n).pop();
+      if (tier) out.push({ set: st, tier });
+    }
+    return out;
+  }
+  // ── gear that counts (UX-17). EquipmentCtrl::AreRequirementsMet (Game.dll 0x10215c10) compares each requirement with
+  // the character's live attribute: flat total x (1 + % bonus), both read from the Character. Worn items feed that total
+  // once attached; AttributesHaveChanged (0x102162f0) re-checks every worn item and detaches the ones that fall short.
+  // An item attaches only when its requirements are met without it, so it never pays for itself. The worn set that
+  // some equip order reaches: start from none, keep attaching what the rest already pays for. Gear skill ranks are
+  // left out of the talents here (those ranks come from this very set).
+  function attrTotals(flat) {
+    const B = SH.base || {}, out = {};
+    for (const [a, fld] of Object.entries(ATTR_FIELD))
+      out[a] = (B[fld] + (state.attr[a] || 0) * SH.pointValue[a] + (flat[fld] || 0)) * (1 + (flat[fld + "Modifier"] || 0) / 100);
+    return out;
+  }
+  function flatOf(tal, sids) {                       // talents + the given slots' items + the set bonuses they reach
+    const f = { ...tal };
+    const add = (stats) => { for (const [k, v] of Object.entries(stats || {})) f[k] = (f[k] || 0) + Number(v || 0); };
+    for (const sid of sids) slotParts(sid).forEach((x) => add(x.stats));
+    for (const { tier } of setTiers(setCounts(sids))) add(tier.stats);
+    return f;
+  }
+  const reqsMetAt = (it, at) => (it.levelReq || 1) <= state.level
+    && Object.entries(it.req || {}).every(([k, v]) => at[REQ_KEY[k]] >= v);
+  const gearStateKey = () => JSON.stringify([state.build, state.comp, state.aug, state.masteries, state.bar, state.skills,
+                                             state.devotion, state.attr, state.level]);
+  let gsKey = "", gsCache = null;
+  function gearState() {
+    const k = gearStateKey();
+    if (k === gsKey) return gsCache;
+    const tal = talentContrib(false);
+    const worn = (DATA.slots || []).map((s) => s.id).filter((sid) => byId.get(state.build[sid]));
+    const active = new Set();
+    for (let grew = true; grew;) {
+      grew = false;
+      const at = attrTotals(flatOf(tal, active));
+      for (const sid of worn) if (!active.has(sid) && reqsMetAt(byId.get(state.build[sid]), at)) { active.add(sid); grew = true; }
+    }
+    gsKey = k;
+    gsCache = { tal, active, counts: setCounts(active) };
+    return gsCache;
+  }
+  // the attributes an item is checked against: everything that counts now, less whatever sits in `sid` (the slot it
+  // would go in, or its own slot)
+  function attrsWithout(sid) {
+    const g = gearState();
+    return attrTotals(flatOf(g.tal, [...g.active].filter((x) => x !== sid)));
+  }
+  // gear: flat sums per field over the items that count, plus set bonuses; armour on an armour piece is kept per body
+  // region (it only protects that region)
   function gearContrib() {
-    const flat = {}, armour = {};
+    const flat = {}, armour = {}, g = gearState();
     for (const s of DATA.slots || []) {
-      const it = byId.get(state.build[s.id]); if (!it) continue;
-      const parts = [it, compById.get(state.comp[s.id]), augById.get(state.aug[s.id])].filter((x, i) => !i || craftFits(x, it));
-      for (const [k, v] of parts.flatMap((x) => Object.entries(x.stats || {}))) {
+      if (!g.active.has(s.id)) continue;
+      for (const [k, v] of slotParts(s.id).flatMap((x) => Object.entries(x.stats || {}))) {
         const reg = k === "defensiveProtection" ? (SH.regionOfSlot || {})[s.type] : null;
         if (reg) armour[reg] = (armour[reg] || 0) + Number(v);
         else flat[k] = (flat[k] || 0) + Number(v || 0);
       }
     }
+    for (const { tier } of setTiers(g.counts))
+      for (const [k, v] of Object.entries(tier.stats)) flat[k] = (flat[k] || 0) + Number(v || 0);
     return { flat, armour };
   }
-  // mastery bars + sheet skills at their rank + devotion stars (not the celestial-power star)
-  function talentContrib() {
+  // mastery bars + sheet skills at their rank (with gear ranks unless withGear is false) + devotion stars (not the
+  // celestial-power star)
+  function talentContrib(withGear = true) {
     const t = {};
     const add = (f, v) => { if (v && STAT_SET.has(f)) t[f] = (t[f] || 0) + Number(v); };
     for (const cid of state.masteries) {
@@ -468,9 +546,10 @@
     }
     for (const [path, rank] of Object.entries(state.skills)) {
       const n = nodeByPath.get(path)?.node; if (!n || !onSheet(n) || !skillQualifies(n)) continue;
+      const r = withGear ? effRank(n, rank) : rank;
       for (const sc of n.scaling || []) {
         if (!sc.field || sc.conv === "flag") continue;
-        add(sc.field, sc.scalar ? sc.values[0] : sc.values[Math.min(effRank(n, rank), sc.values.length) - 1]);
+        add(sc.field, sc.scalar ? sc.values[0] : sc.values[Math.min(r, sc.values.length) - 1]);
       }
     }
     for (const k of Object.keys(state.devotion)) {
@@ -576,21 +655,25 @@
     return assoc.length ? `<div class="primary-traits">${assoc.map(traitBanner).join("")}</div>` : "";
   }
   // item requirements (user 2026-12-18): thresholds the character's level and attributes must reach, not points spent.
-  // The attribute compared is base + allocated points (gear bonuses to attributes are not counted here).
+  // UX-17: the attribute is the live total (base, points, mastery bars, skills, devotions, the other worn items and
+  // their set bonuses, with % bonuses), without the item in the slot in question: its own slot when worn, the picker's
+  // slot otherwise. A worn item that falls short is off: none of its stats, ranks or set count apply (gearState).
   const REQ_KEY = { str: "strength", dex: "dexterity", int: "intelligence" };
-  const attrValue = (a) => (SH.base || {})[ATTR_FIELD[a]] + (state.attr[a] || 0) * SH.pointValue[a];
   const attrName = (a) => metaOf.get(ATTR_FIELD[a])?.name || a;
-  function itemReqs(it) {                             // [{ label, value, met }] in the game's order: level, then attributes
-    const out = [];
+  const wornSlot = (it) => (DATA.slots || []).map((x) => x.id).find((sid) => state.build[sid] === it.id) || null;
+  function itemReqs(it, sid = state.ovl ? state.ovl.slotId : wornSlot(it)) {   // [{ label, value, met }]: level, then attributes
+    const out = [], at = attrsWithout(sid);
     if (it.levelReq) out.push({ label: "Player Level", value: it.levelReq, met: it.levelReq <= state.level });
-    for (const [k, v] of Object.entries(it.req || {})) out.push({ label: attrName(REQ_KEY[k]), value: v, met: attrValue(REQ_KEY[k]) >= v });
+    for (const [k, v] of Object.entries(it.req || {})) out.push({ label: attrName(REQ_KEY[k]), value: v, met: at[REQ_KEY[k]] >= v });
     return out;
   }
-  const itemUsable = (it) => itemReqs(it).every((r) => r.met);
+  const itemUsable = (it, sid) => itemReqs(it, sid).every((r) => r.met);
   // the game's MeetsRequirement line, "Required Physique: 636", red when the character falls short
+  // a worn item that falls short stays in its slot but counts for nothing, as in the game
   function itemReqHTML(it) {
     const r = itemReqs(it); if (!r.length) return "";
-    return `<ul class="item-reqs">${r.map((x) => `<li class="${x.met ? "" : "unmet"}">Required ${esc(x.label)}: ${x.value}</li>`).join("")}</ul>`;
+    const sid = wornSlot(it), off = sid && !gearState().active.has(sid);
+    return `<ul class="item-reqs">${off ? `<li class="unmet">Inactive: requirements not met, so its bonuses do not count</li>` : ""}${r.map((x) => `<li class="${x.met ? "" : "unmet"}">Required ${esc(x.label)}: ${x.value}</li>`).join("")}</ul>`;
   }
   // "Light / Heavy / Caster" armour, a weapon type, or nothing
   const itemKind = (it) => it.wtype || (it.aclass ? `${it.aclass} armor` : "");
@@ -605,6 +688,21 @@
     }
     if (!rows) return `<p class="muted">No summary stats.</p>`;
     return `<div class="stat-grid single"><div class="stat-header"><span>Stat</span><span>Value</span></div>${rows}</div>`;
+  }
+  // UX-16: the set block as the game's tooltip lays it out: set name, its items (worn ones lit), then each tier's
+  // bonuses under "(n)" lit once that many set items count
+  function itemSetHTML(item) {
+    const st = item && item.set && setById.get(item.set); if (!st) return "";
+    const g = gearState(), worn = new Set([...g.active].map((sid) => state.build[sid]));
+    const n = g.counts.get(st.id) || 0;
+    const members = st.members.map((id) => `<li class="${worn.has(id) ? "on" : ""}">${esc(byId.get(id)?.name || id)}</li>`).join("");
+    const tiers = st.tiers.map((t) => {
+      const li = t.lines.map((l) => `<li>${tipLineHTML(l)}</li>`)
+        .concat(t.newSkills.map((k) => `<li><b>+${esc(k.level)}</b> ${k.type === "augmentMastery" ? `to all skills in ${esc(k.name)}` : esc(k.name)}</li>`));
+      return `<div class="set-tier ${t.n <= n ? "on" : ""}"><span class="set-n">(${t.n})</span><ul>${li.join("")}</ul></div>`;
+    }).join("");
+    return `<div class="item-set"><h3 class="set-name">${esc(st.name)} <span class="set-count">${n} / ${st.members.length}</span></h3>
+      <ul class="set-members">${members}</ul>${tiers}</div>`;
   }
   function itemSkillsHTML(item) {
     if (!item.skills || !item.skills.length) return "";
@@ -655,7 +753,8 @@
         ? `<img class="pd-item" src="assets/${esc(it.icon)}" alt="" title="${esc([it.name, compById.get(state.comp[s.id])?.name,
             augById.get(state.aug[s.id])?.name].filter(Boolean).join(" + "))}">`
         : (s.silhouette ? `<img class="pd-silhouette" src="assets/${esc(s.silhouette)}" alt="">` : "");
-      return `<div class="pd-slot ${it ? "filled " + raritySlug(it.rarity) : ""}" style="${style}"
+      const off = it && !gearState().active.has(s.id);         // UX-17: worn but its requirements are not met
+      return `<div class="pd-slot ${it ? "filled " + raritySlug(it.rarity) : ""}${off ? " inactive" : ""}" style="${style}"
           data-action="open-slot" data-slot="${esc(s.id)}" title="${esc(slotById.get(s.id)?.name || s.id)}">${inner}</div>`;
     }).join("");
     return `<div class="paperdoll-canvas" style="aspect-ratio:${cw}/${ch};background-image:url('assets/${esc(pd.canvas.bg)}')">
@@ -785,7 +884,7 @@
     }
     for (const b of plan.coreBars || plan.bars) bar[b.t] = Math.max(1, b.lvl);   // optional paths raise bars by tier below
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
-    let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
+    let room = skillPointsAvailable(PROG.maxLevel, "Ultimate") - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
     // full rank with points; the loadout's gear ranks are a bonus on top (user 2026-12-18)
     for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
     // DAT-14: the guide's gear loadout (its requirements take attribute points first), devotion path, components, augments
@@ -798,7 +897,7 @@
     const build = {};
     for (const s of DATA.slots || []) build[s.id] = (plan.load || {})[s.id] || null;
     return { v: SAVE_VERSION, level: PROG.maxLevel, masteries: cids, bar, attr, skills, devotion, build,
-             comp: { ...(plan.comp || {}) }, aug: { ...(plan.aug || {}) }, difficulty: state.difficulty };
+             comp: { ...(plan.comp || {}) }, aug: { ...(plan.aug || {}) }, difficulty: "Ultimate" };   // a level-100 build: every quest point
   }
   function previewRoute(i) {
     const D = curGuide; if (!D || !D.plans || !D.plans[i]) return;
@@ -905,12 +1004,13 @@
           <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" value="${esc(state.ovl.search)}" />
           <div class="ovl-filters">
             <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
-            <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}${opt("usable", "Usable by this character", pickerFilter.level)}</select>
+            <select data-filter="level" aria-label="Level">${opt("near", `Level ${nearLevel()}–${state.level}`, pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}${opt("usable", "Usable by this character", pickerFilter.level)}${opt("", "Any level", pickerFilter.level)}</select>
             ${aclasses.length > 1 ? `<select data-filter="aclass" aria-label="Armor class">${opt("", "All armor classes", pickerFilter.aclass)}${aclasses.map((c) => opt(c, `${c} armor`, pickerFilter.aclass)).join("")}</select>` : ""}
             ${wtypes.length > 1 ? `<select data-filter="wtype" aria-label="Weapon type">${opt("", "All weapon types", pickerFilter.wtype)}${wtypes.map((w) => opt(w, w, pickerFilter.wtype)).join("")}</select>` : ""}
             ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All damage types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
           </div>
         </div>
+        <div class="ovl-cols" role="toolbar" aria-label="Sort by">${PICK_COLS.map((c) => `<button class="ovl-col ovl-col-${c.k}" data-action="pick-sort" data-key="${c.k}">${esc(c.label)}</button>`).join("")}</div>
         <div class="ovl-center-scroll"><div class="ovl-list"></div></div>
       </div>`;
     foot.innerHTML = `<button class="ghost" data-action="cancel">Cancel</button>`;
@@ -919,8 +1019,23 @@
     const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     if (input && !isTouch) input.focus();
   }
-  // picker filters persist across slots for the session (rarity, "mine" = usable at the character level, trait id)
-  const pickerFilter = { rarity: "", level: "", trait: "", wtype: "", aclass: "" };
+  // picker filters persist across slots for the session (rarity, level: "near" = the top levels for the character (a
+  // level-100 character wears level 94+ gear, user 2026-12-18), "mine" = up to its level, "usable" = requirements met;
+  // trait id)
+  const pickerFilter = { rarity: "", level: "near", trait: "", wtype: "", aclass: "" };
+  const nearLevel = () => Math.max(1, state.level - 6);
+  // sortable columns (user 2026-12-18): tap a heading to sort by it, again to reverse; level, highest first, by default
+  const PICK_COLS = [{ k: "name", label: "Name" }, { k: "lv", label: "Level" }, { k: "str", label: "Phy" },
+                     { k: "dex", label: "Cun" }, { k: "int", label: "Spi" }];
+  const pickerSort = { key: "lv", dir: -1 };
+  const sortVal = (it, k) => k === "name" ? it.name : k === "lv" ? it.levelReq || 0 : (it.req || {})[k] || 0;
+  function sortPicker(items) {
+    const { key, dir } = pickerSort;
+    return items.slice().sort((a, b) => {
+      const x = sortVal(a, key), y = sortVal(b, key);
+      return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir || a.name.localeCompare(b.name);
+    });
+  }
   // the items a slot can take; the off-hand adds one-handed weapons of the kinds the build can dual wield (UX-11)
   function slotPool(slot) {
     const pool = itemsBySlotType.get(slot.type) || [];
@@ -930,9 +1045,15 @@
     return pool.concat((itemsBySlotType.get("mainhand") || []).filter((it) => (d.melee && MELEE1H.has(it.cls)) || (d.ranged && it.cls === PISTOL)));
   }
   const SCROLLERS = [".ovl-center-scroll", ".ovl-equipped"];
+  // a picker row's Level / Physique / Cunning / Spirit cells under the sort headings (red = the character falls short)
+  function reqCellsHTML(it) {
+    const r = itemReqs(it), lv = r.find((x) => x.label === "Player Level");
+    const cell = (k, x) => `<span class="ovl-cell ovl-col-${k}${x && !x.met ? " unmet" : ""}">${x ? x.value : ""}</span>`;
+    return cell("lv", lv) + ["str", "dex", "int"].map((k) => cell(k, it.req && it.req[k] ? r.find((x) => x.label === attrName(REQ_KEY[k])) : null)).join("");
+  }
   // one item's panel, shared by an expanded row and the equipped view: component + augment, then the item's stats
   function itemPanelHTML(it) {
-    return `${craftPickHTML(it)}${itemReqHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}`;
+    return `${craftPickHTML(it)}${itemReqHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}${itemSetHTML(it)}`;
   }
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -950,20 +1071,26 @@
     if (list) {
       const q = state.ovl.search.trim().toLowerCase();
       const f = pickerFilter;
-      const items = slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
+      const items = sortPicker(slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
         && (!f.rarity || it.rarity === f.rarity)
+        && (f.level !== "near" || ((it.levelReq || 1) <= state.level && (it.levelReq || 1) >= nearLevel()))
         && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
         && (f.level !== "usable" || itemUsable(it))
         && (!f.aclass || it.aclass === f.aclass)
         && (!f.trait || (it.traits || []).includes(f.trait))
-        && (!f.wtype || it.wtype === f.wtype));
+        && (!f.wtype || it.wtype === f.wtype)));
+      panel.querySelectorAll(".ovl-col").forEach((b) => {
+        const on = b.dataset.key === pickerSort.key;
+        b.classList.toggle("on", on); b.dataset.dir = on ? (pickerSort.dir < 0 ? "down" : "up") : "";
+        b.setAttribute("aria-pressed", on);
+      });
       list.innerHTML = items.length
         ? items.map((it) => { const open = it.id === state.ovl.open;
             return `<div class="ovl-item${open ? " open" : ""}"><button class="ovl-row ${open ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}" aria-expanded="${open}">
               <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
-              <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
-              ${itemKind(it) ? `<span class="ovl-row-type muted">${esc(itemKind(it))}</span>` : ""}
-              <span class="ovl-row-req">${itemReqs(it).map((x) => `<span class="${x.met ? "" : "unmet"}" title="Required ${esc(x.label)}">${x.label === "Player Level" ? "Lv" : esc(x.label.slice(0, 3))} ${x.value}</span>`).join("")}</span></button>
+              <span class="ovl-row-title"><span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
+                ${itemKind(it) ? `<span class="ovl-row-type muted">${esc(itemKind(it))}</span>` : ""}</span>
+              ${reqCellsHTML(it)}</button>
               ${open ? `<div class="ovl-expand">${itemPanelHTML(it)}<div class="ovl-expand-actions"><button data-action="confirm" data-id="${esc(it.id)}">Equip</button></div></div>` : ""}</div>`; }).join("")
         : `<p class="muted">No matching items.</p>`;
     }
@@ -1468,7 +1595,7 @@
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
   function itemBodyHTML(it) {
     return `<div class="detail-sub muted">${esc(it.rarity)}${itemKind(it) ? " · " + esc(itemKind(it)) : ""}</div>${itemReqHTML(it)}
-      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`;
+      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}${itemSetHTML(it)}`;
   }
   function openDetail(id) {
     const it = byId.get(id);
@@ -1987,10 +2114,10 @@
     }
   }
   function onAppInput(e) {
-    if (e.target.dataset.role === "difficulty") { state.difficulty = e.target.value; persist(); renderApp(); return; }
-    if (!e.target.classList.contains("cp-level-input")) return;
-    const v = clamp(parseInt(e.target.value, 10) || 1, 1, PROG.maxLevel);
-    state.level = v; legalizeSkills();
+    const diff = e.target.dataset.role === "difficulty";
+    if (!diff && !e.target.classList.contains("cp-level-input")) return;
+    if (diff) state.difficulty = e.target.value;            // fewer quest skill points on an easier difficulty
+    else { state.level = clamp(parseInt(e.target.value, 10) || 1, 1, PROG.maxLevel); legalizeSkills(); }
     const refunded = trimToBudget(), attrRefunded = trimAttrToBudget();
     persist(); renderApp();
     const msg = [refunded && `${refunded} skill point${refunded > 1 ? "s" : ""}`,
@@ -2005,6 +2132,11 @@
     }
     switch (el.dataset.action) {
       // item selector
+      case "pick-sort": {                             // same heading again reverses; a new one starts high to low (A-Z for names)
+        const k = el.dataset.key;
+        if (pickerSort.key === k) pickerSort.dir *= -1; else Object.assign(pickerSort, { key: k, dir: k === "name" ? 1 : -1 });
+        refreshOverlay(); break;
+      }
       case "pick": {
         state.ovl.open = state.ovl.open === el.dataset.id ? null : el.dataset.id; refreshOverlay();
         // keep the opened row in view; closing a row leaves the list where it was (A-no-scroll-reset)

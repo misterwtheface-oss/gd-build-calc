@@ -53,6 +53,8 @@ TOKENS = {
     "skill-name": role("SkillName"), "skill-desc": role("SkillDescription"), "skill-stats": role("SkillStatsCurrent"),
     "skill-next": role("SkillStatsNext"), "skill-level": role("SkillLevelTitles"), "effect-heading": role("EffectHeading"),
     "item-skill": role("ItemSkillName"),
+    "set-name": role("ItemSetName"), "set-on": role("ItemSetBonuses"), "set-off": role("ItemSetBonusesNotAvailable"),
+    "set-piece-on": role("ItemSetComponentAvailable"), "set-piece-off": role("ItemSetComponentNotAvailable"),
     "title": style("style_windowtitle01"), "subtitle": style("style_windowsubtitle01"),
     "button": style("style_button_gold_med01"), "button-dim": style("style_button_graygold_med01"),
     "gold": style("style_nooutline_textgold_sizen"), "number": style("style_numbergold_sizen"),

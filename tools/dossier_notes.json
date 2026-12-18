@@ -1927,11 +1927,9 @@
     "core": [
      "Albrecht's Aether Ray",
      "Tainted Power",
-     "Onslaught",
-     "Covenant of Ch'thon",
      "Bloodborne"
     ],
-    "text": "Turn **Albrecht's Aether Ray** to Chaos with **Tainted Power**, and turn **Onslaught** with **Covenant of Ch'thon** for a Chaos weapon attack. **Bloodborne** is the Exclusive, and **Fabric of Reality** and **Bloodfrenzy** add Chaos. **Bonechilling Cry** and **Distortion** lower Chaos resistance. **Albrecht's Aether Ray** needs a caster off-hand. **Wereraven** with **Talons of Ch'thon** is the other way to reach Chaos."
+    "text": "Turn **Albrecht's Aether Ray** to Chaos with **Tainted Power** and make it the main attack. **Bloodborne** is the Exclusive, and **Fabric of Reality** and **Bloodfrenzy** add Chaos. **Bonechilling Cry** lowers Chaos resistance. **Albrecht's Aether Ray** needs a caster off-hand."
    }
   ],
   "watch": [
@@ -2377,11 +2375,9 @@
     "core": [
      "Flames of Ignaffar",
      "Tainted Flame",
-     "Onslaught",
-     "Covenant of Ch'thon",
      "Bloodborne"
     ],
-    "text": "Turn both trees' main attacks to Chaos: **Flames of Ignaffar** with **Tainted Flame**, and **Onslaught** with **Covenant of Ch'thon**. **Bloodborne** boosts Chaos and **Bonechilling Cry** lowers Chaos resistance. This is a thin lane, so expect most Chaos support to come from gear."
+    "text": "Turn **Flames of Ignaffar** to Chaos with **Tainted Flame** and make it the main attack. **Bloodborne** is the Exclusive and boosts Chaos, and **Bonechilling Cry** lowers Chaos resistance. This is a thin lane, so expect most Chaos support to come from gear."
    }
   ],
   "watch": [

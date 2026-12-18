@@ -157,10 +157,34 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 .ovl-row-lvl { flex: 0 0 auto; font-size: .78rem; color: var(--text-dim); }
 /* item requirements: the game's "Required X: N" lines; red when the character falls short */
 .item-reqs { list-style: none; margin: .3rem 0; padding: 0; font-size: .8rem; color: var(--gd-number, #fff2bf); }
-.item-reqs .unmet, .ovl-row-req .unmet { color: #ff5a4a; }
-.ovl-row-req { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; font-size: .7rem; line-height: 1.15;
-  color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ovl-row-type { flex: 0 0 auto; font-size: .72rem; margin-left: auto; padding-right: .4rem; white-space: nowrap; }   /* UX-10 weapon type */
+.item-reqs .unmet, .ovl-cell.unmet { color: var(--gd-text-bad); }
+/* picker columns (user 2026-12-18): name + type stacked, then Level / Physique / Cunning / Spirit under sort headings */
+.ovl-row-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ovl-row-type { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* UX-10 weapon type */
+.ovl-cell, .ovl-cols .ovl-col:not(.ovl-col-name) { flex: 0 0 2.6rem; text-align: right; }
+.ovl-cell { font-size: .78rem; color: var(--gd-text-req); font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.ovl-cols { display: flex; align-items: center; gap: .65rem; padding: .2rem .45rem; border-bottom: 1px solid var(--border); }
+.ovl-cols .ovl-col-name { flex: 1; text-align: left; margin-left: calc(2.5rem + .65rem); }
+.ovl-col { background: none; border: 0; padding: .3rem 0; min-height: 2rem; font: inherit; font-size: .74rem; color: var(--gd-button-dim); cursor: pointer; white-space: nowrap; }
+.ovl-col.on { color: var(--gd-button); }
+.ovl-col.on::after { content: " ▼"; font-size: .6rem; }
+.ovl-col.on[data-dir="up"]::after { content: " ▲"; }
+/* item sets (UX-16): the game's set block colours (gameengine ItemSet* text roles) */
+.item-set { margin-top: .5rem; font-size: .82rem; }
+.item-set .set-name { color: var(--gd-set-name); }
+.item-set .set-count { color: var(--gd-text-req); font-size: .75rem; font-family: var(--font-num); }
+.set-members { list-style: none; margin: .2rem 0 .35rem; padding: 0; }
+.set-members li { color: var(--gd-set-piece-off); }
+.set-members li.on { color: var(--gd-set-piece-on); }
+.set-tier { display: flex; gap: .4rem; color: var(--gd-set-off); }
+.set-tier.on { color: var(--gd-set-on); }
+.set-tier ul { list-style: none; margin: 0; padding: 0; }
+.set-tier b { color: inherit; }
+.set-tier.on b { color: var(--gd-number); }
+.set-n { flex: 0 0 auto; font-family: var(--font-num); }
+/* UX-17: worn but switched off (requirements not met) */
+.pd-slot.inactive .pd-item { filter: grayscale(1) brightness(.6); }
+.pd-slot.inactive { outline: 2px solid var(--gd-text-bad); outline-offset: -2px; }
 .overlay-footer button:disabled { opacity: .45; cursor: default; }
 
 .ovl-sub { font-size: .78rem; }
@@ -801,3 +825,9 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .dz-card > button[data-action="route-preview"] { margin-top: .35rem; }
 /* phone header: the three actions share one row under the title, with narrower button ends */
 @media (max-width: 600px) { .header-actions button, .header-actions button.ghost { flex: 1 1 0; min-width: 0; padding: 0; border-width: 0 14px; border-image-width: 0 14px; } }
+/* picker sort headings: text, not the game button skin, so they sit over their columns */
+.ovl-col, .ovl-col:hover, .ovl-col:active { border: 0; border-image: none; min-width: 0; height: auto; padding: .3rem 0;
+  background: none; font-weight: 400; color: var(--gd-button-dim); }
+.ovl-col:hover, .ovl-col.on { color: var(--gd-button); }
+.ovl-row-title .ovl-row-name { white-space: normal; line-height: 1.15; }   /* full names: wrap, never cut */
+.ovl-cell, .ovl-cols .ovl-col:not(.ovl-col-name) { flex-basis: 2.2rem; }

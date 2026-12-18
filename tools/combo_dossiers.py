@@ -673,8 +673,12 @@ def attr_rows(names):
 # them at one rank and at full rank, against the points a level-100 character has; and every damage type the
 # route's skills deal, so the boosts cover all of it (a 100% conversion by a named modifier moves its base's type).
 TIER_LEVELS = DATA["progression"]["tierLevels"]
-SKILL_POINTS = (DATA["progression"].get("initialSkillPoints") or 0) + sum(
-    DATA["progression"]["skillPointsPerLevel"][:DATA["progression"]["maxLevel"]])
+# reaching level L awards skillPointsPerLevel[L - 2] (Game.dll level-up handler FUN_1021a110 reads newLevel - 2), so a
+# level-100 character has 237 from levels; the guides plan a finished character on Ultimate with the 11 quest skill
+# points (app.js QUEST_SKILL_POINTS, grimdawn.fandom.com Masteries)
+QUEST_SKILL_POINTS = 11
+SKILL_POINTS = (DATA["progression"].get("initialSkillPoints") or 0) + QUEST_SKILL_POINTS + sum(
+    DATA["progression"]["skillPointsPerLevel"][:DATA["progression"]["maxLevel"] - 1])
 NODE = {n["skill"]: n for c in TREE.values() for n in c["nodes"] if n.get("name")}
 DOT_HIT = {"Internal Trauma": "Physical", "Burn": "Fire", "Frostburn": "Cold", "Electrocute": "Lightning",
            "Poison": "Acid", "Vitality Decay": "Vitality"}
@@ -1192,6 +1196,7 @@ def route_guide(D, M, ids, r, R, gear):
                    f"{'it' if len(alt['main']) == 1 else 'one'} in for {mains[0]} rather than running both.")
     elif pet_route: say.append("The pets deal the damage; your buttons summon them, debuff the enemy and buff the pack.")
     elif form: say.append(f"**{form}** carries the attacks while it lasts; the other buttons are cast around it.")
+    elif mains: pass                                  # the main attack line above says it all
     elif weapon_route: say.append("No spam skill is picked, so the default weapon attack is the main attack and the "
                                   "weapon pool skills fire from it.")
     elif cand: say.append(f"Nothing here can be pressed constantly: add {an(ML)} {ML} attack from the list below as the main attack.")
@@ -1574,7 +1579,7 @@ def route_guide(D, M, ids, r, R, gear):
     dual = 0
     for x in paths:
         dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
-    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual)
+    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual, bar_attrs({b["t"]: b["lvl"] for b in R["coreBars"]}))
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
     gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
@@ -1708,12 +1713,19 @@ def item_value(r, goal, skill_paths, ids):
     if oa: sc += oa / 25
     return sc, why
 
+SET_BY_ID = {x["id"]: x for x in DATA.get("sets", [])}
+
 def gear_ranks(items, ids, M):
     """{skill path: ranks} the equipped items (and their components / augments) add to the build's skills: +N to a
     skill (augmentSkill, matched by name in the build's masteries) and +N to all of a mastery's skills (augmentMastery).
     The app counts the same (gearRanks in app.js)."""
     out = {}
-    for x in items:
+    count = defaultdict(int)
+    for x in {x["id"]: x for x in items if x.get("set")}.values():
+        count[x["set"]] += 1
+    tiers = [t for sid, n in count.items() for t in [([t for t in SET_BY_ID[sid]["tiers"] if t["n"] <= n] or [None])[-1]]
+             if sid in SET_BY_ID and t]
+    for x in list(items) + [{"skills": t["skills"]} for t in tiers]:
         for g in x.get("skills") or []:
             lv = g.get("level")
             if not isinstance(lv, (int, float)) or lv <= 0: continue
@@ -1731,8 +1743,23 @@ def item_general(r):
     if any(RE_RESIST.match(f) and top(x) > 0 for f, x in r.items()): got["+resistances"] = .5
     return sum(got.values()), list(got)
 
-def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
-    """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take."""
+ATTR_FIELD = {"str": "characterStrength", "dex": "characterDexterity", "int": "characterIntelligence"}
+
+def bar_attrs(bars):
+    """{str/dex/int: flat attribute} the mastery bars give at the given levels ({class id: level})."""
+    out = {k: 0 for k in ATTR_FIELD}
+    for c, lvl in bars.items():
+        for k, f in ATTR_FIELD.items():
+            arr = (TREE.get(c, {}).get("bar") or {}).get("attr", {}).get(f) or []
+            if lvl and arr: out[k] += arr[min(lvl, len(arr)) - 1]
+    return out
+
+def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
+    """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take.
+    UX-17: a requirement is checked against the live attribute (EquipmentCtrl::AreRequirementsMet, Game.dll 0x10215c10),
+    so the mastery bars (`free`) and the flat attributes of the items picked before it count; an item never pays for
+    itself (it attaches only once met). Picking in order gives an equip order the game accepts."""
+    free = free or {k: 0 for k in ATTR_FIELD}
     best = {}
     mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
     want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
@@ -1767,7 +1794,8 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
     for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
     slots = [s for s in DATA["slots"]]
     need, pick, used = {"str": 0, "dex": 0, "int": 0}, {}, set()
-    pts = lambda n: sum(attr_points(v) for v in n.values() if v)
+    bonus = {k: 0 for k in ATTR_FIELD}               # flat attributes of the items picked so far
+    pts = lambda n: sum(attr_points(v - free[k]) for k, v in n.items() if v)
     order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
                                          -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
     # every armour / jewelry slot gets an item (user 2026-12-18): a pick must leave each still-empty one an item whose
@@ -1776,7 +1804,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
     def leaves_room(trial, done):
         for o in slots:
             if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
-            if not any(pts({k: max(trial[k], r[i]) for i, k in enumerate(need)}) <= ATTR_POINTS for r in reqs.get(o["type"], ())):
+            if not any(pts({k: max(trial[k], r[i] - bonus[k]) for i, k in enumerate(need)}) <= ATTR_POINTS for r in reqs.get(o["type"], ())):
                 return False
         return True
     # +N to a skill is worth something only up to the skill's gear cap (ultimate level less full rank), counting the
@@ -1798,7 +1826,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
             if cand and sc <= cand[0]: break           # sorted by score; a later one cannot beat the best so far
             if it["name"] in used: continue
             req = IR.get(p) or {}
-            trial = {k: max(need[k], req.get(k) or 0) for k in need}
+            trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
             if pts(trial) > ATTR_POINTS: continue
             if not leaves_room(trial, set(pick) | {s["id"]}): continue
             if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
@@ -1817,6 +1845,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
         if cand:
             _, it, why, p, trial = cand
             pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
+            for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
             for x, lv in ranks_of(p): got[x] += lv
     comp, aug = {}, {}
     for sid, (it, _) in pick.items():
@@ -1831,7 +1860,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
             if cands:
                 sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
                 out[sid] = (x, why)
-    return pick, comp, aug, {k: attr_points(v) for k, v in need.items() if v}
+    return pick, comp, aug, {k: attr_points(v - free[k]) for k, v in need.items() if attr_points(v - free[k])}
 
 # Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
 # offence counts 1 per kind, defence 0.5.

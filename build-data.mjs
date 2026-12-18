@@ -254,6 +254,45 @@ for (const [recPath, rec] of Object.entries(relicsRaw)) {
   items.push(buildItem(recPath, rec, "relic"));
 }
 
+// item sets (UX-16). The record's per-field arrays are indexed by the count of the set's items worn: the game passes that
+// count to ItemSet::SkillAugmentInstall (Game.dll 0x102bb5a0, called from the item attach path after
+// Character::AddItemToSet / GetNumberOfItemsInSet), which removes the previous tier and installs the new one. A tier =
+// the record read at one count; its lines are the ones new or changed against the tier before (as the game lists them).
+const setsRaw = readJSON(path.join(TABLES, "sets.json"));
+const setStem = (p) => String(p).replace(/^records.*[\/\\]/, "").replace(/\.dbr$/, "");
+const shippedSetIds = new Set(items.map((i) => i.set).filter(Boolean));
+const sets = [];
+for (const [recPath, rec] of Object.entries(setsRaw)) {
+  const id = setStem(recPath);
+  if (!shippedSetIds.has(id)) continue;
+  const members = (rec.setMembers || []).map((m) => slug(m));
+  const atCount = (n) => {                              // the record as the game reads it with n items worn
+    const r = {};
+    for (const [k, v] of Object.entries(rec)) r[k] = Array.isArray(v) ? v[Math.min(n, v.length) - 1] : v;
+    return r;
+  };
+  const tiers = [];
+  let prevKeys = new Set();
+  for (let n = 1; n <= members.length; n++) {
+    const r = atCount(n);
+    const stats = {};
+    for (const f of STAT_FIELDS) if (r[f] != null && typeof r[f] !== "string" && Number(r[f]) !== 0) stats[f] = Number(r[f]);
+    const skills = (rec.skillGrants || []).map((g) => ({ name: g.name, type: g.type,
+      level: Array.isArray(g.level) ? Number(g.level[Math.min(n, g.level.length) - 1]) || 0 : Number(g.level) || 0 }))
+      .filter((g) => g.name && g.level > 0 && (g.type === "augmentSkill" || g.type === "augmentMastery" || g.type === "grantedSkill"));
+    const all = tooltipLines(r, { item: true });
+    const keys = new Set(all.map((l) => JSON.stringify(l)));
+    const lines = all.filter((l) => !prevKeys.has(JSON.stringify(l)));
+    const skillsNew = skills.filter((g) => !(tiers[tiers.length - 1]?.skills || []).some((o) => o.name === g.name && o.level === g.level));
+    prevKeys = keys;
+    tiers.push({ n, stats, skills, lines, newSkills: skillsNew });
+  }
+  sets.push({ id, name: rec.name || id, members, tiers: tiers.filter((t) => t.lines.length || t.newSkills.length) });   // the counts where something new starts
+}
+const setIds = new Set(sets.map((x) => x.id));
+for (const it of items) if (it.set && !setIds.has(it.set)) errors.push(`item ${it.id} names set ${it.set}, which is not in sets.json`);
+console.log(`  sets: ${sets.length} shipped (${sets.filter((x) => x.tiers.some((t) => t.skills.length)).length} with +skills)`);
+
 // components (ItemRelic) and augments (ItemEnchantment) socket into a gear item (CRAFT-1). Each record says which
 // item kinds it fits with a 0/1 flag per kind; the flag names map onto item classes here. Records without a
 // resolved name are never shown in game (tag left unresolved): skipped and counted.
@@ -717,7 +756,7 @@ console.log("─".repeat(52));
 const hard = errors.length + (STRICT ? warnings.length : 0);
 if (hard) { console.error(`BUILD FAILED: ${hard} error(s). data.js left untouched.`); process.exit(1); }
 
-const data = { masteries, items, refItems, components, augments, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
+const data = { masteries, items, refItems, components, augments, sets, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
   progression: {
     maxLevel: progression.maxPlayerLevel, maxDevotionPoints: progression.maxDevotionPoints,
     masteryBarMax: progression.masteryBarMax, tierLevels: progression.skillMasteryTierLevel,

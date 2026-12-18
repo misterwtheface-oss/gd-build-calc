@@ -117,30 +117,16 @@ only (no data/pipeline change):
 - (none — P1 talent + devotion calculators complete; pick the top "Next up" item)
 
 ### Next up (P1)
-- [ ] **UX-16 set bonuses** (PRD row has the data map): ship sets.json, count equipped pieces, add tier +skill ranks to
-      `gearRanks()` and `gear_ranks()`, set stats to totals, show tiers in the item view.
-- [ ] **UX-17 gear attributes in requirement checks**: `attrValue()` uses base + points only; switch to the sheet's final
-      attribute; confirm in game whether an item's own +attribute counts for its own requirement.
-- [ ] **DAT-16 Chaos convert routes** (Evoker `0510`, Runekeeper `0710` in dossier_notes.json): text names two main
-      attacks, build keeps one; rewrite to one main attack or split into two routes, then regenerate.
-- [ ] **Deploy + browser-verify the 2026-09-19 UI polish** (mastery-selector rework, centered home,
-      fixed-size preview, per-mastery backdrops, skill connectors) — currently local-only; look on
-      desktop + phone width, then push to `main`. Easy dials if needed: backdrop `opacity:.32`, connector
-      stroke colors, art `height:58%`.
-- [ ] **Mobile review of the new UI** (still unverified on a real phone): class-selection screen now
-      stacks vertically under `≤900` (centered banner list + on-tap info panel) — confirm it reads well;
-      check skill-node + devotion-star tap-target sizes; touch has no right-click/Shift for rank-DOWN,
-      so add a −/＋ stepper (e.g. in the node detail) for touch.
-- [ ] The ~26 iconless skill-tree modifier nodes (render with a letter fallback now) — resolve via
-      base-skill sibling icon.
-- [ ] Attribute-point allocation (Physique/Cunning/Spirit; `attributePointsPerLevel`=1, +8/pt) —
-      steppers + requirement checks; fold into totals.
-- [ ] Expand Talents totals: %-damage / OA-DA / skill-conditional bonuses (currently flat-only).
+- [x] UX-16 set bonuses, UX-17 gear attributes in requirement checks, DAT-16 Chaos convert routes, UX-18 picker columns,
+      DAT-17 skill point budget: built 2026-12-18 (PRD rows).
+- [x] Done earlier, listed here before the PRD took over (2026-12-18 cleanup): 2026-09-19 UI polish and mobile review
+      (game-UI pass, real-phone pass done), iconless modifier nodes (311/311 iconed), attribute allocation + requirement
+      checks (DAT-1, DAT-10, UX-17), % totals (DAT-1), components / augments (CRAFT-1), sets (UX-16), save / load / share
+      (UX-5, UX-8).
+- [ ] DAT-18 guides pick gear in the top levels (proposed).
+- [ ] DAT-3 synergy links through the synergy-graph skill (proposed, step 2 approved D-011).
 - [ ] Celestial-power NAMES/details on devotion stars (currently a ✦ flag; resolve the proc skill).
-- [ ] Affixes / components / augments on items (`affixes.json`, `components.json`, `augments.json`).
-- [ ] Sets & set bonuses (`sets.json`) — completed-set highlight, fold bonuses into totals.
-- [ ] Attributes & level allocation (Physique/Cunning/Spirit) with requirement checks.
-- [ ] Save / load / share builds (schema-versioned `gdbc.builds` + shareable URL).
+- [ ] Random affixes on items (`affixes.json`): not modelled.
 - [ ] Expand shipped item set beyond Epic + Legendary (config in `build-data.mjs`: `SHIP_RARITY`).
 
 ### Later (P2)
@@ -172,6 +158,7 @@ only (no data/pipeline change):
 - Analytics beacon in `index.html` is ACTIVE (enabled at public release; shared github.io token).
 
 ## Session log
+- 2026-12-18 [gd.app] UX-17 + UX-16 + DAT-16 + UX-18 + DAT-17. What changed and why: user flagged that gear thought unreachable may be reachable through other items' attributes (stat sticks). Game code (AreRequirementsMet @ 0x10215c10, AttributesHaveChanged @ 0x102162f0) checks the live attribute, so requirements now count gear, set bonuses, mastery bars, skills and devotions (the last three were also missing), never an item's own bonus (D-013); worn gear that falls short is Inactive. Sets: shipped per tier from sets.json (ItemSet::SkillAugmentInstall @ 0x102bb5a0 indexes by worn count), counted in totals and skill ranks, shown on every set item's card in the game's set colours (ItemSet* roles via build_ui.py). Picker: sortable columns, level range opens on L-6..L. Skill points: table read one level early (238) fixed to 237 (level-up FUN_1021a110 reads newLevel-2) + quest points per difficulty (wiki, user) = 248. Guides: bars + earlier picks pay requirements, attribute points for gear fell 98.1 -> 93.4 on average and loadouts moved to level-94 legendaries; Chaos convert routes one main attack; hotbar no longer adds a no-main-attack sentence after a main attack. Kit: pe_dis.py reads 32-bit PE. Open after this session: DAT-18.
 - 2026-12-18 [gd.app] UX-14 revised: build first, gear second. What changed and why: user chose maxing skills with points and taking gear ranks as a bonus past full rank, with gear picked after the skill allocation and skill ranks only one factor in item choice. Point savings removed (Commando Physical core back to 137); item scoring ignores ranks past a skill's gear cap; the guide shows ranks that count and how many go unused. Open after this session: nothing.
 - 2026-12-18 [gd.app] UX-15 item requirements + armour class. What changed and why: user pointed out attributes are prerequisites, not spent (the guide loadout already models them as thresholds: the highest requirement per attribute sets the points; the belt gaps came from routes deep in Cunning and Spirit with ~1 point left for Physique), and asked for requirements and armour classes in the picker and item view. Level requirement now reads levelRequirement. Open after this session: requirement checks ignore +attribute gear.
 - 2026-12-18 [gd.app] DAT-15 + UX-14 whole, single-minded guide builds with gear skill ranks. What changed and why: user asked that every guide build fill every gear slot, not carry competing main attacks it only means to use one of, and count gear +skill ranks in the point sum and on the nodes. `combo_dossiers.py`: relics.json loaded (relic slot was always empty), filler items by build-wide stats, an attribute look-ahead so late slots (belts) still fit; `one_each()` keeps one main attack and one Exclusive (route text alternatives were being picked); the loadout is planned before the point fill and `gear_ranks()` lowers full-rank cost. `app.js`: `gearRanks()` / `effRank()` feed tree badges, Skills list, tooltips, totals, the points line and Preview build. Open after this session: set bonuses with +skills are not counted (no set data in the app); the +skill rules (needs a point, no mastery bar) are the game's known behaviour, the applying code in Game.dll is not traced.
