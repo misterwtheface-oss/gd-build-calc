@@ -48,6 +48,9 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   assessment plus what the build takes, what to add and what to avoid, from the route's own skills, its named lanes
   and the loadouts its skills accept (`loadouts()`: a Shield / Offhand flag = any one-hander with it). Stored as
   `plans[i].guide` in `dossiers.js` (the app's "Open build guide") and as `## Build guides` in each markdown dossier.
+- **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
+  skills against its gear loadout and lists switched-off skills and weapon clashes (exit 1 on any); run it after
+  editing `dossier_notes.json` routes or the gear planner.
 
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 
