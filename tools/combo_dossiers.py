@@ -1003,18 +1003,27 @@ def route_guide(D, M, ids, r, R, gear):
         if caster: return f"only works with {wtext_keys(wk)}, which a caster does not need"
         return None
 
-    def gains(s):
-        """What a skill adds to this build's lanes, in words (empty = nothing for them)."""
+    W_L = {l: len(goal_l) - i for i, l in enumerate(goal_l)}   # lane weight: the main lane counts most
+
+    def judge(s):
+        """(score, words): what a skill adds to this build's lanes, weighted by lane (empty words = nothing)."""
         dto = dot_only_amps(s)
         b = {l for l in amps_of(s) & goal if l not in dto or dto[l] in R["types"]}
         d = lanes_of(s) & goal
+        rrl = {l for t, *_ in s["rr"] for l in rr_lanes(t) & goal}
         rr = sorted({t for t, *_ in s["rr"] if rr_lanes(t) & goal})
-        out = []
-        if d: out.append("deals " + _and(sorted(d)))
-        if b and not pet_route: out.append("boosts " + _and(sorted(b)))
-        if rr: out.append("lowers " + _and(rr) + " resistance")
-        if pet_route and s.get("petb"): out.append("buffs every pet")
-        return out
+        cv = [(fr, to, pc) for fr, to, pc in s["conv"] if s["role"] in GLOBAL_ROLES and LANE.get(to) in goal
+              and LANE.get(fr) not in goal and (LANE.get(fr) in RL or (fr == "Physical" and weapon_route))]
+        out, sc = [], 0
+        lw = lambda ls: sum(W_L[l] for l in ls)
+        if d: out.append("deals " + _and(sorted(d, key=goal_l.index))); sc += lw(d)
+        if b and not pet_route: out.append("boosts " + _and(sorted(b, key=goal_l.index))); sc += 2 * lw(b)
+        if rr: out.append("lowers " + _and(rr) + " resistance"); sc += 3 * lw(rrl)
+        if cv: out.append(_and([f"converts {pc:g}% {fr} to {to}" for fr, to, pc in cv])); sc += lw({LANE[t] for _, t, _ in cv})
+        if pet_route and s.get("petb"): out.append("buffs every pet"); sc += 3 * len(goal_l)
+        return sc, out
+
+    gains = lambda s: judge(s)[1]
 
     def sec(k, t, say, take=(), add=(), skip=(), cap=8):
         return {"k": k, "t": t, "say": " ".join(x for x in say if x), "take": list(take), "add": list(add)[:cap],
@@ -1128,18 +1137,20 @@ def route_guide(D, M, ids, r, R, gear):
         if why and (g or s["exclusive"]):
             skip.append(it(s["name"], on + why))
         elif g and not why:
-            add.append(it(s["name"], on + ", ".join(g) + (" (Exclusive)" if s["exclusive"] else "")
-                          + ("; take " + p["name"] + " too" if on and p["path"] not in P else "")))
-    if not excl:
-        ex = [x for x in add if x["why"].endswith("(Exclusive)")]
-        for x in ex[1:]:
-            add.remove(x); skip.append(it(x["n"], f"only one Exclusive can run; {ex[0]['n']} fits better"))
-    add.sort(key=lambda x: ("resistance" not in x["why"], (ML or "") not in x["why"]))
+            add.append(dict(it(s["name"], on + ", ".join(g) + (" (Exclusive)" if s["exclusive"] else "")
+                               + ("; take " + p["name"] + " too" if on and p["path"] not in P else "")),
+                            _s=judge(s)[0], _x=s["exclusive"], _g=_and(g)))
+    add.sort(key=lambda x: -x["_s"])                     # weighted by lane: the main lane's boosts and RR first
+    ex = [x for x in add if x["_x"]]
+    rec_excl = ex[0]["n"] if ex and not excl else None
+    for x in ex[1:]:                                     # only one Exclusive: the best-scoring one stays
+        add.remove(x); skip.append(it(x["n"], f"only one Exclusive can run; {ex[0]['n']} fits better ({ex[0]['_g']})"))
+    add = [{k: v for k, v in x.items() if not k.startswith("_")} for x in add]
     say.append((f"It takes {len(take)} always-on skill{'s' if len(take) != 1 else ''}" if take else "It takes no always-on skill")
                + (f", with **{excl}** as its Exclusive." if excl else "."))
     if not excl:
-        ex = [x["n"] for x in add if x["why"].endswith("(Exclusive)")]
-        say.append(f"It names no Exclusive; **{ex[0]}** suits it best." if ex else "No Exclusive in these trees helps its lanes.")
+        say.append(f"It names no Exclusive; **{rec_excl}** suits it best: it {ex[0]['_g']}." if rec_excl
+                   else "No Exclusive in these trees helps its lanes.")
     if add: say.append("Spare points go to the additions below, which feed its lanes without a button.")
     if caster and any("WPS" == s["role"] for _, s in allsk):
         say.append("As a caster it gets nothing from weapon pool skills.")
@@ -1193,6 +1204,8 @@ def route_guide(D, M, ids, r, R, gear):
                 take.append(it(s["name"], why)); continue
             if not (s["role"] in GLOBAL_ROLES or (p and p["path"] in P)):
                 continue                                  # converts a skill the build does not use
+            if s["exclusive"] and s["name"] != rec_excl:
+                continue                                  # an Exclusive the build will not run (see Always-on)
             if tol in goal and frl not in goal and (frl in RL or s["role"] in GLOBAL_ROLES):
                 add.append(it(s["name"], why + f": moves damage into {tol}"))
             elif frl in goal and tol not in goal:
