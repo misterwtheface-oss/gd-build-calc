@@ -136,6 +136,7 @@ def analyse(path):
     recs = chain(path)
     hit, dot, pct, dpct, rr, deb, conv, weap = set(), set(), set(), set(), [], [], [], set()
     debv = {}
+    rrdur, pctv = {}, {}                               # seconds each resistance reduction lasts; +% per damage type
     weapon_pct = 0
     cd = mana = dur = 0
     petb = False                                       # a petBonusName: the skill also buffs every pet
@@ -149,6 +150,8 @@ def analyse(path):
                 h, d = DT[tok]
                 if kind == "Modifier":                # +% X raises X and its DoT; +% Burn only the Burn
                     (dpct if slow and d and d != h else pct).add(d if slow and d else h)
+                    k_ = d if slow and d else h
+                    pctv[k_] = max(pctv.get(k_, 0), top(v))
                 elif slow:
                     dot.add(d or h)
                 else:
@@ -159,10 +162,13 @@ def analyse(path):
                 t = m.group(1).replace("Total", "All").replace("Life", "Vitality").replace("Poison", "Acid")
                 kind = "flat" if m.group(2) == "Absolute" else "%"
                 rr.append((t, kind, top(v), p))
+                rrdur[t] = max(rrdur.get(t, 0), top(r.get(f.replace("Min", "DurationMin"))))
                 continue
             m = DEF_RES.match(f)
             if m and is_debuf and top(v) < 0:          # a debuff that lowers the enemy's resistance
                 rr.append((CONV_NAME[m.group(1)].replace("Acid", "Acid"), "flat (debuff)", -top(v), p))
+                t_ = CONV_NAME[m.group(1)]
+                rrdur[t_] = max(rrdur.get(t_, 0), top(r.get("skillActiveDuration")))
         for f, lbl in DEBUFFS:
             if top(r.get(f)):
                 deb.append(lbl)
@@ -183,7 +189,7 @@ def analyse(path):
         dur = dur or top(r.get("skillActiveDuration"))
     rr = sorted({(t, k, v, p) for t, k, v, p in rr}, key=lambda x: (x[0], x[1]))
     return dict(hit=hit, dot=dot, pct=pct, dpct=dpct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
-                weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb, hands=hands)
+                rrdur=rrdur, pctv=pctv, weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb, hands=hands)
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
 PETS = jload(os.path.join(EXT, "data", "tables", "pets.json"))
@@ -249,6 +255,9 @@ def mastery_skills(cid):
                                needs=n.get("requiresAll") or n.get("requiresAny") or ([n["requires"]] if n.get("requires") else []),
                                needsAll=bool(n.get("requiresAll")) or not n.get("requiresAny"),
                                exclusive=bool(n.get("exclusive")), x=n["x"], y=n["y"],
+                               # DAT-19: a form with its own hotbar set (activeSkillSet: Wereraven, Werewolf) "cannot use
+                               # default weapon attacks or weapon pool skills" (record text; PlayerHotSlotCtrl::SetActiveSkillSet)
+                               formLock=role == "transform" and bool(r.get("activeSkillSet")),
                                pet=None, **a)
     # unresolved children: a pet modifier belongs to the summon whose pet carries its petSkillName (pets.json
     # abilities -> summonedBy); any other modifier sits on its base's row (nearest base to the left).
@@ -754,6 +763,25 @@ def one_each(M, picked, core):
         del picked[p]
     return alts
 
+WEAPON_ATTACK_ROLES = ("default attack", "WPS")   # what a were-form cannot use (DAT-19)
+
+def form_clash(picked, core):
+    """DAT-19: a were-form and a default-attack replacer / weapon pool skill cannot work together (the form swaps in its
+    own hotbar set and its record says it "cannot use default weapon attacks or weapon pool skills"). Keep the side the
+    core names first (the weapon side on a tie), drop the other with its modifiers. In place; returns the dropped names."""
+    forms = [p for p in picked if picked[p][1].get("formLock")]
+    weap = [p for p in picked if picked[p][1]["role"] in WEAPON_ATTACK_ROLES and picked[p][1]["parent"] not in picked]
+    if not forms or not weap: return []
+    first = lambda ps: min(list(core).index(picked[p][1]["name"]) if picked[p][1]["name"] in core else 99 for p in ps)
+    drop = set(forms if first(weap) <= first(forms) else weap)
+    grew = True
+    while grew:
+        more = {p for p in picked if picked[p][1]["parent"] in drop} - drop
+        grew = bool(more); drop |= more
+    names = [picked[p][1]["name"] for p in picked if p in drop]
+    for p in drop: del picked[p]
+    return names
+
 LEAVE_OUT = re.compile(r"^(Leave out|Skip)\b|\bLeave \*\*.+?\*\* off\b|\bskip it\b|\bpoorly\b")
 
 def route_plan(M, ids, r):
@@ -769,7 +797,9 @@ def route_plan(M, ids, r):
             c, s = by_name[n]
             picked.setdefault(s["path"], (c, s))
     pre_needs(M, picked)
+    form_out = form_clash(picked, r.get("core", []))
     alts = one_each(M, picked, r.get("core", []))
+    alts["form"] = form_out
     bars = {c: 1 for c in ids}                       # picking a mastery puts it at level 1
     for c, s in picked.values():
         bars[c] = max(bars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
@@ -1078,7 +1108,15 @@ def route_guide(D, M, ids, r, R, gear):
     gear_no = "a two-hander takes the off-hand slot a caster uses" if caster else "this build's weapon rules it out"
     excl = next((s["name"] for _, s in picked.values() if s["exclusive"]), None)
 
+    # DAT-19: a were-form and weapon attacks rule each other out
+    form_rec = next((s for _, s in picked.values() if s.get("formLock")), None)
+    weap_side = [s["name"] for _, s in picked.values() if s["role"] in WEAPON_ATTACK_ROLES and s["parent"] not in P]
+
     def lock(s):
+        if form_rec and s["role"] in WEAPON_ATTACK_ROLES:
+            return f"{form_rec['name']} form cannot use default weapon attacks or weapon pool skills"
+        if s.get("formLock") and weap_side:
+            return f"its form cannot use default weapon attacks or weapon pool skills, and this build runs {_and(weap_side[:2])}"
         wk = loadouts(s["weap"])
         if not wk: return None
         if W is not None and not (wk & W): return f"needs {wtext_keys(wk)}, which this build's weapon rules out"
@@ -1114,6 +1152,161 @@ def route_guide(D, M, ids, r, R, gear):
 
     gains = lambda s: judge(s)[1]
 
+    # UX-19 / DAT-20: a picked base skill and its picked modifiers are one unit; every unit the build takes carries a
+    # rationale (role, what it adds with values, what its modifier changes, how it works with the other picks, cast order
+    # and uptime, what it was chosen over), all from the records
+    kids_of = lambda c, s: [M[c][k] for k in s["children"] if k in P]
+    fam_cd = lambda s, kids: max(0, round((s["cd"] or 0) + sum(top(rec(k["path"]).get("skillCooldownTime")) for k in kids), 2))
+    B = lambda n: f"**{n}**"
+    UN = lambda s, kids: B(s["name"]) + (" with " + _and([B(k["name"]) for k in kids]) if kids else "")
+
+    def unit_kind(c, s, kids):
+        if s["role"] in ("attack", "default attack"):
+            if s["role"] == "default attack" or is_main(fam_cd(s, kids), s["dur"]): return "main attack"
+            return "cooldown attack" if lanes_from(fam_types([s] + kids)) else "cooldown active"
+        return {"toggle": "aura", "WPS": "weapon pool skill"}.get(s["role"], s["role"])
+
+    def rr_facts(fam):
+        """[(type, value, kind, seconds, source)] of the resistance reduction a family applies to this build's lanes."""
+        return [(t, v, k, (x.get("rrdur") or {}).get(t) or x["dur"] or 0, x["name"])
+                for x in fam for t, k, v, _ in x["rr"] if rr_lanes(t) & goal]
+
+    def effects(fam, with_deal=True):
+        """What a family does for this build, with values: deals, +%, resistance reduction, soft debuffs, conversions."""
+        out, d = [], set()
+        for x in fam:
+            if not x.get("buff"): d |= lanes_of(x) & goal
+        if with_deal and d: out.append(_and(sorted(d, key=goal_l.index)) + " damage")
+        pv = defaultdict(float)
+        for x in fam:
+            for t, v in (x.get("pctv") or {}).items():
+                if (LANE.get(t) in goal or (t == "Elemental" and goal & FCL)) and not pet_route: pv[t] += v
+        if pv: out.append(_and([f"+{v:g}% {t}" for t, v in pv.items()]))
+        for t, v, k, du, _ in rr_facts(fam):
+            out.append(f"-{v:g}{'%' if k == '%' else ''} {t} resistance" + (f" for {du:g}s" if du else ""))
+        for x in fam:
+            for dname in x["deb"]:
+                if dname in SOFT: out.append(f"{dname} {x['debv'].get(dname, 0):g}{DEB_UNIT.get(dname, '')}")
+            for fr, to, pc in x["conv"]:
+                if LANE.get(to) in goal or LANE.get(fr) in goal: out.append(f"converts {pc:g}% {fr} to {to}")
+        return uniq(out)
+
+    RRU = []                                              # units that lower this build's resistance: cast order
+    for c, s in picked.values():
+        if child(c, s) and par(c, s)["path"] in P: continue
+        f_ = rr_facts([s] + kids_of(c, s))
+        if f_ and s["role"] in HOTBAR | {"proc"}:
+            RRU.append((max(du for *_, du, _ in f_), s["name"], fam_cd(s, kids_of(c, s)), sorted({t for t, *_ in f_}),
+                        max(f_, key=lambda x: x[3])[4]))
+    RRU.sort(key=lambda x: -x[0])
+
+    SUPPORT = ("cooldown active", "debuff", "timed buff")
+    sup_rank = {}
+    for c in ids:
+        us = [(judge(s, *kids_of(c, s))[0] + general(s, *kids_of(c, s))[0], s["name"]) for cc, s in picked.values()
+              if cc == c and not child(cc, s) and unit_kind(c, s, kids_of(c, s)) in SUPPORT]
+        for i, (_, n) in enumerate(sorted(us, key=lambda x: -x[0])): sup_rank[n] = i
+
+    def rationale(c, s, alts=()):
+        """The blurb for one unit the build takes: sentences, **bold** names."""
+        kids = kids_of(c, s); fam = [s] + kids
+        kind, cd, Mn = unit_kind(c, s, kids), fam_cd(s, kids), mname(c)
+        ef = effects([s])                                  # the base alone; each modifier is told below
+        out = []
+        if kind == "main attack":
+            out.append(f"{UN(s, kids)} is the main attack, pressed constantly"
+                       + (" in place of the default weapon attack" if s["role"] == "default attack" else "")
+                       + (f"; it hits with {s['weapon_pct']:g}% of weapon damage" if s["weapon_pct"] else "")
+                       + (f" and brings {_and(ef)}" if ef else "") + ".")
+        elif kind == "cooldown attack":
+            out.append(f"{UN(s, kids)} is a {cd:g}s cooldown attack from {Mn} that adds burst between main-attack presses"
+                       + (f": {_and(ef)}" if ef else "") + ".")
+        elif kind in SUPPORT:
+            rk = sup_rank.get(s["name"], 0)
+            out.append(f"{UN(s, kids)} is {'the primary' if rk == 0 else 'a second' if rk == 1 else 'a further'} support skill "
+                       f"from {Mn}" + (f": {_and(ef)}" if ef else f": {_and(general(s)[1]) or 'utility'}") + ".")
+        else:
+            word = {"passive": "an always-on passive", "aura": "a toggled aura (on all the time once switched on)",
+                    "proc": "a proc that fires on its own", "weapon pool skill": "a weapon pool skill that fires from your "
+                    "weapon attacks", "transform": "a transformation", "summon": "a summon"}.get(kind, an(kind) + " " + kind)
+            g = general(s)[1] if not ef else []
+            word = word.replace(" (", f" from {Mn} (", 1) if " (" in word else f"{word} from {Mn}"
+            out.append(f"{UN(s, kids)} is {word}" + (f": {_and(ef)}" if ef else f": {_and(g)}" if g else "")
+                       + (". It is the build's Exclusive" if s["exclusive"] else "") + ".")
+        for k in kids:                                    # what the modifier changes
+            kef = effects([k], with_deal=True) or general(k)[1]
+            if judge(s)[0] <= 0 < judge(k)[0] and kef:
+                out.append(f"On its own {B(s['name'])} does little for {_and(goal_l)}; {B(k['name'])} is what earns it the "
+                           f"slot ({_and(kef)}).")
+            elif kef:
+                out.append(f"{B(k['name'])} adds {_and(kef)}.")
+        out += rr_note(s, kind, cd)
+        dr = drains(M[c], s)                               # the modifier it takes instead of one that drains its lane
+        for l in goal_l:
+            for n in dr.get(l, []):
+                if n not in [k["name"] for k in kids]:
+                    out.append(f"Leave {B(n)} off: it would convert its {l} away from the lanes this build boosts.")
+        out += list(alts)
+        return " ".join(out)
+
+    def rr_note(s, kind, cd):
+        """Resistance-reduction teamwork for one unit: how it combines with the others, cast order, uptime."""
+        out = []
+        mine = next((u for u in RRU if u[1] == s["name"]), None)
+        if mine and len(RRU) > 1:                          # cast order by duration, with the other reductions
+            i = RRU.index(mine)
+            L = next((l for l in goal_l if any(l in rr_lanes(t) for t in mine[3])), None)
+            mates = [u for u in RRU if u is not mine and L and any(L in rr_lanes(t) for t in u[3])]
+            if mates: out.append(rr_stack(L, [mine[1]] + [u[1] for u in mates]))
+            if i == 0 and mine[0] > RRU[1][0]:
+                out.append(f"Activate it first: its {mine[0]:g}s lasts longer than {B(RRU[1][4])}'s {RRU[1][0]:g}s, so opening "
+                           "with it keeps both up through the burst.")
+            elif i > 0 and RRU[i - 1][0] > mine[0]:
+                out.append(f"Activate it after {B(RRU[i - 1][4])}: its {mine[0]:g}s is shorter than that one's {RRU[i - 1][0]:g}s, "
+                           "so it lands inside the longer debuff's window.")
+        if mine and mine[0] and cd:
+            out.append(f"At {mine[0]:g}s on a {cd:g}s cooldown it stays up all the time." if mine[0] >= cd else
+                       f"It lasts {mine[0]:g}s on a {cd:g}s cooldown, up about {round(100 * mine[0] / cd)}% of the time, "
+                       "so time it with the burst.")
+        elif kind in ("debuff", "timed buff") and s["dur"] and cd and not mine:
+            out.append(f"At {s['dur']:g}s on a {cd:g}s cooldown it stays up all the time." if s["dur"] >= cd else
+                       f"It lasts {s['dur']:g}s on a {cd:g}s cooldown, up about {round(100 * s['dur'] / cd)}% of the time.")
+        return out
+
+    def rr_stack(L, names):
+        """How the named units' reductions to lane L combine (Game.dll, traced 2026-12-18): a debuff that lowers the enemy's
+        resistance stat sums with the rest (MergeDefense @0x100d96f0); offensive flat and % reductions keep one value per
+        kind, the highest (DurationDamageManager::AddFixedDamage @0x10209f50, max per tick), Total merged with Elemental
+        (Fire / Cold / Lightning) or Physical by max; the % comes off first (CombatAttributeAbsDefense::Process @0x100d9530)."""
+        fs = [(x["name"], k, v) for c, s in picked.values() if s["name"] in names
+              for x in [s] + kids_of(c, s) for t, k, v, _ in x["rr"] if L in rr_lanes(t)]
+        deb = [(n, v) for n, k, v in fs if k == "flat (debuff)"]
+        flat = sorted([(n, v) for n, k, v in fs if k == "flat"], key=lambda x: -x[1])
+        pct = sorted([(n, v) for n, k, v in fs if k == "%"], key=lambda x: -x[1])
+        tot = sum(v for _, v in deb) + (flat[0][1] if flat else 0)
+        adds = [f"-{v:g} from {B(n)} (a debuff on the enemy's resistance)" for n, v in deb] + (
+            [f"-{flat[0][1]:g} from {B(flat[0][0])} (a flat reduction)"] if flat else [])
+        out = []
+        if len(adds) > 1:
+            out.append(f"on {L} resistance the reductions are of different kinds, so they add: {_and(adds)} make -{tot:g} "
+                       "while both are up")
+        if len(flat) > 1:
+            out.append(f"{_and([B(n) for n, _ in flat])} are both flat reductions, and the game keeps only the highest of one "
+                       f"kind, so {B(flat[1][0])} adds nothing while {B(flat[0][0])} is up")
+        if len(pct) > 1:
+            out.append(f"{_and([B(n) for n, _ in pct])} are both % reductions; only the highest applies")
+        if pct:
+            out.append(f"the {pct[0][1]:g}% from {B(pct[0][0])} comes off first, as a share of the enemy's {L} resistance")
+        t = "; ".join(out)
+        return (t[0].upper() + t[1:] + ".") if t else ""
+
+    def unit_item(c, s, why, alts=(), g=None):
+        x = it(s["name"], why, g)
+        kids = kids_of(c, s)
+        if kids: x["m"] = [k["name"] for k in kids]
+        x["r"] = rationale(c, s, alts)
+        return x
+
     def sec(k, t, say, take=(), add=(), skip=(), cap=8):
         return {"k": k, "t": t, "say": " ".join(x for x in say if x), "take": list(take), "add": list(add)[:cap],
                 "skip": list(skip)[:cap]}
@@ -1130,7 +1323,9 @@ def route_guide(D, M, ids, r, R, gear):
         ls = lanes_from(fam_types(fam)) | (set((s.get("pet") or {}).get("lanes", [])) if s["role"] == "summon" else set())
         if ls:
             on = sorted(ls & goal)
-            take.append(it(s["name"], ("deals " + _and(on)) if on else "side damage: " + _and(sorted(ls))))
+            x = it(s["name"], ("deals " + _and(on)) if on else "side damage: " + _and(sorted(ls)))
+            if fam[1:]: x["m"] = [k["name"] for k in fam[1:]]
+            take.append(x)
     off = sorted(RL - goal) if not pet_route else []
     miss = [l for l in goal_l if l not in RL and not pet_route]
     say.append(f"This build stacks **{_and(goal_l)}**" + (f", led by {ML}." if len(goal_l) > 1 else "."))
@@ -1147,19 +1342,22 @@ def route_guide(D, M, ids, r, R, gear):
     # 2. hotbar
     take, add, skip, mains, say = [], [], [], [], []
     hb = [(c, s) for c, s in picked.values() if s["role"] in HOTBAR and not child(c, s)]
+    alt = R["_alts"]
     for c, s in hb:
-        kids = [M[c][k] for k in s["children"] if k in P]
-        cd = max(0, round((s["cd"] or 0) + sum(top(rec(k["path"]).get("skillCooldownTime")) for k in kids), 2))
-        if s["role"] in ("attack", "default attack"):
-            main = s["role"] == "default attack" or is_main(cd, s["dur"])
-            kind = "main attack" if main else "cooldown attack"
-            if main: mains.append(s["name"])
-        else:
-            kind = {"debuff": "debuff", "timed buff": "timed buff", "summon": "summon", "transform": "transform"}[s["role"]]
+        kids = kids_of(c, s)
+        cd = fam_cd(s, kids)
+        kind = unit_kind(c, s, kids)
+        if kind == "main attack": mains.append(s["name"])
         rr = sorted({t for x in [s] + kids for t, *_ in x["rr"] if rr_lanes(t) & goal})
-        why = [kind] + ([f"{cd:g}s cooldown"] if cd else []) + ([f"with {_and([k['name'] for k in kids])}"] if kids else []) \
-              + ([f"lowers {_and(rr)} resistance"] if rr else [])
-        take.append(it(s["name"], ", ".join(why)))
+        why = [kind] + ([f"{cd:g}s cooldown"] if cd else []) + ([f"lowers {_and(rr)} resistance"] if rr else [])
+        alts = []
+        if kind == "main attack" and alt["main"] and len(mains) == 1:
+            alts.append(f"It is chosen over {_and([B(n) for n in alt['main']])}, which the route also names: only one main "
+                        f"attack runs, and the core lists {B(s['name'])} first.")
+        if s["role"] in WEAPON_ATTACK_ROLES and alt.get("form"):
+            alts.append(f"{B(alt['form'][0])} is left out: a were-form cannot use default weapon attacks or weapon pool "
+                        "skills, and this build is built on them.")
+        take.append(unit_item(c, s, ", ".join(why), alts))
         dr = drains(M[c], s)
         for k in (M[c][x] for x in s["children"] if x not in P):
             gone = [l for l in goal if k["name"] in dr.get(l, [])]
@@ -1181,6 +1379,10 @@ def route_guide(D, M, ids, r, R, gear):
         if rr:
             via = [x["name"] for x in fam[1:] if any(rr_lanes(t) & goal for t, *_ in x["rr"])]
             add.insert(0, it(s["name"], f"lowers {_and(rr)} resistance" + (f" (with {_and(via)})" if via else "")))
+    for c, s in allsk:                                    # DAT-19: a were-form against weapon attacks, either way round
+        if s["path"] in P or child(c, s): continue
+        if (s.get("formLock") and weap_side) or (form_rec and s["role"] in WEAPON_ATTACK_ROLES and (judge(s)[0] > 0)):
+            skip.insert(0, it(s["name"], lock(s)))
     cand = 0
     if not mains and not weapon_route and not pet_route and not form:
         for c, s in allsk:
@@ -1190,7 +1392,6 @@ def route_guide(D, M, ids, r, R, gear):
                 cand += 1
                 add.insert(0, it(s["name"], f"{an(ML)} {ML} attack you can press constantly"))
     if mains: say.append(f"Main attack: {_and(mains)}; the rest of the bar is cast on cooldown.")
-    alt = R["_alts"]
     if alt["main"] and mains:
         say.append(f"The route also names {_and(['**' + n + '**' for n in alt['main']])} as a main attack: swap "
                    f"{'it' if len(alt['main']) == 1 else 'one'} in for {mains[0]} rather than running both.")
@@ -1221,7 +1422,11 @@ def route_guide(D, M, ids, r, R, gear):
         on = f"on {p['name']}: " if p and (on_always or s["role"] == "proc") else ""
         g = gains(s)
         if s["path"] in P:
-            take.append(it(s["name"], on + (", ".join(g) or s["role"]) + (" (Exclusive)" if s["exclusive"] else "")))
+            if on_always and p["path"] in P: continue    # UX-19: rides in its base skill's entry
+            kids = kids_of(c, s)
+            g = judge(s, *kids)[1] or general(s, *kids)[1]
+            take.append(dict(unit_item(c, s, on + (", ".join(g) or s["role"]) + (" (Exclusive)" if s["exclusive"] else "")),
+                             _c=c, _s=s))
             continue
         why = lock(s)
         if not why and s["role"] == "WPS" and not weapon_route:
@@ -1240,6 +1445,15 @@ def route_guide(D, M, ids, r, R, gear):
     for x in ex[1:]:                                     # only one Exclusive: the best-scoring one stays
         add.remove(x); skip.append(it(x["n"], f"only one Exclusive can run; {ex[0]['n']} fits better ({ex[0]['_g']})"))
     add = [{k: v for k, v in x.items() if not k.startswith("_")} for x in add]
+    for x in take:                                       # DAT-20: the Exclusive, against the ones it was chosen over
+        if x["_s"]["exclusive"]:
+            oth = [(judge(o)[0], o["name"], judge(o)[1]) for _, o in allsk if o["exclusive"] and o["path"] not in P and not lock(o)]
+            oth.sort(key=lambda o: -o[0])
+            if oth:
+                x["r"] += (f" It is chosen as the Exclusive over " + _and([f"{B(n)} ({_and(w) if w else 'nothing for ' + _and(goal_l)})"
+                                                                     for _, n, w in oth[:3]])
+                           + ": only one Exclusive can run, and this one feeds the build's lanes most.")
+    take = [{k: v for k, v in x.items() if not k.startswith("_")} for x in take]
     say.append((f"It takes {len(take)} always-on skill{'s' if len(take) != 1 else ''}" if take else "It takes no always-on skill")
                + (f", with **{excl}** as its Exclusive." if excl else "."))
     if not excl:
@@ -1261,17 +1475,34 @@ def route_guide(D, M, ids, r, R, gear):
             pair_rr.add(t)
             val = f"-{v:g}{'%' if k == '%' else ''} {t} resistance"
             if s["path"] in P and owner["path"] in P:
-                rr_types[t].append(s["name"]); take.append(it(s["name"], val + via))
+                rr_types[t].append(s["name"]); take.append(dict(it(s["name"], val), _o=owner))
             elif (s["name"], t) not in seen and not lock(owner) and not (owner["role"] == "WPS" and not weapon_route):
                 add.append(it(s["name"], val + via))
             seen.add((s["name"], t))
         if s["path"] in P and owner["path"] in P:
             for d in s["deb"]:
-                if d in SOFT: take.append(it(s["name"], f"{d} {s['debv'].get(d, 0):g}{DEB_UNIT.get(d, '')}" + via))
+                if d in SOFT: take.append(dict(it(s["name"], f"{d} {s['debv'].get(d, 0):g}{DEB_UNIT.get(d, '')}"), _o=owner))
         if pet_route and s["path"] in P and s.get("pet"):
             for t, *_ in s["pet"]["rr"]:
                 if rr_lanes(t) & goal and t not in rr_types:
                     rr_types[t].append(s["name"]); take.append(it(s["name"], f"its pets lower {t} resistance"))
+    units_d = {}                                          # UX-19: one entry per base skill, its modifiers named with it
+    for x in take:
+        o = x.get("_o")
+        if not o: units_d[x["n"] + "|" + x["why"]] = x; continue
+        u = units_d.setdefault(o["name"], {"n": o["name"], "why": [], "m": [], "_o": o})
+        if x["n"] != o["name"] and x["n"] not in u["m"]: u["m"].append(x["n"])
+        u["why"].append(x["why"] + (f" ({x['n']})" if x["n"] != o["name"] else ""))
+    take = []
+    for u in units_d.values():
+        o = u.pop("_o", None)
+        if o is not None:
+            u["why"] = "; ".join(u["why"])
+            if not u["m"]: del u["m"]
+            ks = [k for k in (kids_of(cc, o) for cc in ids if o["path"] in M[cc]) for k in k]
+            note = rr_note(o, unit_kind(next(cc for cc in ids if o["path"] in M[cc]), o, ks), fam_cd(o, ks))
+            if note: u["r"] = " ".join(note)
+        take.append(u)
     has = sorted(rr_types)
     covers = lambda l: any(l in rr_lanes(t) for t in rr_types)
     if has: say.append(f"The build lowers {_and(has)} resistance, which raises every hit and tick of that type.")
@@ -1282,8 +1513,9 @@ def route_guide(D, M, ids, r, R, gear):
             "; the additions below do, and they are worth the points." if offer else
             "; neither tree can, so it comes from gear and devotions (below)." if len(ids) > 1 else
             "; the tree cannot, so it comes from gear and devotions (below)."))
-    if any(len(v) > 1 for v in rr_types.values()):
-        say.append("Two reductions of the same type are taken; whether they add up is not yet traced in the game code.")
+    if len(RRU) > 1:
+        say.append("In the game a debuff on the enemy's resistance adds to a flat or % reduction, but two reductions of the "
+                   "same kind do not add: only the highest counts. Activate the longest-lasting one first.")
     secs.append(sec("debuffs", "Enemy debuffs", say, take, add))
 
     # 5. conversions
@@ -1369,7 +1601,9 @@ def route_guide(D, M, ids, r, R, gear):
         say.append("No skill here locks the weapon type, but it attacks with its weapon: pick the weapon for "
                    "damage first.")
     if bits.get("weapon"): say.append(bits["weapon"])
+    skill_recs = {q for x in P for q, _ in chain(x)}
     for n, lbl in (gear or {}).get("plus_names") or []:
+        if not name_ok(n, skill_recs): continue           # DAT-18: max-level gear only
         if hands_ok(item_kind(n), GW):
             if sum(1 for x in add if x.get("g") == "skills") < 5: add.append(it(n, lbl, "skills"))
         else:
@@ -1377,7 +1611,7 @@ def route_guide(D, M, ids, r, R, gear):
     for t, items in (gear or {}).get("rr_items", {}).items():
         gl = {"Elemental (F/C/L)": FCL, "Total": set(LANES)}.get(t, {t})
         if gl & goal:
-            for n in [n for n in uniq(n for n, _ in items) if hands_ok(item_kind(n), GW)][:3]:
+            for n in [n for n in uniq(n for n, _ in items) if hands_ok(item_kind(n), GW) and name_ok(n, skill_recs)][:3]:
                 add.append(it(n, f"{'All' if t == 'Total' else t} resistance reduction", "RR"))
     if pet_route:                                        # +% damage on a component is the player's, not the pets'
         say.append("Your own +% damage does not reach the pets, so pick components and augments for their bonuses "
@@ -1431,17 +1665,22 @@ def route_guide(D, M, ids, r, R, gear):
     lv = lambda s: TIER_LEVELS[(s["tier"] or 1) - 1]
     take = []
     for c, s in CP.values():                             # the reach a core skill alone pays: levels past the rest of the core
+        if s["parent"] in CP: continue                    # UX-19: a modifier rides in its base skill's entry
         others = [lv(x) for cc, x in CP.values() if cc == c and x is not s]
         gap = lv(s) - max(others + [1])
-        take.append(it(s["name"], "core: full rank" + (f"; the only core skill this deep in {mname(c)}, it costs "
+        ks = [x for cc, x in CP.values() if x["parent"] == s["path"]]
+        fr = sum(NODE[x["path"]]["maxLevel"] for x in [s] + ks if x["path"] in NODE)
+        take.append(dict(it(s["name"], f"core: full rank ({fr} points)" + (f"; the only core skill this deep in {mname(c)}, it costs "
                                                       f"{gap} more mastery levels to reach (level {lv(s)})" if gap > 0 and others else
-                                                      f"; reaching it takes {mname(c)} to level {lv(s)}" if gap > 0 else "")))
+                                                      f"; reaching it takes {mname(c)} to level {lv(s)}" if gap > 0 else "")),
+                         **({"m": [x["name"] for x in ks]} if ks else {})))
     bar = {b["t"]: b["lvl"] for b in R["bars"]}
     cur = {b["t"]: b["lvl"] for b in R["coreBars"]}
     open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
     ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
     need = lambda fam: {c: max(TIER_LEVELS[(x["tier"] or 1) - 1] for cc, x in fam if cc == c) for c in {cc for cc, _ in fam}}
     unit = lambda n, fam, sc, why, k: {"n": n, "names": [x["name"] for _, x in fam], "ranks": sum(ranks(x) for _, x in fam),
+                                       "m": [x["name"] for _, x in fam[1:] if x["role"] in CHILD_ROLES],
                                        "need": need(fam), "s": sc, "why": why, "k": k,
                                        "by": {c: max((lv(x), x["name"]) for cc, x in fam if cc == c)[1] for c in {cc for cc, _ in fam}}}
 
@@ -1545,7 +1784,8 @@ def route_guide(D, M, ids, r, R, gear):
         part = next((u for u in ok if left >= u["cost"] / 4), ok[0] if ok else None)
     units = fill + ([part] if part else []) + [u for u in pool if u is not part]
     R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
-    opts = [it(u["n"], f"{u['cost']} points: {u['why']}{u['raise']}", "suggested" if u in fill else "partly" if u is part else None)
+    opts = [dict(it(u["n"], f"{u['cost']} points: {re.sub(r'; with [^;]*', '', u['why']) if u['m'] else u['why']}{u['raise']}",
+                    "suggested" if u in fill else "partly" if u is part else None), **({"m": u["m"]} if u["m"] else {}))
             for u in units[:12]]
     pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
     used = spare - left                                  # real spend: shared reach is counted once
@@ -1579,7 +1819,18 @@ def route_guide(D, M, ids, r, R, gear):
     dual = 0
     for x in paths:
         dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
-    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual, bar_attrs({b["t"]: b["lvl"] for b in R["coreBars"]}))
+    split = point_split(R, r, ids)                       # DAT-21; its bars give the attributes the requirements count
+    # UX-17 / DAT-18: requirements meet the live attribute, so the bars Preview build buys, the devotion path's flat and %
+    # attributes and the build's always-on skills' ones count too (the app's character sheet does the same)
+    free = bar_attrs({x["t"]: x["bar"] for x in split})
+    pct = {k: 0 for k in ATTR_FIELD}
+    stars = [x for d in devo for c_ in CONS if c_["id"] == d["id"] for st in c_["stars"] for x in st["stats"]]
+    sk_recs = [r_ for c_ in ids for s_ in M[c_].values() if s_["path"] in paths and s_["global"] for _, r_ in chain(s_["path"])]
+    for k, f in ATTR_FIELD.items():
+        free[k] += sum(x["value"] for x in stars if x["field"] == f) + sum(top(r_.get(f)) for r_ in sk_recs)
+        pct[k] = sum(x["value"] for x in stars if x["field"] == f + "Modifier") + sum(top(r_.get(f + "Modifier")) for r_ in sk_recs)
+        free[k] += int(pct[k] / 100 * (ATTR_BASE + free[k]))
+    gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free)
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
     gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
@@ -1594,9 +1845,31 @@ def route_guide(D, M, ids, r, R, gear):
     S_["devotions"]["take"] = [it(d["n"], f"{pts(d['stars'])}: {d['why']}") for d in devo]
     S_["devotions"]["say"] += (f" Preview build takes the path listed under In the build: {pts(used_d)} of {DEVO_MAX}, each "
                                "constellation opened by the affinity of the ones before it.")
-    S_["gear"]["take"] = [it(it_["name"], f"{SLOT_NAME[sid]}: " + (", ".join(why) or "best fit")
+    def gear_why(sid, it_, why):
+        """DAT-20: why this item in this slot, against the next best one, and what its component and augment add."""
+        lanes = _and(goal_l) if not pet_route else "the pets"
+        slot = SLOT_NAME[sid].lower()
+        lead = [w for w in why if not w.startswith("for ")]
+        t = (f"The best level-{it_['levelReq']} {slot} piece for {lanes}: {', '.join(lead)}." if lead else
+             f"Nothing for {slot} adds to {lanes}, so it takes the best build-wide stats ({', '.join(why)[4:] or 'its level'}).")
+        kept = modifies_skill(GEAR_RAW.get(it_["id"]), {q for x in P for q, _ in chain(x)}) if (it_["levelReq"] or 0) < LEVEL_FLOOR.get(it_["slot"], 94) else []
+        if kept:
+            t += (f" It is below level {LEVEL_FLOOR.get(it_['slot'], 94)} but no higher copy exists, and it changes how "
+                  f"{_and(sorted({NODE[q]['name'] for q in kept if q in NODE}) or ['one of its skills'])} "
+                  + ("work." if len({q for q in kept if q in NODE}) > 1 else "works."))
+        elif (it_["levelReq"] or 0) < LEVEL_FLOOR.get(it_["slot"], 94):
+            t += (f" No level-{LEVEL_FLOOR.get(it_['slot'], 94)} {slot} piece fits the attribute points the rest of the loadout "
+                  "leaves, so it takes the highest-level one that does.")
+        if sid in runner:
+            r_, rw = runner[sid]
+            rl = [w for w in rw if not w.startswith("for ")]
+            t += f" Preferred over {B(r_['name'])} ({', '.join(rl) or 'build-wide stats only'}), which scores lower for this build."
+        if sid in comp: t += f" {B(comp[sid][0]['name'])} adds {', '.join(comp[sid][1])}."
+        if sid in aug: t += f" {B(aug[sid][0]['name'])} adds {', '.join(aug[sid][1])}."
+        return t
+    S_["gear"]["take"] = [dict(it(it_["name"], f"{SLOT_NAME[sid]}: " + (", ".join(why) or "best fit")
                              + (f"; with {comp[sid][0]['name']}" if sid in comp else "")
-                             + (f" and {aug[sid][0]['name']}" if sid in aug else ""), "loadout")
+                             + (f" and {aug[sid][0]['name']}" if sid in aug else ""), "loadout"), r=gear_why(sid, it_, why))
                           for sid, (it_, why) in sorted(gear_pick.items(), key=lambda kv: [s["id"] for s in DATA["slots"]].index(kv[0]))]
     S_["gear"]["say"] += (" Preview build equips the loadout under In the build: per slot the item scoring best for these "
                           "lanes and skills whose requirements the attribute points can still pay, with the best component "
@@ -1612,8 +1885,41 @@ def route_guide(D, M, ids, r, R, gear):
 
     wt = wtext_keys(W) if W is not None else ("caster: any weapon" if caster else "any weapon")
     opt =min(max(0, spare), used + (part["cost"] if part else 0))
+    R["split"] = split                                   # DAT-21: everything each mastery takes, as Preview build spends it
+    sp_txt = _and([f"{mname(x['t'])} {x['bar'] + x['skills']} ({x['bar']} on the mastery bar, {x['skills']} in skills)" for x in split])
+    S_["points"]["say"] += f" Full split as Preview build spends it: {sp_txt}, {sum(x['bar'] + x['skills'] for x in split)} of {R['budget']}."
     return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
-                       "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "") + f" of {R['budget']}"}, "secs": secs}
+                       "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "") + f" of {R['budget']}",
+                       "split": " vs ".join(f"{mname(x['t'])} {x['bar'] + x['skills']}" for x in split)}, "secs": secs}
+
+NODE_CLASS = {n["skill"]: c for c, t in TREE.items() for n in t["nodes"] if n.get("name")}
+
+def point_split(R, r, ids):
+    """DAT-21: [{t, bar, skills}] per mastery, spending the points exactly as Preview build does (routeBuild in app.js):
+    the route's core, its core skills and the suggested fill, each with what it needs at one rank; bars at the core's
+    levels raised to every taken skill's tier; then full rank in that order while the budget lasts."""
+    by = {}
+    for c in ids:
+        for n in TREE[c]["nodes"]:
+            if n.get("name") and not n.get("masteryBar") and n["name"] not in by: by[n["name"]] = n
+    keep = set(R["skills"])
+    want = [by[n] for n in uniq([n for n in r.get("core", []) if n in keep] + R["coreSkills"] + R.get("extra", [])) if n in by]
+    wanted = {w["skill"] for w in want}
+    skills, bar = {}, {}
+    for n in want:
+        x = n
+        while x:
+            skills[x["skill"]] = 1
+            if x.get("requiresAny") and any(skills.get(p) or p in wanted for p in x["requiresAny"]): break
+            x = NODE.get(x["requires"]) if x.get("requires") else None
+    for b in R["coreBars"]: bar[b["t"]] = max(1, b["lvl"])
+    for p in skills:
+        c = NODE_CLASS[p]; bar[c] = max(bar.get(c, 1), TIER_LEVELS[(NODE[p].get("tier") or 1) - 1] or 1)
+    room = R["budget"] - sum(bar.values()) - len(skills)
+    for n in want:
+        while room > 0 and skills[n["skill"]] < n["maxLevel"]:
+            skills[n["skill"]] += 1; room -= 1
+    return [{"t": c, "bar": bar.get(c, 1), "skills": sum(v for p, v in skills.items() if NODE_CLASS[p] == c)} for c in ids]
 
 # ---------------------------------------------------------------- route loadouts (DAT-14): devotions and gear
 # Each route guide also carries a devotion path and a gear loadout, which Preview build loads with the skills.
@@ -1754,6 +2060,30 @@ def bar_attrs(bars):
             if lvl and arr: out[k] += arr[min(lvl, len(arr)) - 1]
     return out
 
+# DAT-18: a level-100 build wears max-level gear (user 2026-12-18): the slot's top level is 94, or the slot's highest where
+# nothing reaches 94 (relics top at 90); a name goes in at its highest copy. Below that only an item no copy of which reaches
+# the floor and which modifies one of the build's own skills (modifiedSkillName: it changes how a skill works).
+SLOT_TOP, NAME_TOP = {}, {}
+for _i in DATA["items"]:
+    SLOT_TOP[_i["slot"]] = max(SLOT_TOP.get(_i["slot"], 0), _i["levelReq"] or 0)
+    NAME_TOP[_i["name"]] = max(NAME_TOP.get(_i["name"], 0), _i["levelReq"] or 0)
+LEVEL_FLOOR = {k: min(94, v) for k, v in SLOT_TOP.items()}
+
+def modifies_skill(p, skill_recs):
+    r = ITEMS.get(p) or {}
+    return [r.get(f"modifiedSkillName{i}") for i in range(1, 7) if r.get(f"modifiedSkillName{i}") in skill_recs]
+
+def below_floor(it, skill_recs=()):
+    f = LEVEL_FLOOR.get(it["slot"], 94)
+    if (it["levelReq"] or 0) >= f: return False
+    if NAME_TOP.get(it["name"], 0) >= f: return True        # a higher copy of it exists
+    return not modifies_skill(GEAR_RAW.get(it["id"]), skill_recs)
+
+def name_ok(n, skill_recs=()):
+    """A gear list name (Add lists): some copy of it clears the floor, or it modifies one of the build's skills."""
+    xs = [i for i in DATA["items"] if i["name"] == n]
+    return not xs or any(not below_floor(i, skill_recs) for i in xs)
+
 def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
     """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take.
     UX-17: a requirement is checked against the live attribute (EquipmentCtrl::AreRequirementsMet, Game.dll 0x10215c10),
@@ -1770,9 +2100,12 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
     def main_ok(kind):                                 # a main hand that some accepted loadout pairs with what we pick
         if GW is None: return True
         return kind in GW or (need_shield and kind + "+S" in GW) or (need_off and kind + "+O" in GW)
+    skill_recs = {q for x in skill_paths for q, _ in chain(x)}
+    low = set()
     for it in DATA["items"]:
         p = GEAR_RAW.get(it["id"])
         if not p: continue
+        if below_floor(it, skill_recs): low.add(it["id"])   # DAT-18: only when nothing at the floor fits (below)
         kind = ITEM_KIND.get(it["cls"])
         if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
         # the build's dual-wield skills need two weapons of their kind: the main hand must be a one-hander of it
@@ -1820,31 +2153,41 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
             room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
             w += max(0, lv - room)
         return 6 * w
+    runner = {}
     for s in order:
-        cand = None
-        for sc, it, why, p in best.get(s["type"], []):
-            if cand and sc <= cand[0]: break           # sorted by score; a later one cannot beat the best so far
-            if it["name"] in used: continue
-            req = IR.get(p) or {}
-            trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
-            if pts(trial) > ATTR_POINTS: continue
-            if not leaves_room(trial, set(pick) | {s["id"]}): continue
-            if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
-                break                                 # a two-hander leaves the off-hand empty
-            if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
-                continue
-            mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
-            if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
-                    and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
-                continue                              # the route's dual-wield skills want a second weapon, not an off-hand
-            if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
-                mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
-                if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
-            eff = sc - waste(p)
-            if not cand or eff > cand[0]: cand = (eff, it, why, p, trial)
+        cand = cand2 = None
+        two_hander = False
+        for low_ok in (False, True):                  # DAT-18: max-level items first; a lower one only if none of them fits
+            if cand or two_hander: break
+            pool = best.get(s["type"], [])
+            pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
+            if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
+            for sc, it, why, p in pool:
+                if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
+                if low_ok and cand and (it["levelReq"] or 0) < (cand[1]["levelReq"] or 0): break   # the highest level that fits
+                if it["name"] in used: continue
+                req = IR.get(p) or {}
+                trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
+                if pts(trial) > ATTR_POINTS: continue
+                if not leaves_room(trial, set(pick) | {s["id"]}): continue
+                if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
+                    two_hander = True; break              # a two-hander leaves the off-hand empty
+                if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
+                    continue
+                mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
+                if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
+                        and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
+                    continue                              # the route's dual-wield skills want a second weapon, not an off-hand
+                if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
+                    mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
+                    if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
+                eff = sc - waste(p)
+                if not cand or eff > cand[0]: cand, cand2 = (eff, it, why, p, trial), (cand if cand and cand[1]["name"] != it["name"] else cand2)
+                elif it["name"] != cand[1]["name"] and (not cand2 or eff > cand2[0]): cand2 = (eff, it, why, p, trial)
         if cand:
             _, it, why, p, trial = cand
             pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
+            if cand2: runner[s["id"]] = (cand2[1], cand2[2])
             for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
             for x, lv in ranks_of(p): got[x] += lv
     comp, aug = {}, {}
@@ -1860,7 +2203,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
             if cands:
                 sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
                 out[sid] = (x, why)
-    return pick, comp, aug, {k: attr_points(v - free[k]) for k, v in need.items() if attr_points(v - free[k])}
+    return pick, comp, aug, {k: attr_points(v - free[k]) for k, v in need.items() if attr_points(v - free[k])}, runner
 
 # Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
 # offence counts 1 per kind, defence 0.5.
@@ -2292,13 +2635,20 @@ def to_md(D):
             g = G["glance"]
             w(f"### {r['name']}\n")
             w(f"*Lanes {', '.join(g['lanes'])}; weapon: {g['weapon']}; Exclusive: {g['excl'] or 'none'}; "
-              f"attribute: {g['attr'] or 'none (pets)'}; skill points {g['pts']}.*\n")
+              f"attribute: {g['attr'] or 'none (pets)'}; skill points {g['pts']}"
+              + (f"; split {g['split']}" if g.get("split") else "") + ".*\n")
+            nm = lambda x: " · ".join([x["n"]] + x.get("m", []))
             for sc in G["secs"]:
                 w(f"**{sc['t']}.** {sc['say']}\n")
                 for k, lbl in (("take", "In the build"), ("add", "Add"), ("skip", "Avoid")):
                     lbl = sc.get("labels", {}).get(k, lbl)
-                    if sc[k]:
-                        w(f"- {lbl}: " + "; ".join(f"{x['n']} ({x['why']})" for x in sc[k]))
+                    if not sc[k]: continue
+                    if any(x.get("r") for x in sc[k]):         # DAT-20: one line per pick with its rationale
+                        w(f"- {lbl}:")
+                        for x in sc[k]:
+                            w(f"  - {nm(x)} ({x['why']})" + (f": {x['r']}" if x.get("r") else ""))
+                    else:
+                        w(f"- {lbl}: " + "; ".join(f"{nm(x)} ({x['why']})" for x in sc[k]))
                 w("")
     return "\n".join(L)
 

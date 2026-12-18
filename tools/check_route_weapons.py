@@ -4,7 +4,8 @@
 Reads dossiers.js (plans[i].load) and the trees' weapon needs (combo_dossiers.mastery_skills: record weapon flags and
 hand-state mask) and applies the app's skillQualifies() rule (Skill::IsQualifyingWeapons: no listed type, or either
 hand holds one; Skill::QualifyingHandState: the dual / hand-state mask). Lists any route skill the loadout switches
-off and any route whose guide reports a weapon clash between its own skills. Exit 1 on either.
+off and any route whose guide reports a weapon clash between its own skills, and (DAT-19) any route whose text names a
+were-form (Wereraven, Werewolf) beside a default-attack replacer or weapon pool skill. Exit 1 on any.
 
   python tools/check_route_weapons.py
 """
@@ -51,10 +52,12 @@ def main():
                 oh = items.get(R["load"].get("offhand"), {}).get("cls")
                 off = [n for n in R["skills"] if n in by and not qualifies(by[n], mh, oh)]
                 clash = any(s["k"] == "gear" and "Weapon clash" in s["say"] for s in R["guide"]["secs"])
-                if off or clash:
+                form = cd.route_plan({c: trees[c] for c in D["ids"]}, D["ids"], r)["_alts"]["form"]
+                if off or clash or form:
                     bad += 1
                     print(f"{D['name']} | {r['name']} | {mh} / {oh} | switched off: {', '.join(off) or '-'}"
-                          + (" | weapon clash in the route" if clash else ""))
+                          + (" | weapon clash in the route" if clash else "")
+                          + (f" | were-form beside weapon attacks, dropped: {', '.join(form)}" if form else ""))
     print(f"{bad} route(s) with weapon problems")
     return 1 if bad else 0
 

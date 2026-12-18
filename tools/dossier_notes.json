@@ -465,19 +465,19 @@
      "Bonechilling Cry",
      "Bloodborne"
     ],
-    "text": "Dual-wield with **Onslaught** and **Open Wounds** as the main attack, spending its stacks on **Leap** with **Fault Line**. **Bloodfangs** fires on default attacks. **Bonechilling Cry** lowers Bleeding and Pierce resistance, and **Bloodborne**, **Bloodfrenzy** and **Implements of War** boost the lane. Soldier adds Bleeding through **Blade Arc** and **Counter Strike**, plus **Deadly Momentum**. **Werewolf** with **Voracity** adds more Bleeding."
+    "text": "Dual-wield with **Onslaught** and **Open Wounds** as the main attack, spending its stacks on **Leap** with **Fault Line**. **Bloodfangs** fires on default attacks. **Bonechilling Cry** lowers Bleeding and Pierce resistance, and **Bloodborne**, **Bloodfrenzy** and **Implements of War** boost the lane. Soldier adds Bleeding through **Blade Arc** and **Counter Strike**, plus **Deadly Momentum**. Leave **Werewolf** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught and Bloodfangs."
    },
    {
     "name": "Cold berserker",
     "lane": "Cold, Frostburn",
     "core": [
      "Onslaught",
-     "Wereraven",
      "Avalanche",
-     "Winds of Asterkarn",
-     "Heart of Asterkarn"
+     "Heart of Asterkarn",
+     "Bonechilling Cry",
+     "Amatok's Pact"
     ],
-    "text": "Berserker carries Cold with **Onslaught** and **Endless Rage**, **Wereraven** with **Glacial Talons** and **Everwinter**, **Winds of Asterkarn** with **Hailstorm**, and the **Avalanche** weapon pool skill. **Heart of Asterkarn**, **Amatok's Pact** and **Icebound** boost Cold. **Bonechilling Cry** and **Terrify** lower Cold resistance. Soldier adds no Cold attacks here. It brings health, **Menhir's Will** and **War Cry**."
+    "text": "Berserker carries Cold with **Onslaught** and **Endless Rage** as the main attack and the **Avalanche** weapon pool skill, which fires from it; **Winds of Asterkarn** with **Hailstorm** is the other Cold main attack if you prefer a caster-style bar. **Heart of Asterkarn**, **Amatok's Pact** and **Icebound** boost Cold. **Bonechilling Cry** and **Terrify** lower Cold resistance. Soldier adds no Cold attacks here; it brings health, **Menhir's Will** and **War Cry**. Leave **Wereraven** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught and Avalanche."
    },
    {
     "name": "Physical warlord",
@@ -1308,7 +1308,7 @@
      "Bonechilling Cry",
      "Doom Bolt"
     ],
-    "text": "Attack with **Onslaught** using **Covenant of Ch'thon**, which turns its Cold and Pierce into Chaos. **Werewolf** with **Blight of Ch'thon** or **Wereraven** with **Talons of Ch'thon** keep the transforms in Chaos too. Run **Bloodborne**, and add **Solael's Witchfire**, **Second Rite** and **Bloodfrenzy** for more Chaos. **Bonechilling Cry** lowers Chaos resistance, and **Doom Bolt** adds burst. **Solael's Witchblade** adds more Chaos reduction."
+    "text": "Attack with **Onslaught** using **Covenant of Ch'thon**, which turns its Cold and Pierce into Chaos. Run **Bloodborne**, and add **Solael's Witchfire**, **Second Rite** and **Bloodfrenzy** for more Chaos. **Bonechilling Cry** lowers Chaos resistance, and **Doom Bolt** adds burst. **Solael's Witchblade** adds more Chaos reduction. Leave **Werewolf** and **Wereraven** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught."
    },
    {
     "name": "Bleeding berserker",
@@ -1320,7 +1320,7 @@
      "Bloodborne",
      "Curse of Frailty"
     ],
-    "text": "Use **Onslaught** with **Open Wounds** and **Endless Rage**, **Leap** with **Fault Line**, and let **Bloodfangs** fire on default attacks. **Bloodborne** and **Implements of War** boost Bleeding, and **Werewolf** with **Voracity** adds more. Two debuffs stack Bleeding resistance reduction: **Bonechilling Cry** and Occultist's **Curse of Frailty**. Occultist also adds **Bloody Pox** and **Second Rite**."
+    "text": "Use **Onslaught** with **Open Wounds** and **Endless Rage**, **Leap** with **Fault Line**, and let **Bloodfangs** fire on default attacks. **Bloodborne** and **Implements of War** boost Bleeding. Two debuffs lower Bleeding resistance: **Bonechilling Cry** and Occultist's **Curse of Frailty**. Occultist also adds **Bloody Pox** and **Second Rite**. Leave **Werewolf** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught and Bloodfangs."
    }
   ],
   "watch": [
@@ -2179,7 +2179,7 @@
      "Bloodborne",
      "Devouring Swarm"
     ],
-    "text": "Fight in **Werewolf** form with **Voracity** for Bleeding and **Leap** to engage. The form turns off default attacks and weapon pool skills, so Shaman's **Savagery** and weapon skills sit idle. Shaman still adds **Devouring Swarm** for reduction and its summons as distractions. **Bloodborne** is the Exclusive."
+    "text": "Fight in **Werewolf** form with **Voracity** for Bleeding and **Leap** to engage. Leave **Savagery** off: the form turns off default attacks and weapon pool skills, so it and the weapon skills sit idle. Shaman still adds **Devouring Swarm** for reduction and its summons as distractions. **Bloodborne** is the Exclusive."
    }
   ],
   "watch": [
@@ -2627,7 +2627,7 @@
      "Presence of Virtue",
      "Bonechilling Cry"
     ],
-    "text": "Fight in **Werewolf** with **Voracity**, using **Leap** and **Vire's Might** as cooldowns. The form stops weapon pool skills, so Physical reduction from **Shattering Smash** is gone; lean on Bleeding and **Bonechilling Cry**. Oathkeeper adds **Presence of Virtue** and the Guardian."
+    "text": "Fight in **Werewolf** with **Voracity**, using **Leap** and **Vire's Might** as cooldowns. Leave **Shattering Smash** off: the form stops weapon pool skills, so its Physical reduction is gone; lean on Bleeding and **Bonechilling Cry**. Oathkeeper adds **Presence of Virtue** and the Guardian."
    }
   ],
   "watch": [
@@ -2653,7 +2653,7 @@
      "Bonechilling Cry",
      "Amatok's Pact"
     ],
-    "text": "**Onslaught** is the main attack, and **Winds of Asterkarn** with **Hailstorm** adds Cold and slows enemies. **Heart of Asterkarn**, **Amatok's Pact** and **Icebound** all boost Cold. **Wereraven** with **Glacial Talons** adds more Cold and a strong slow. **Bonechilling Cry** lowers Cold resistance, and **Murmur, Mistress of Rumors** or gear such as **Shard of Asterkarn** add more."
+    "text": "**Onslaught** is the main attack, and **Winds of Asterkarn** with **Hailstorm** adds Cold and slows enemies. **Heart of Asterkarn**, **Amatok's Pact** and **Icebound** all boost Cold. **Bonechilling Cry** lowers Cold resistance, and **Murmur, Mistress of Rumors** or gear such as **Shard of Asterkarn** add more. Leave **Wereraven** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught."
    },
    {
     "name": "Blood leaper",
@@ -2665,7 +2665,7 @@
      "Bonechilling Cry",
      "Bloodfangs"
     ],
-    "text": "**Onslaught** with **Open Wounds** and **Endless Rage** deals Bleeding, and **Leap** with **Fault Line** is the cooldown. **Bloodborne**, **Bloodfrenzy** and **Implements of War** boost Bleeding. **Bloodfangs** adds Bleeding and Pierce on default attacks. **Werewolf** with **Voracity** adds Bleeding, and **Recklessness** lowers enemy Defensive Ability. **Bonechilling Cry** lowers Bleeding and Pierce resistance, and **Huntress** and **Assassin's Blade** add more."
+    "text": "**Onslaught** with **Open Wounds** and **Endless Rage** deals Bleeding, and **Leap** with **Fault Line** is the cooldown. **Bloodborne**, **Bloodfrenzy** and **Implements of War** boost Bleeding. **Bloodfangs** adds Bleeding and Pierce on default attacks. **Bonechilling Cry** lowers Bleeding and Pierce resistance, and **Huntress** and **Assassin's Blade** add more. Leave **Werewolf** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught and Bloodfangs."
    },
    {
     "name": "Ch'thon chaos raider",
@@ -2673,11 +2673,11 @@
     "core": [
      "Onslaught",
      "Covenant of Ch'thon",
-     "Wereraven",
-     "Talons of Ch'thon",
-     "Bloodborne"
+     "Bloodborne",
+     "Bonechilling Cry",
+     "Bloodfrenzy"
     ],
-    "text": "**Covenant of Ch'thon** turns **Onslaught**'s Cold and Pierce into Chaos. **Wereraven** with **Talons of Ch'thon** and **Werewolf** with **Blight of Ch'thon** do the same for the transforms. **Bloodborne** and **Bloodfrenzy** boost Chaos. **Bonechilling Cry** is the only Chaos resistance reduction this dossier lists, so it is a must."
+    "text": "**Covenant of Ch'thon** turns **Onslaught**'s Cold and Pierce into Chaos. **Bloodborne** and **Bloodfrenzy** boost Chaos. **Bonechilling Cry** is the only Chaos resistance reduction this dossier lists, so it is a must. Leave **Wereraven** and **Werewolf** off: a were-form cannot use default weapon attacks or weapon pool skills, so it would switch off Onslaught."
    }
   ],
   "watch": [

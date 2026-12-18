@@ -48,6 +48,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   assessment plus what the build takes, what to add and what to avoid, from the route's own skills, its named lanes
   and the loadouts its skills accept (`loadouts()`: a Shield / Offhand flag = any one-hander with it). Stored as
   `plans[i].guide` in `dossiers.js` (the app's "Open build guide") and as `## Build guides` in each markdown dossier.
+- **Rationale, units, split, gear floor (DAT-18..21, UX-19):** route guide entries carry `m` (the picked modifiers shown with
+  their base: War Cry · Terrify) and `r` (a rationale from the records: role, values, modifier, resistance-reduction stacking per
+  the Game.dll trace in `rr_stack()`, activation order, uptime, what it was chosen over). `point_split()` mirrors the app's
+  `routeBuild()` for the per-mastery totals. `plan_gear` takes max-level gear (`LEVEL_FLOOR`: 94, relics 90); a lower item only when
+  no copy reaches it and it modifies a build skill, or as a fallback when nothing at the floor fits the attribute points.
 - **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
   skills against its gear loadout and lists switched-off skills and weapon clashes (exit 1 on any); run it after
   editing `dossier_notes.json` routes or the gear planner.

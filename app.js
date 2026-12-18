@@ -877,7 +877,9 @@
     const skills = {}, bar = {};
     // DAT-13: the core build first, then the guide's suggested optional paths (skills the route's mastery levels
     // already unlock) while the level-100 points last
-    const want = [...new Set([...route.core, ...(plan.coreSkills || plan.skills), ...(plan.extra || [])])].map(find).filter(Boolean);
+    // a core name the guide dropped (a second main attack or Exclusive, a were-form beside weapon attacks: DAT-15, DAT-19) stays out
+    const core = plan.skills ? route.core.filter((n) => plan.skills.includes(n) || !find(n)) : route.core;
+    const want = [...new Set([...core, ...(plan.coreSkills || plan.skills), ...(plan.extra || [])])].map(find).filter(Boolean);
     for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) {
       skills[x.skill] = 1;
       if (x.requiresAny && x.requiresAny.some((p) => skills[p] || want.some((w) => w.skill === p))) break;   // one of them is enough
@@ -2018,11 +2020,12 @@
     const out = [`<ul class="dz-short">
       <li><b>Lanes:</b> ${g.lanes.map(esc).join(", ")}</li><li><b>Weapon:</b> ${esc(g.weapon)}</li>
       ${g.excl ? `<li><b>Exclusive:</b> ${sk(g.excl)}</li>` : ""}<li><b>Attribute:</b> ${esc(g.attr || "none (pets)")}</li>
-      <li><b>Skill points:</b> ${esc(g.pts)}</li></ul>
+      <li><b>Skill points:</b> ${esc(g.pts)}</li>${g.split ? `<li><b>Point split:</b> ${esc(g.split)}</li>` : ""}</ul>
       <div class="dz-card"><div class="dz-card-h">The plan <span class="dz-tag">${esc(r.lane)}</span></div>
       <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p></div>`];
     const list = (head, xs) => (xs.length ? `<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
-      row(`${ref(x.n)}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`, esc(x.why))).join("")}</ul></div>` : "");
+      row(`${ref(x.n)}${(x.m || []).map((m) => ` · ${ref(m)}`).join("")}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`,
+        esc(x.why) + (x.r ? `<p class="dz-why">${prose(x.r)}</p>` : ""))).join("")}</ul></div>` : "");
     for (const s of G.secs) out.push(`<h3>${esc(s.t)}</h3><p class="dz-lead">${prose(s.say)}</p>`
       + list((s.labels || {}).take || "In the build", s.take) + list((s.labels || {}).add || "Add", s.add) + list("Avoid", s.skip));
     return `<div class="dossier">${out.join("")}</div>`;
