@@ -2374,7 +2374,29 @@ RE_FX = re.compile(r"^offensive(Base|Bonus)?(Slow)?(Physical|Pierce|Fire|Cold|Li
                    r"|Elemental|Total)(Min|Max|Modifier)$")
 ELEM3 = ("Fire", "Cold", "Lightning")
 
-SWING = 0.6   # seconds per main-attack use: a cooldown skill weighs SWING / its cooldown against the main attack
+# Attack and cast rates (uses per second). The weapon tooltip's attacks per second, CharAttributeVal_BaseAttackSpeed::
+# CreateText @ 0x10096090: (1 + the weapon's characterBaseAttackSpeed) x the player's base attack speed (1.25, player
+# record) x the weapon type's attack animation rate (fps / frames, ../_gd_extract/data/model/attack_anims.json, from
+# tools/attack_anims.py); Character::GetAttackSpeed @ 0x10054ba0 then applies the +% attack speed. Spell casts use the
+# spell animation and +% cast speed (GetSpellCastSpeed @ 0x10054d30). Verified: Tarnished Howdah 0.95 x 1.25 x 30/21 =
+# 1.70, as the game shows.
+_AA = jload(os.path.join(EXT, "data", "model", "attack_anims.json"))
+_AS = _AA["sets"]["anm_malepc"]
+PLAYER_ASPD = _AA["playerBase"]["malepc01"]["characterAttackSpeed"]
+PLAYER_CSPD = _AA["playerBase"]["malepc01"]["characterSpellCastSpeed"]
+UNARMED_RATE = _AS["unarmed"]["meanRate"]
+SPELL_RATE = _AS["sHanded"]["spellRate"]
+ANIM_SET = {"WeaponMelee_Sword": "sHanded", "WeaponMelee_Axe": "sHanded", "WeaponMelee_Mace": "sHanded",
+            "WeaponMelee_Dagger": "sHanded", "WeaponMelee_Scepter": "sHanded", "WeaponHunting_Ranged1h": "ranged1h",
+            "WeaponHunting_Ranged2h": "ranged2h", "WeaponMelee_Sword2h": "sword2h", "WeaponMelee_Axe2h": "axe2h",
+            "WeaponMelee_Mace2h": "mace2h", "WeaponHunting_Spear": "spear2h", "WeaponMelee_Spear2h": "spear2h"}
+CD_CAP = 0.5   # a cooldown skill is used at most this often per second (it costs main-attack time too)
+
+def weapon_aps(r):
+    """Attacks per second the game shows for a weapon record (no +% attack speed), or None for a non-weapon."""
+    st = ANIM_SET.get(r.get("Class"))
+    if not st: return None
+    return (1 + top(r.get("characterBaseAttackSpeed"))) * PLAYER_ASPD * _AS[st]["meanRate"]
 
 def fx_of(recs, rank=None):
     """Damage effects of records (summed): flat {(type, 'hit'/'dot'): avg}, pct {(type, kind): %}, total %, conversions
@@ -2382,7 +2404,11 @@ def fx_of(recs, rank=None):
     (DamageAttributeAbs_ElementalDamage @ 0x1014e110); a weapon's Pierce Ratio moves that share of its Physical to Pierce."""
     top_ = (lambda v: at_rank(v, rank)) if rank else top        # an item's granted skill: at the level it grants
     flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
+    aspd = cspd = 0.0; wrate = []
     for r in recs:
+        aspd += top_(r.get("characterAttackSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
+        cspd += top_(r.get("characterSpellCastSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
+        if weapon_aps(r): wrate.append(weapon_aps(r))
         mm = defaultdict(dict)
         for f, v in r.items():
             m = RE_FX.match(f)
@@ -2411,17 +2437,19 @@ def fx_of(recs, rank=None):
             sfx = "" if k == 0 else str(k + 1)
             a, b, pc = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx), top_(r.get("conversionPercentage" + sfx))
             if a and b and pc: conv.append((a, b, pc / 100))
-    return dict(flat=dict(flat), pct=dict(pct), tot=tot, conv=conv)
+    return dict(flat=dict(flat), pct=dict(pct), tot=tot, conv=conv, aspd=aspd, cspd=cspd, wrate=wrate)
 
-FX_EMPTY = dict(flat={}, pct={}, tot=0.0, conv=[])
+FX_EMPTY = dict(flat={}, pct={}, tot=0.0, conv=[], aspd=0.0, cspd=0.0, wrate=[])
 
 def fx_add(*xs):
     flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
+    aspd = cspd = 0.0; wrate = []
     for x in xs:
         for k, v in x["flat"].items(): flat[k] += v
         for k, v in x["pct"].items(): pct[k] += v
         conv += x["conv"]; tot += x["tot"]
-    return dict(flat=flat, pct=pct, tot=tot, conv=conv)
+        aspd += x.get("aspd", 0); cspd += x.get("cspd", 0); wrate += x.get("wrate", [])
+    return dict(flat=flat, pct=pct, tot=tot, conv=conv, aspd=aspd, cspd=cspd, wrate=wrate)
 
 def convert(amt, conv):
     """ConversionAttributeAccumulator::Apply: per input type the pairs sum, scaled down past 100%; each component moves
@@ -2448,10 +2476,12 @@ def skill_of(p):
     return SKILLS.get(p)
 
 def build_profile(skill_paths, stars=(), main=None):
-    """The build's attacks [(weight, wdp fraction, own fx)] and its global fx (buffs, passives, toggles, procs and their
-    modifiers; devotion star stats). The route's main attack (`main`: a default-attack replacer or its pressed attack)
-    weighs 1, a cooldown attack SWING / its cooldown (at most 0.5), a weapon pool skill its trigger chance (only beside
-    the default attack or a replacer: they fire on it), any other damage 0.2; with no main attack the default attack (100% weapon damage) is the main."""
+    """The build's attacks [(use, wdp fraction, own fx, path)] and its global fx (buffs, passives, toggles, procs and
+    their modifiers; devotion star stats). `use` says how often it fires (build_damage turns it into uses per second):
+    ("main", spell) for the route's main attack (`main`: a default-attack replacer or its pressed attack; a spell when
+    it has no % weapon damage), ("wps", chance) for a weapon pool skill (only beside the default attack or a replacer:
+    they fire on it), ("cd", seconds) for a cooldown attack, ("proc", share of the main attack's uses) for any other
+    damage. With no main attack the default attack (100% weapon damage) is the main."""
     # DAT-19: a were-form (formLock) cannot use default attacks or weapon pool skills; with no other main attack its
     # own attacks are the main one
     forms = [p for p in skill_paths if (skill_of(p) or {}).get("formLock")]
@@ -2474,18 +2504,27 @@ def build_profile(skill_paths, stars=(), main=None):
         wdp = max([top(r.get("weaponDamagePct")) for r in recs] + [0]) / 100
         if not (f["flat"] or wdp): continue
         cd = (s["cd"] or 0) + sum(top(rec(q).get("skillCooldownTime")) for q in kids[p])
-        w = (1.0 if p == main else (wps_weight(recs) if wps_on else 0) if s["role"] == "WPS" else
-             min(0.5, SWING / cd) if cd > 0 else 0.2)
-        if w: attacks.append((w, wdp, f, p))
-    if not any(a[0] == 1.0 for a in attacks) and not forms:
-        attacks.append((1.0, 1.0, FX_EMPTY, None))
+        w = (("main", not wdp) if p == main else (("wps", wps_weight(recs)) if wps_on else None) if s["role"] == "WPS"
+             else ("cd", cd) if cd > 0 else ("proc", 0.2))
+        if w and w[1] is not None: attacks.append((w, wdp, f, p))
+    if not any(a[0][0] == "main" for a in attacks) and not forms:
+        attacks.append((("main", False), 1.0, FX_EMPTY, None))
     star = fx_of([{x["field"]: x["value"]} for x in stars]) if stars else FX_EMPTY
     return attacks, fx_add(*glob, star), wps_on
 
 def build_damage(attacks, g):
-    """Weighted damage of the build's attacks under global fx g (skills + devotions + gear)."""
+    """Damage per second of the build's attacks under global fx g (skills + devotions + gear): each attack's damage per
+    use x its uses per second (the main attack at the weapon's attacks per second with +% attack speed, or casts per
+    second with +% cast speed; weapon pool skills at their chance per default attack; cooldown skills once per
+    cooldown, at most CD_CAP)."""
+    wr = g.get("wrate") or [PLAYER_ASPD * UNARMED_RATE]
+    atk = sum(wr) / len(wr) * (1 + g.get("aspd", 0) / 100)
+    cast = PLAYER_CSPD * SPELL_RATE * (1 + g.get("cspd", 0) / 100)
+    main_rate = next((cast if u[1] else atk for u, *_ in attacks if u[0] == "main"), atk)
     total = 0.0
-    for w, wdp, f, _ in attacks:
+    for u, wdp, f, _ in attacks:
+        w = (main_rate if u[0] == "main" else atk * u[1] if u[0] == "wps" else min(CD_CAP, 1 / u[1]) if u[0] == "cd"
+             else main_rate * u[1])
         pre = defaultdict(float, f["flat"])
         for k, v in g["flat"].items(): pre[k] += v * wdp
         post = convert(convert(pre, f["conv"]), g["conv"])
@@ -2499,8 +2538,8 @@ def wps_weight(recs, rank=None):
     return min(1.0, v / 100)
 
 def granted_attacks(r, wps_on=True):
-    """DAT-29: the damaging skills an item grants, as extra build attacks at the level it grants them, weighted SWING /
-    cooldown (a button), or 0.1 without one (a proc)."""
+    """DAT-29: the damaging skills an item grants, as extra build attacks at the level it grants them: once per cooldown
+    (a button), on default attacks at its chance (a weapon pool skill), or 0.1 of the main attack's uses (a proc)."""
     out = []
     for g in r.get("skillGrants") or []:
         if g.get("type") == "grantedSkill" and g.get("path"):
@@ -2514,10 +2553,10 @@ def granted_attacks(r, wps_on=True):
             wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
             cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
             if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
-                w = wps_weight(recs, lv) if wps_on else 0
+                w = ("wps", wps_weight(recs, lv)) if wps_on else None
             else:
-                w = min(0.5, SWING / cd) if cd else 0.1
-            if w and (f["flat"] or wdp): out.append((w, wdp, f, None))
+                w = ("cd", cd) if cd else ("proc", 0.1)
+            if w and w[1] and (f["flat"] or wdp): out.append((w, wdp, f, None))
     return out
 
 def item_attacks(attacks, r, wps_on=True):

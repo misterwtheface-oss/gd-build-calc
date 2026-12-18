@@ -16,6 +16,12 @@ import path from "node:path";
 const EXT = path.resolve("..", "_gd_extract", "data");
 const TXT = JSON.parse(fs.readFileSync(path.join(EXT, "text_en.json"), "utf8"));
 const TA = JSON.parse(fs.readFileSync(path.join(EXT, "model", "tooltip_attributes.json"), "utf8"));
+// attack animation rates per weapon type (_gd_extract tools/attack_anims.py) for the weapon's Attacks per Second
+const AA = JSON.parse(fs.readFileSync(path.join(EXT, "model", "attack_anims.json"), "utf8"));
+const ANIM_SET = { WeaponMelee_Sword: "sHanded", WeaponMelee_Axe: "sHanded", WeaponMelee_Mace: "sHanded",
+  WeaponMelee_Dagger: "sHanded", WeaponMelee_Scepter: "sHanded", WeaponHunting_Ranged1h: "ranged1h",
+  WeaponHunting_Ranged2h: "ranged2h", WeaponMelee_Sword2h: "sword2h", WeaponMelee_Axe2h: "axe2h",
+  WeaponMelee_Mace2h: "mace2h", WeaponHunting_Spear: "spear2h", WeaponMelee_Spear2h: "spear2h" };
 
 // a game format string -> our template; args[i] is an arg index (number) or text (string, inserted as is)
 const OPEN = "\u0001", CLOSE = "\u0002";
@@ -68,11 +74,14 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
   const at = (a, i) => a[Math.min(i, a.length - 1)];
   const len = (...as) => Math.max(...as.filter(Boolean).map((a) => a.length));
   const used = new Set(), out = [];
+  // ord: the item tooltip's place (weapon header: base damage 1, Armor Piercing 2, Attacks per Second 3; then the
+  // attribute families; conversions after the damage families, before the character attributes, as the game lists them)
+  let ord = 0;
   const line = (field, cat, fs, build) => {
     const args = [], ph = (a) => (args.push(a), args.length - 1);
     const t = build(ph);
     fs.forEach((f) => used.add(f));
-    if (t) out.push({ field, cat, tpl: done(t), args, nx: 1, scalar: scalar(...fs) });
+    if (t) out.push({ field, cat, tpl: done(t), args, nx: 1, scalar: scalar(...fs), ord });
   };
   const ranged = (mn, mx) => mx && mx.some((v, i) => v > at(mn, i));
   const maxOf = (mn, mx) => Array.from({ length: len(mn, mx) }, (_, i) => Math.max(at(mn, i), at(mx, i)));
@@ -81,9 +90,11 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
   for (const sfx of ["", "2", "3"]) {
     const from = rec["conversionInType" + sfx], to = rec["conversionOutType" + sfx], pc = arr("conversionPercentage" + sfx);
     ["conversionInType", "conversionOutType", "conversionPercentage"].forEach((f) => used.add(f + sfx));
+    ord = 10 + FAMILY.indexOf("CharAttributeVal") - 0.5;
     if (from && to && pc) line("conversion" + sfx, "conversion", [], (ph) =>
       `${OPEN}${ph(pc)}|0${CLOSE}% ${CONV[from] || from} Damage converted to ${CONV[to] || to} Damage`);
   }
+  ord = 0;
   // skill basics, in the game's order
   const basic = (f, tags, cat = "skill") => { const v = arr(f); used.add(f); if (!v) return;
     line(f, cat, [f], (ph) => { const i = ph(v); return tags.length > 1 ? gd(tags[0], [i, word(tags[1])]) : gd(tags[0], [i]); }); };
@@ -100,15 +111,22 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
 
   // a weapon's Armor Piercing: DamageAttribute_BasePhysical reads offensivePierceRatioMin with the base Physical
   // (LoadFromTable @ 0x10152eb0) and prints DamageBasePierceRatio (CreateText @ 0x10152f50)
-  basic("offensivePierceRatioMin", ["DamageBasePierceRatio"], "offense");
-  // attack speed: the game prints (1 + characterBaseAttackSpeed) x the player's base speed x the weapon type's attack
-  // animation rate (CharAttributeVal_BaseAttackSpeed::CreateText @ 0x10096090); the raw value is not attacks per
-  // second, and the animation rate is not extracted yet, so the line is left out
+  ord = 2; basic("offensivePierceRatioMin", ["DamageBasePierceRatio"], "offense");
+  // attack speed: the game prints (1 + characterBaseAttackSpeed) x the player's base attack speed x the weapon type's
+  // attack animation rate, fps / frames (CharAttributeVal_BaseAttackSpeed::CreateText @ 0x10096090; Tarnished Howdah
+  // 0.95 x 1.25 x 30/21 = 1.70 as in game); the raw record value is not attacks per second
   used.add("characterBaseAttackSpeed");
+  const aset = item && ANIM_SET[rec.Class] && AA.sets.anm_malepc[ANIM_SET[rec.Class]];
+  if (aset) {
+    ord = 3;
+    const aps = Math.round((1 + N(rec.characterBaseAttackSpeed)) * AA.playerBase.malepc01.characterAttackSpeed * aset.meanRate * 100) / 100;
+    line("attacksPerSecond", "offense", [], (ph) => gd("tagAttackSpeed", [ph([aps])]));
+  }
 
   // attribute classes
   for (const [cls, c] of CLASSES) {
     if (cls === "CharAttributeVal_BaseAttackSpeed") continue;
+    ord = /^DamageAttribute(AbsBase)?$/.test(cls.split("_")[0]) ? 1 : 10 + famOf(cls);
     const F = c.fields, fam = cls.split("_")[0], kind = cls.split("_").slice(1).join("_");
     const own = Object.values(F).filter((f) => !/XOR$|Global$/.test(f));
     const mn = arr(F.min || F.value || F.modifier), mx = F.max ? arr(F.max) : null;
@@ -144,6 +162,8 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
   }
   // anything left with a value is a field the game's tooltip code never reads
   for (const f of Object.keys(rec)) if (!used.has(f) && arr(f) && !TA.byField[f]) unprinted.set(f, (unprinted.get(f) || 0) + 1);
+  if (item) out.sort((a, b) => a.ord - b.ord);       // stable: the game's order within a place
+  for (const l of out) delete l.ord;
   return out;
 }
 export const unprintedFields = () => [...unprinted.entries()].sort((a, b) => b[1] - a[1]);
