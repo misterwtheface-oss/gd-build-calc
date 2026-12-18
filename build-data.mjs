@@ -55,6 +55,22 @@ const WEAPON_TYPE = { WeaponMelee_Sword: "tagOneHandedSword", WeaponMelee_Axe: "
   WeaponMelee_Sword2h: "tagTwoHandedSword", WeaponMelee_Axe2h: "tagTwoHandedAxe", WeaponMelee_Mace2h: "tagTwoHandedMace",
   WeaponMelee_Spear2h: "tagTwoHandedSpear", WeaponHunting_Ranged2h: "tagTwoHandedRifle", WeaponArmor_Shield: "tagShield",
   WeaponArmor_Offhand: "tagOffHand", WeaponMagical_Staff: "tagStaff" };
+// UX-11: a skill's weapon needs, as SkillProfile loads them (@ funcs_0013 ~30100): the weapon flags become the qualifying
+// weapon types (Skill::IsQualifyingWeapons: none listed, or either hand holds one), the dual flags a hand-state mask
+// (Skill::QualifyingHandState): 1 dual melee, 0x40 dual ranged, 0x44 dual ranged or two-handed ranged, 0xc4 any
+// ranged, 0x22 melee with a shield. A non-zero mask on an allocated skill (or an item's granted skill) also enables
+// dual wielding (Skill::AllowDualWieldWeapons): melee for bit 1, ranged for bit 0x40.
+const WEAPON_FLAGS = ["Sword", "Axe", "Mace", "Dagger", "Scepter", "Ranged1h", "Ranged2h", "Sword2h", "Axe2h", "Mace2h", "Spear2h", "Shield", "Offhand"];
+const HAND_FLAGS = { dualWieldOnly: 0x1, dualRangedOnly: 0x40, dualRangedOrRanged2hOnly: 0x44, dualRangedOrAllRangedOnly: 0xc4, shieldNoRanged: 0x22 };
+function weaponNeeds(...recs) {
+  const weap = new Set(); let hands = 0;
+  for (const r of recs) {
+    if (!r) continue;
+    for (const f of WEAPON_FLAGS) if (Number(r[f]) === 1) weap.add(f);
+    for (const [f, m] of Object.entries(HAND_FLAGS)) if (Number(r[f]) === 1) hands |= m;
+  }
+  return { weap: weap.size ? [...weap] : undefined, hands: hands || undefined };
+}
 const TWO_HANDED = new Set(["WeaponMelee_Sword2h", "WeaponMelee_Axe2h", "WeaponMelee_Mace2h", "WeaponMelee_Spear2h", "WeaponHunting_Ranged2h", "WeaponMagical_Staff"]);
 
 const labelName = (field) => {
@@ -208,6 +224,7 @@ function buildItem(recPath, rec, slotId) {
     cls: rec.Class,                     // which components / augments fit it (CRAFT-1)
     wtype: WEAPON_TYPE[rec.Class] ? textEn[WEAPON_TYPE[rec.Class]] : undefined,   // UX-10: weapon / off-hand type
     twoHand: TWO_HANDED.has(rec.Class) || undefined,                                // a two-hander empties the off-hand
+    dual: weaponNeeds(skillsRaw[rec.itemSkillName]).hands,                          // UX-11: its granted skill enables dual wielding
   };
 }
 
@@ -545,6 +562,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         maxLevel: N(sRec.skillMaxLevel) || (n.masteryBar ? barMax : 1),
         ultimateLevel: N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1,
         requires, requiresAny, requiresAll, requiresGame,
+        ...weaponNeeds(rec, sRec, skillsRaw[rec.buffSkillName], skillsRaw[sRec.buffSkillName]),   // UX-11
         desc: sRec.desc || rec.desc || null,
         deals: _edge.deals.length ? _edge.deals : undefined,
         buffs: _edge.buffs.length ? _edge.buffs : undefined,

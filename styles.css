@@ -437,6 +437,8 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .st-node:hover { box-shadow: 0 0 0 2px var(--border-hi), 0 0 10px rgba(216,178,74,.5); z-index: 4; }
 .st-node.locked { filter: grayscale(1) brightness(.5); }
 .st-node.locked:hover { box-shadow: 0 0 0 2px var(--neg); }
+.st-node.allocated.weapon-off { filter: grayscale(.85) brightness(.7); box-shadow: 0 0 0 2px var(--neg); }   /* UX-11: allocated, but the equipped weapons switch it off */
+.tip-warn { color: var(--neg); }
 .st-node.allocated { box-shadow: 0 0 0 2px var(--gold), 0 0 8px rgba(216,178,74,.6); z-index: 3; }
 .st-node.maxed { box-shadow: 0 0 0 2px #6fce6f, 0 0 8px rgba(111,206,111,.55); }
 

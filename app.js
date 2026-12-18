@@ -129,10 +129,19 @@
   // off-hand item takes the two-hander out. Returns what it removed, for a toast.
   function handsRule(slotId) {
     const mh = byId.get(state.build.mainhand), oh = byId.get(state.build.offhand);
-    if (!mh || !mh.twoHand || !oh) return "";
-    const drop = slotId === "offhand" ? "mainhand" : "offhand", gone = drop === "mainhand" ? mh : oh;
-    state.build[drop] = null; delete state.comp[drop]; delete state.aug[drop];
-    return `${gone.name} removed: ${mh.name} is two-handed`;
+    const clear = (k) => { state.build[k] = null; delete state.comp[k]; delete state.aug[k]; };
+    if (mh && mh.twoHand && oh) {
+      const drop = slotId === "offhand" ? "mainhand" : "offhand", gone = drop === "mainhand" ? mh : oh;
+      clear(drop); return `${gone.name} removed: ${mh.name} is two-handed`;
+    }
+    // UX-11: a weapon in the off-hand is dual wielding: it needs a skill or item that enables it for its kind
+    // (melee or ranged), and a main-hand weapon of the same kind
+    if (oh && oh.slot === "mainhand") {
+      const d = dualAllowed(), melee = MELEE1H.has(oh.cls);
+      const ok = (melee ? d.melee : d.ranged) && mh && (melee ? MELEE1H.has(mh.cls) : mh.cls === PISTOL);
+      if (!ok) { clear("offhand"); return `${oh.name} removed from the off-hand: dual wielding needs ${melee ? "two melee weapons and a skill or item that enables melee" : "two pistols and a skill or item that enables ranged"} dual wielding`; }
+    }
+    return "";
   }
   const hasContent = (v) => !!(v.masteries.length || Object.values(v.build).some(Boolean) || Object.keys(v.devotion).length);
 
@@ -273,6 +282,7 @@
         if (state.skills[path] <= 0) { delete state.skills[path]; changed = true; }
       }
     }
+    if (typeof byId !== "undefined" && state.build) { const m = handsRule("skills"); if (m && typeof toast === "function") toast(m); }   // UX-11
   }
 
   // Lowering the character level can leave more points spent than the level grants. Refund from the top:
@@ -347,6 +357,48 @@
   // skills whose bonuses are on the character sheet: passives and toggled auras, and the modifiers / transmuters
   // of those. Actives and timed buffs only apply while used.
   const SHEET_KINDS = new Set(["Passive", "Toggle"]);
+  // UX-11: weapon needs and dual wielding, after the game (SkillProfile weapon flags; Skill::IsQualifyingWeapons: no
+  // listed type, or either hand holds one; Skill::QualifyingHandState: the dual / hand-state mask; a non-zero mask on
+  // an allocated skill or an equipped item's granted skill enables dual wielding, melee for bit 1, ranged for 0x40).
+  const WFLAG = { WeaponMelee_Sword: "Sword", WeaponMelee_Axe: "Axe", WeaponMelee_Mace: "Mace", WeaponMelee_Dagger: "Dagger",
+    WeaponMelee_Scepter: "Scepter", WeaponHunting_Ranged1h: "Ranged1h", WeaponHunting_Ranged2h: "Ranged2h",
+    WeaponMelee_Sword2h: "Sword2h", WeaponMelee_Axe2h: "Axe2h", WeaponMelee_Mace2h: "Mace2h", WeaponMelee_Spear2h: "Spear2h",
+    WeaponArmor_Shield: "Shield", WeaponArmor_Offhand: "Offhand" };
+  const MELEE1H = new Set(["WeaponMelee_Sword", "WeaponMelee_Axe", "WeaponMelee_Mace", "WeaponMelee_Dagger", "WeaponMelee_Scepter"]);
+  const PISTOL = "WeaponHunting_Ranged1h";
+  function dualAllowed(skills = state.skills) {
+    let m = 0;
+    for (const [p, r] of Object.entries(skills)) if (r > 0) m |= nodeByPath.get(p)?.node?.hands || 0;
+    for (const id of [state.build.mainhand, ...(DATA.slots || []).filter((x) => !/hand$/.test(x.id)).map((x) => state.build[x.id])])
+      m |= byId.get(id)?.dual || 0;
+    return { melee: !!(m & 1), ranged: !!(m & 0x40) };
+  }
+  function skillQualifies(n) {
+    const mh = byId.get(state.build.mainhand), oh = byId.get(state.build.offhand);
+    if (!mh && !oh) return true;                         // no weapon equipped: nothing to judge yet
+    if (n.weap && !n.weap.some((f) => f === WFLAG[mh?.cls] || f === WFLAG[oh?.cls])) return false;
+    const h = n.hands || 0;
+    if (!h) return true;
+    const dm = MELEE1H.has(mh?.cls) && MELEE1H.has(oh?.cls), dr = mh?.cls === PISTOL && oh?.cls === PISTOL;
+    const r2 = mh?.cls === "WeaponHunting_Ranged2h", anyR = dr || r2 || mh?.cls === PISTOL;
+    if ((h & 0xc4) === 0xc4) return anyR;
+    if ((h & 0x44) === 0x44) return dr || r2;
+    if ((h & 0x41) === 0x41) return dm || dr;
+    if ((h & 0x22) === 0x22) return oh?.cls === "WeaponArmor_Shield" && !!mh && mh.cls !== PISTOL && !r2;
+    return (h & 1 ? dm : true) && (h & 0x40 ? dr : true);
+  }
+  function weaponNeedText(n) {
+    const h = n.hands || 0, w = [];
+    if (n.weap) w.push(n.weap.map((f) => ({ Ranged1h: "Pistol", Ranged2h: "Two-Handed Ranged", Sword2h: "Two-Handed Sword",
+      Axe2h: "Two-Handed Axe", Mace2h: "Two-Handed Mace", Spear2h: "Two-Handed Spear", Offhand: "Off-Hand" }[f] || f)).join(", "));
+    if ((h & 0xc4) === 0xc4) w.push("any ranged weapon");
+    else if ((h & 0x44) === 0x44) w.push("two pistols or a two-handed ranged weapon");
+    else if ((h & 0x41) === 0x41) w.push("two weapons");
+    else if ((h & 0x22) === 0x22) w.push("a melee weapon and a shield");
+    else if (h & 1) w.push("two melee weapons");
+    else if (h & 0x40) w.push("two pistols");
+    return w.join("; ");
+  }
   function onSheet(n) {
     let cur = n;
     while (cur && (cur.kind === "Modifier" || cur.kind === "Transmuter")) cur = cur.requires ? nodeByPath.get(cur.requires)?.node : null;
@@ -379,7 +431,7 @@
       for (const [f, arr] of Object.entries(ST.classes[cid]?.bar?.attr || {})) add(f, arr[lvl - 1]);
     }
     for (const [path, rank] of Object.entries(state.skills)) {
-      const n = nodeByPath.get(path)?.node; if (!n || !onSheet(n)) continue;
+      const n = nodeByPath.get(path)?.node; if (!n || !onSheet(n) || !skillQualifies(n)) continue;
       for (const sc of n.scaling || []) {
         if (!sc.field || sc.conv === "flag") continue;
         add(sc.field, sc.scalar ? sc.values[0] : sc.values[rank - 1]);
@@ -754,7 +806,7 @@
     if (!slot) return;
     state.ovl = { slotId, pending: state.build[slotId] || null, search: "",
                   comp: state.comp[slotId] || "", aug: state.aug[slotId] || "" };
-    const pool = itemsBySlotType.get(slot.type) || [];
+    const pool = slotPool(slot);
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(label)}</option>`;
     const rarities = [...new Set(pool.map((it) => it.rarity))].sort((a, b) => rarityRank(b) - rarityRank(a));
     const types = (DATA.traits || []).filter((t) => pool.some((it) => (it.traits || []).includes(t.id)));
@@ -796,6 +848,14 @@
   }
   // picker filters persist across slots for the session (rarity, "mine" = usable at the character level, trait id)
   const pickerFilter = { rarity: "", level: "", trait: "", wtype: "" };
+  // the items a slot can take; the off-hand adds one-handed weapons of the kinds the build can dual wield (UX-11)
+  function slotPool(slot) {
+    const pool = itemsBySlotType.get(slot.type) || [];
+    if (slot.id !== "offhand") return pool;
+    const d = dualAllowed();
+    if (!d.melee && !d.ranged) return pool;
+    return pool.concat((itemsBySlotType.get("mainhand") || []).filter((it) => (d.melee && MELEE1H.has(it.cls)) || (d.ranged && it.cls === PISTOL)));
+  }
   const SCROLLERS = [".ovl-center-scroll", ".ovl-info", ".ovl-left", ".ovl-right-body"];
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -803,7 +863,7 @@
     const saved = SCROLLERS.map((sel) => { const el = panel.querySelector(sel); return el ? el.scrollTop : 0; });
     const slot = slotById.get(state.ovl.slotId);
     const q = state.ovl.search.trim().toLowerCase();
-    const pool = itemsBySlotType.get(slot.type) || [];
+    const pool = slotPool(slot);
     const f = pickerFilter;
     const items = pool.filter((it) => (!q || it.name.toLowerCase().includes(q))
       && (!f.rarity || it.rarity === f.rarity)
@@ -1041,10 +1101,11 @@
       const amp = sel && (n.buffs || []).some((t) => sel.has(t));
       const dealer = sel && (n.deals || []).some((t) => sel.has(t));
       const edgeCls = amp ? "edge-amp" : (dealer ? "edge-deal" : "");
-      const cls2 = [n.circular ? "circ" : "", rank > 0 ? "allocated" : "", !unlocked ? "locked" : "", maxed ? "maxed" : "", edgeCls].join(" ");
+      const off = rank > 0 && !skillQualifies(n);          // UX-11: the equipped weapons switch it off
+      const cls2 = [n.circular ? "circ" : "", rank > 0 ? "allocated" : "", !unlocked ? "locked" : "", maxed ? "maxed" : "", off ? "weapon-off" : "", edgeCls].join(" ");
       const badge = rank > 0 || unlocked ? `<span class="st-rank">${rank}/${n.maxLevel}</span>` : `<span class="st-lock">🔒</span>`;
       return `<div class="st-node ${cls2}" style="left:${pct(n.x, cw)};top:${pct(n.y, ch)};width:${pct(bw, cw)};height:${pct(bh, ch)}"
-          data-action="st-node" data-skill="${esc(n.skill)}" title="${esc(n.name)}">
+          data-action="st-node" data-skill="${esc(n.skill)}" title="${esc(n.name)}${off ? ` (needs ${weaponNeedText(n)})` : ""}">
         ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="">` : `<span class="asset-missing" title="Missing icon: ${esc(n.skill)}">?</span>`}
         ${badge}</div>`;
     }).join("");
@@ -1325,7 +1386,7 @@
     const it = byId.get(id);
     if (!it) return;
     renderDetail(`<span class="${raritySlug(it.rarity)}">${esc(it.name)}</span>`, itemBodyHTML(it),
-      state.ovl && slotById.get(state.ovl.slotId)?.type === it.slot ? `<button data-action="equip-detail" data-id="${esc(it.id)}">Equip</button>` : "");
+      state.ovl && slotPool(slotById.get(state.ovl.slotId)).includes(it) ? `<button data-action="equip-detail" data-id="${esc(it.id)}">Equip</button>` : "");
   }
   function openTraitDetail(id) {
     const t = traitById.get(id);
@@ -1425,6 +1486,7 @@
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
+      ${weaponNeedText(node) ? `<div class="tip-sub ${skillQualifies(node) ? "" : "tip-warn"}">Needs ${esc(weaponNeedText(node))}${skillQualifies(node) ? "" : " (not equipped: inactive)"}</div>` : ""}
       ${view ? `<div class="tip-rank"><span>Rank <b>${rank}</b> / ${node.maxLevel} <span class="muted">(top rank, as in the guide)</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
         <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}

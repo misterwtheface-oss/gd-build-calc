@@ -90,6 +90,11 @@ WEAPON_FAMILY = {"Sword": "melee 1h", "Axe": "melee 1h", "Mace": "melee 1h", "Da
                  "Scepter": "melee 1h", "Ranged1h": "ranged 1h", "Ranged2h": "ranged 2h", "Sword2h": "melee 2h",
                  "Axe2h": "melee 2h", "Mace2h": "melee 2h", "Spear2h": "melee 2h"}
 
+# dual-wield / hand-state flags -> mask, as SkillProfile loads them: 1 dual melee, 0x40 dual ranged (bits that also
+# enable dual wielding when the skill is allocated)
+HAND_FLAGS = {"dualWieldOnly": 0x1, "dualRangedOnly": 0x40, "dualRangedOrRanged2hOnly": 0x44,
+              "dualRangedOrAllRangedOnly": 0xc4, "shieldNoRanged": 0x22}
+
 # ---------------------------------------------------------------- role of a tree node (record Class)
 def role_of(cls, eff_cls, has_cd):
     c = cls or eff_cls or ""
@@ -133,6 +138,7 @@ def analyse(path):
     weapon_pct = 0
     cd = mana = dur = 0
     petb = False                                       # a petBonusName: the skill also buffs every pet
+    hands = 0
     for p, r in recs:
         is_debuf = "Debuf" in str(r.get("Class", "")) or "debuf" in p.lower()
         for f, v in r.items():
@@ -169,12 +175,14 @@ def analyse(path):
                 conv.append((CONV_NAME.get(a, a), CONV_NAME.get(b, b), pc))
         for f, lbl in WEAPONS:
             if r.get(f) == 1: weap.add(f)
+        for f, m in HAND_FLAGS.items():                # dual / hand-state mask (UX-11; SkillProfile loader)
+            if r.get(f) == 1: hands |= m
         cd = cd or top(r.get("skillCooldownTime"))
         mana = mana or top(r.get("skillManaCost"))
         dur = dur or top(r.get("skillActiveDuration"))
     rr = sorted({(t, k, v, p) for t, k, v, p in rr}, key=lambda x: (x[0], x[1]))
     return dict(hit=hit, dot=dot, pct=pct, dpct=dpct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
-                weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb)
+                weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb, hands=hands)
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
 PETS = jload(os.path.join(EXT, "data", "tables", "pets.json"))
@@ -974,6 +982,21 @@ def loadouts(weap):
         if f in weap: out |= {k + tag for k in ONE_KEYS}
     return out
 
+ALL_LOADOUTS = None
+
+def hand_loadouts(mask):
+    """The loadouts a hand-state mask accepts (Skill::QualifyingHandState; combined masks first, as the game checks)."""
+    global ALL_LOADOUTS
+    ALL_LOADOUTS = ALL_LOADOUTS or loadouts(WEAPON_KEYS | {"Shield", "Offhand"})
+    melee1 = ONE_KEYS - {"Ranged1h"}
+    if (mask & 0xc4) == 0xc4: return {t for t in ALL_LOADOUTS if t.split("+")[0] in ("Ranged1h", "Ranged2h")}
+    if (mask & 0x44) == 0x44: return {"Ranged2h", "Ranged1h"}
+    if (mask & 0x41) == 0x41: return melee1 | {"Ranged1h"}
+    if (mask & 0x22) == 0x22: return {k + "+S" for k in melee1}
+    if mask & 1: return set(melee1)
+    if mask & 0x40: return {"Ranged1h"}
+    return None
+
 def wtext_keys(keys):
     mains = {k.split("+")[0] for k in keys}
     words = " or ".join(uniq(FAM_WORD[WEAPON_FAMILY[k]] for k in sorted(mains) if k in WEAPON_FAMILY)) or "a certain weapon"
@@ -1009,7 +1032,8 @@ def route_guide(D, M, ids, r, R, gear):
     # the weapon: every picked skill's weapon flags must hold at once
     W, clash = None, []
     for c, s in picked.values():
-        wk = loadouts(s["weap"])
+        wk, hl = loadouts(s["weap"]), hand_loadouts(s.get("hands") or 0)
+        wk = (wk & hl if wk else hl) if hl is not None else wk     # weapon types and hand state both apply (UX-11)
         if wk:
             if W is not None and not (W & wk): clash.append(s["name"])
             else: W = wk if W is None else W & wk
@@ -1511,7 +1535,11 @@ def route_guide(D, M, ids, r, R, gear):
     paths = set(CP) | {by_nm[n] for n in R["extra"] if n in by_nm}
     sup = set().union(*[{k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2} for c in ids])
     devo = plan_devotions(goal_l, pet_route, sup)
-    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route)
+    dual = 0
+    for x in paths:
+        nd = NODE.get(x)
+        if nd: dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0)
+    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual)
     R["devo"] = [d["id"] for d in devo]
     R["load"] = {k: v[0]["id"] for k, v in gear_pick.items()}
     R["comp"] = {k: v[0]["id"] for k, v in comp.items()}
@@ -1639,22 +1667,44 @@ def item_value(r, goal, skill_paths, ids):
     if oa: sc += oa / 25
     return sc, why
 
-def plan_gear(goal, GW, ids, skill_paths, pets):
+def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
     """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take."""
     best = {}
+    mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
+    want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
+    want_pistols = not want_melee and bool(dual & 0x40) and (dual & 0xc4) not in (0xc4, 0x44) and (mains is None or "Ranged1h" in mains)
+    need_shield = GW is not None and all(k.endswith("+S") for k in GW)   # every loadout the skills accept has a shield
+    need_off = GW is not None and all(k.endswith("+O") for k in GW)      # ... or a caster off-hand
+    if need_shield or need_off: want_melee = want_pistols = False   # an off-hand the skills need outranks dual wielding
+    def main_ok(kind):                                 # a main hand that some accepted loadout pairs with what we pick
+        if GW is None: return True
+        return kind in GW or (need_shield and kind + "+S" in GW) or (need_off and kind + "+O" in GW)
     for it in DATA["items"]:
         p = GEAR_RAW.get(it["id"])
         if not p: continue
         kind = ITEM_KIND.get(it["cls"])
         if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
+        # the build's dual-wield skills need two weapons of their kind: the main hand must be a one-hander of it
+        # (melee first when the route's weapons allow melee: Ranged Expertise's "any ranged" flag is not a need for two pistols)
+        if it["slot"] == "mainhand" and want_melee and kind not in ONE_KEYS - {"Ranged1h"}: continue
+        if it["slot"] == "mainhand" and want_pistols and kind != "Ranged1h": continue
+        if it["slot"] == "offhand" and need_shield and kind != "Shield": continue
+        if it["slot"] == "offhand" and need_off and kind != "Offhand": continue
+        if it["slot"] == "mainhand" and not main_ok(kind): continue
         sc, why = item_value(ITEMS[p], set() if pets else goal, skill_paths, ids)
-        if sc <= 0: continue
+        if sc <= 0 and not ((need_shield and kind == "Shield") or (need_off and kind == "Offhand")): continue
+        sc = max(sc, (it["levelReq"] or 0) / 1000)         # a needed shield with no lane value: the highest level
         best.setdefault(it["slot"], []).append((sc, it, why, p))
+        # dual wielding (UX-11): a one-hander of a kind the build's skills enable can also go in the off-hand
+        if it["slot"] == "mainhand" and (GW is None or kind in GW) and (
+                (dual & 1 and kind in ONE_KEYS - {"Ranged1h"}) or (dual & 0x40 and kind == "Ranged1h")):
+            best.setdefault("offhand", []).append((sc, it, why + ["dual wielded"], p))
     for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
     slots = [s for s in DATA["slots"]]
     need, pick, used = {"str": 0, "dex": 0, "int": 0}, {}, set()
     pts = lambda n: sum(attr_points(v) for v in n.values() if v)
-    order = sorted(slots, key=lambda s: -(best.get(s["type"], [(0,)])[0][0]))
+    order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
+                                         -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
     for s in order:
         for sc, it, why, p in best.get(s["type"], []):
             if it["name"] in used: continue
@@ -1665,6 +1715,13 @@ def plan_gear(goal, GW, ids, skill_paths, pets):
                 break                                 # a two-hander leaves the off-hand empty
             if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
                 continue
+            mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
+            if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
+                    and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
+                continue                              # the route's dual-wield skills want a second weapon, not an off-hand
+            if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
+                mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
+                if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
             pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
             break
     comp, aug = {}, {}
