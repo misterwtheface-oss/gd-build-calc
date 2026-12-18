@@ -71,7 +71,7 @@
     build: {},                // { slotId: itemId | null }
     comp: {},                 // { slotId: componentId } socketed in that slot's item
     aug: {},                  // { slotId: augmentId } applied to that slot's item
-    difficulty: "Normal",
+    difficulty: "Ultimate",   // a finished character: every quest skill point (user 2026-12-18)
     ovl: null,                // item selector
     skill: null,              // { cid } skill-tree overlay
     devo: null,               // { z, sel } devotion overlay
@@ -98,10 +98,11 @@
   // NOTE: legalize runs at the very bottom, once all const helpers are initialized.
 
   // ── persistence ──────────────────────────────────────────────────────────
-  // Saved shape v3 = { v, level, masteries, bar, attr, skills, devotion, build, comp, aug, difficulty }. v2 is the same
-  // without comp / aug (no components or augments); v1 (and a save with no `v`, the pre-versioning shape) also lacks
-  // `attr`, which loads as no points spent.
-  const SAVE_VERSION = 3;
+  // Saved shape v4 = { v, level, masteries, bar, attr, skills, devotion, build, comp, aug, difficulty }. v3 is the same
+  // but saved while Normal was the default difficulty, so a v3 or older save loads on Ultimate (user 2026-12-18). v2 is
+  // also without comp / aug (no components or augments); v1 (and a save with no `v`, the pre-versioning shape) also
+  // lacks `attr`, which loads as no points spent.
+  const SAVE_VERSION = 4;
   function fromSaved(v) {
     if (!v || typeof v !== "object") return {};
     // (runs before the html helpers below are initialised, so no clamp() here)
@@ -109,7 +110,7 @@
              bar: v.bar || {}, skills: v.skills || {},
              attr: Object.fromEntries(ATTR_KEYS.map((a) => [a, Math.max(0, Math.floor(Number((v.attr || {})[a]) || 0))])), devotion: v.devotion || {}, build: v.build || {},
              comp: v.comp || {}, aug: v.aug || {},
-             difficulty: DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Normal" };
+             difficulty: (v.v || 0) >= 4 && DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Ultimate" };
   }
   function toSaved() {
     return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, attr: state.attr, skills: state.skills,
@@ -889,6 +890,22 @@
     let room = skillPointsAvailable(PROG.maxLevel, "Ultimate") - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
     // full rank with points; the loadout's gear ranks are a bonus on top (user 2026-12-18)
     for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
+    // DAT-26: every point spent: the rest raises the mastery bars (attributes and health per level) in route order,
+    // then the prerequisites taken at one rank, then the ranked paths the fill left out (plan.more), each with its
+    // prerequisites, to full rank while points last. tools/combo_dossiers.py point_split() spends the same.
+    for (const c of cids) while (room > 0 && (bar[c] || 1) < MASTERY_MAX) { bar[c] = (bar[c] || 1) + 1; room--; }
+    for (const p of Object.keys(skills)) { const n = nodeByPath.get(p).node; while (room > 0 && skills[p] < n.maxLevel) { skills[p]++; room--; } }
+    for (const n of (plan.more || []).map(find)) {
+      if (!n || room <= 0 || skills[n.skill]) continue;
+      const chain = [];
+      for (let x = n; x && !skills[x.skill]; x = x.requires && nodeByPath.get(x.requires)?.node) {
+        chain.push(x);
+        if (x.requiresAny && x.requiresAny.some((p) => skills[p])) break;
+      }
+      if (chain.length > room) continue;
+      for (const x of chain) { skills[x.skill] = 1; room--; }
+      while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
+    }
     // DAT-14: the guide's gear loadout (its requirements take attribute points first), devotion path, components, augments
     const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr) || (plan.load ? "strength" : null);
     const ap = plan.attrPts || {}, attr = { strength: ap.str || 0, dexterity: ap.dex || 0, intelligence: ap.int || 0 };

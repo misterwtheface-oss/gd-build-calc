@@ -847,6 +847,7 @@ def attr_rows(names):
 # them at one rank and at full rank, against the points a level-100 character has; and every damage type the
 # route's skills deal, so the boosts cover all of it (a 100% conversion by a named modifier moves its base's type).
 TIER_LEVELS = DATA["progression"]["tierLevels"]
+MASTERY_MAX = DATA["progression"].get("masteryBarMax") or 50
 # reaching level L awards skillPointsPerLevel[L - 2] (Game.dll level-up handler FUN_1021a110 reads newLevel - 2), so a
 # level-100 character has 237 from levels; the guides plan a finished character on Ultimate with the 11 quest skill
 # points (app.js QUEST_SKILL_POINTS, grimdawn.fandom.com Masteries)
@@ -1949,6 +1950,17 @@ def route_guide(D, M, ids, r, R, gear):
         part = next((u for u in ok if left >= u["cost"] / 4), ok[0] if ok else None)
     units = fill + ([part] if part else []) + [u for u in pool if u is not part]
     R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
+    # DAT-26: the paths ranked below, which spend whatever full bars and full-rank prerequisites leave
+    more = [n for u in units if u not in fill and u is not part for n in u["names"] if n not in R["extra"]]
+    # last resort: the masteries' other passives, then their auras, buffs and curses, then those skills' plain modifiers,
+    # shallowest first (no attack, summon, Exclusive or transmuter, so no weapon, pet or main-attack clash)
+    rest = [s for _, s in allsk if s["path"] not in P and not s["exclusive"] and s["name"] not in R["extra"] + more]
+    rank = {"passive": 0, "toggle": 1, "timed buff": 1, "proc": 1, "debuff": 2}
+    bases = sorted([s for s in rest if not s["parent"] and s["role"] in rank], key=lambda s: (rank[s["role"]], s["tier"] or 1))
+    ok = P | {s["path"] for s in bases}
+    more += [s["name"] for s in bases] + [s["name"] for s in sorted(rest, key=lambda s: s["tier"] or 1)
+                                          if s["role"] == "modifier" and s["parent"] in ok]
+    if more: R["more"] = more
     opts = [dict(it(u["n"], f"{u['cost']} points: {re.sub(r'; with [^;]*', '', u['why']) if u['m'] else u['why']}{u['raise']}",
                     "suggested" if u in fill else "partly" if u is part else None), **({"m": u["m"]} if u["m"] else {}))
             for u in units[:12]]
@@ -2068,7 +2080,10 @@ def route_guide(D, M, ids, r, R, gear):
     sp_txt = _and([f"{mname(x['t'])} {x['bar'] + x['skills']} ({x['bar']} on the mastery bar, {x['skills']} in skills)" for x in split])
     S_["points"]["say"] += f" Full split as Preview build spends it: {sp_txt}, {sum(x['bar'] + x['skills'] for x in split)} of {R['budget']}."
     return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
-                       "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "") + f" of {R['budget']}",
+                       "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "")
+                              + (f" + {rest} to mastery bars and extra skills" if (rest := sum(x['bar'] + x['skills'] for x in split)
+                                                                                  - max(0, R['core']) - opt) > 0 else "")
+                              + f" of {R['budget']}",
                        "split": " vs ".join(f"{mname(x['t'])} {x['bar'] + x['skills']}" for x in split)}, "secs": secs}
 
 NODE_CLASS = {n["skill"]: c for c, t in TREE.items() for n in t["nodes"] if n.get("name")}
@@ -2097,6 +2112,27 @@ def point_split(R, r, ids, ranks=None):
         c = NODE_CLASS[p]; bar[c] = max(bar.get(c, 1), TIER_LEVELS[(NODE[p].get("tier") or 1) - 1] or 1)
     room = R["budget"] - sum(bar.values()) - len(skills)
     for n in want:
+        while room > 0 and skills[n["skill"]] < n["maxLevel"]:
+            skills[n["skill"]] += 1; room -= 1
+    # DAT-26: every point spent: the rest raises the mastery bars (attributes and health per level) in route order,
+    # then the prerequisites taken at one rank, then the ranked paths the fill left out (R["more"]), each with its
+    # prerequisites, to full rank while points last (routeBuild in app.js spends the same)
+    for c in ids:
+        while room > 0 and bar.get(c, 1) < MASTERY_MAX:
+            bar[c] = bar.get(c, 1) + 1; room -= 1
+    for p in list(skills):
+        while room > 0 and skills[p] < NODE[p]["maxLevel"]:
+            skills[p] += 1; room -= 1
+    for nm in R.get("more", []):
+        n = by.get(nm)
+        if not n or room <= 0 or n["skill"] in skills: continue
+        chain_, x = [], n
+        while x and x["skill"] not in skills:
+            chain_.append(x)
+            if x.get("requiresAny") and any(skills.get(q) for q in x["requiresAny"]): break
+            x = NODE.get(x["requires"]) if x.get("requires") else None
+        if len(chain_) > room: continue
+        for x in chain_: skills[x["skill"]] = 1; room -= 1
         while room > 0 and skills[n["skill"]] < n["maxLevel"]:
             skills[n["skill"]] += 1; room -= 1
     if ranks is not None: ranks.update(skills)

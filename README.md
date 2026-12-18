@@ -55,6 +55,8 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   no copy reaches it and it modifies a build skill, or as a fallback when nothing at the floor fits the attribute points.
 - **Gear floor check (DAT-23):** `python tools/check_gear_floor.py [--list] [--max N] [--only <combo>]` counts guide loadout
   items below max level (94, relics 90): kept on purpose (no higher copy, changes a route skill) vs fallbacks, by slot.
+- **Route point check (DAT-26):** `python tools/check_route_points.py` sums every route's point split (bars + skill ranks,
+  as Preview build spends them) against the level-100 Ultimate budget (248); lists any route off it, exit 1.
 - **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
   skills against its gear loadout and lists switched-off skills and weapon clashes (exit 1 on any); run it after
   editing `dossier_notes.json` routes or the gear planner.
