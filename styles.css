@@ -143,8 +143,8 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 .ovl-search { width: 100%; padding: 0.4rem 0.6rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
 .ovl-search:focus { outline: none; border-color: var(--border-hi); }
 .ovl-center-scroll { flex: 1; overflow-y: auto; padding: 0.4rem 0.5rem; }
-.ovl-filters { display: flex; gap: .4rem; margin-top: .45rem; }
-.ovl-filters select { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: .35rem .4rem; font: inherit; font-size: .82rem; }
+.ovl-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .45rem; }
+.ovl-filters select { flex: 1 1 40%; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: .35rem .4rem; font: inherit; font-size: .82rem; }
 .ovl-list { display: flex; flex-direction: column; }
 .ovl-row { display: flex; align-items: center; gap: .65rem; width: 100%; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: .3rem .45rem; }
 .ovl-row:hover { background: rgba(201,162,39,.08); border-color: var(--border); }
@@ -153,6 +153,7 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 .ovl-row-icon img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ovl-row-name { flex: 1; min-width: 0; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovl-row-lvl { flex: 0 0 auto; font-size: .78rem; color: var(--text-dim); }
+.ovl-row-type { flex: 0 0 auto; font-size: .72rem; margin-left: auto; padding-right: .4rem; white-space: nowrap; }   /* UX-10 weapon type */
 .overlay-footer button:disabled { opacity: .45; cursor: default; }
 
 .ovl-right { width: 280px; flex-shrink: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }

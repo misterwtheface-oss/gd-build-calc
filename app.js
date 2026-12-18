@@ -123,7 +123,16 @@
   function applySaved(v) {
     Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {} }, fromSaved(v));
     for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
-    legalizeSkills(); legalizeDevotion(); trimToBudget(); trimAttrToBudget();
+    legalizeSkills(); legalizeDevotion(); trimToBudget(); trimAttrToBudget(); handsRule("mainhand");
+  }
+  // UX-10: a two-handed weapon takes both hands, as in the game: equipping one empties the off-hand, and equipping an
+  // off-hand item takes the two-hander out. Returns what it removed, for a toast.
+  function handsRule(slotId) {
+    const mh = byId.get(state.build.mainhand), oh = byId.get(state.build.offhand);
+    if (!mh || !mh.twoHand || !oh) return "";
+    const drop = slotId === "offhand" ? "mainhand" : "offhand", gone = drop === "mainhand" ? mh : oh;
+    state.build[drop] = null; delete state.comp[drop]; delete state.aug[drop];
+    return `${gone.name} removed: ${mh.name} is two-handed`;
   }
   const hasContent = (v) => !!(v.masteries.length || Object.values(v.build).some(Boolean) || Object.keys(v.devotion).length);
 
@@ -653,8 +662,8 @@
     toast(`Loaded ${e.name}`);
   }
   // a guide route as a build (DAT-12): its masteries at the levels the route needs, its skills at one rank, then the
-  // core skills and the rest raised to full rank in that order while the level-100 points last; attribute points to
-  // the route's damage attribute. No gear or devotions: the guide only suggests those.
+  // core skills and the rest raised to full rank in that order while the level-100 points last; with the guide's gear
+  // loadout, devotion path and attribute split (DAT-14).
   function routeBuild(D, i) {
     const plan = D.plans[i], route = D.tc.routes[i];
     const cids = plan.bars.map((b) => b.t).filter((c) => ST.classes[c]);
@@ -671,9 +680,17 @@
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
     let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
     for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
-    const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr);
-    const attr = attrKey ? { [attrKey]: (PROG.maxLevel - 1) * (PROG.attributePointsPerLevel ?? 1) } : {};
-    return { v: SAVE_VERSION, level: PROG.maxLevel, masteries: cids, bar, attr, skills, devotion: {}, build: {}, comp: {}, aug: {}, difficulty: state.difficulty };
+    // DAT-14: the guide's gear loadout (its requirements take attribute points first), devotion path, components, augments
+    const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr) || (plan.load ? "strength" : null);
+    const ap = plan.attrPts || {}, attr = { strength: ap.str || 0, dexterity: ap.dex || 0, intelligence: ap.int || 0 };
+    const rest = (PROG.maxLevel - 1) * (PROG.attributePointsPerLevel ?? 1) - attr.strength - attr.dexterity - attr.intelligence;
+    if (attrKey && rest > 0) attr[attrKey] += rest;
+    const devotion = {};
+    for (const id of plan.devo || []) for (const st of devoById.get(id)?.stars || []) devotion[`${id}:${st.i}`] = true;
+    const build = {};
+    for (const s of DATA.slots || []) build[s.id] = (plan.load || {})[s.id] || null;
+    return { v: SAVE_VERSION, level: PROG.maxLevel, masteries: cids, bar, attr, skills, devotion, build,
+             comp: { ...(plan.comp || {}) }, aug: { ...(plan.aug || {}) }, difficulty: state.difficulty };
   }
   function previewRoute(i) {
     const D = curGuide; if (!D || !D.plans || !D.plans[i]) return;
@@ -742,6 +759,8 @@
     const rarities = [...new Set(pool.map((it) => it.rarity))].sort((a, b) => rarityRank(b) - rarityRank(a));
     const types = (DATA.traits || []).filter((t) => pool.some((it) => (it.traits || []).includes(t.id)));
     if (!types.some((t) => t.id === pickerFilter.trait)) pickerFilter.trait = "";
+    const wtypes = [...new Set(pool.map((it) => it.wtype).filter(Boolean))].sort();   // UX-10: the game's weapon type names
+    if (!wtypes.includes(pickerFilter.wtype)) pickerFilter.wtype = "";
     const root = document.getElementById("overlay-root");
     root.innerHTML = `
       <div class="overlay-panel" role="dialog" aria-modal="true">
@@ -755,7 +774,8 @@
               <div class="ovl-filters">
                 <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
                 <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}</select>
-                ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
+                ${wtypes.length > 1 ? `<select data-filter="wtype" aria-label="Weapon type">${opt("", "All weapon types", pickerFilter.wtype)}${wtypes.map((w) => opt(w, w, pickerFilter.wtype)).join("")}</select>` : ""}
+                ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All damage types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
               </div>
             </div>
             <div class="ovl-center-scroll"><div class="ovl-list"></div></div>
@@ -775,7 +795,7 @@
     if (input && !isTouch) input.focus();
   }
   // picker filters persist across slots for the session (rarity, "mine" = usable at the character level, trait id)
-  const pickerFilter = { rarity: "", level: "", trait: "" };
+  const pickerFilter = { rarity: "", level: "", trait: "", wtype: "" };
   const SCROLLERS = [".ovl-center-scroll", ".ovl-info", ".ovl-left", ".ovl-right-body"];
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -788,11 +808,13 @@
     const items = pool.filter((it) => (!q || it.name.toLowerCase().includes(q))
       && (!f.rarity || it.rarity === f.rarity)
       && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
-      && (!f.trait || (it.traits || []).includes(f.trait)));
+      && (!f.trait || (it.traits || []).includes(f.trait))
+      && (!f.wtype || it.wtype === f.wtype));
     panel.querySelector(".ovl-list").innerHTML = items.length
       ? items.map((it) => `<button class="ovl-row ${it.id === state.ovl.pending ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}">
           <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
           <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
+          ${it.wtype ? `<span class="ovl-row-type muted">${esc(it.wtype)}</span>` : ""}
           <span class="ovl-row-lvl">${it.levelReq ? esc(it.levelReq) : ""}</span></button>`).join("")
       : `<p class="muted">No matching items.</p>`;
     const pending = state.ovl.pending ? byId.get(state.ovl.pending) : null;
@@ -826,6 +848,8 @@
     if (!state.ovl) return;
     state.build[state.ovl.slotId] = id;
     const it = byId.get(id);
+    const freed = handsRule(state.ovl.slotId);
+    if (freed) toast(freed);
     state.comp[state.ovl.slotId] = it && craftFits(compById.get(state.ovl.comp), it) ? state.ovl.comp : undefined;
     state.aug[state.ovl.slotId] = it && craftFits(augById.get(state.ovl.aug), it) ? state.ovl.aug : undefined;
     persist();
@@ -1294,7 +1318,7 @@
 
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
   function itemBodyHTML(it) {
-    return `<div class="detail-sub muted">${esc(it.rarity)}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
+    return `<div class="detail-sub muted">${esc(it.rarity)}${it.wtype ? " · " + esc(it.wtype) : ""}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
       ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`;
   }
   function openDetail(id) {

@@ -903,7 +903,7 @@ def devotions_single(c, lanes, pets):
     axis the tree invests in, conversion into a lane 2; kept at 6 and up."""
     return devotions_for({k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2}, lanes, pets)
 
-def devotions_for(sup, lanes, pets):
+def devotions_for(sup, lanes, pets, keep=6):
     keys = set(lanes)
     out = []
     for d in ME["devotions"].values():
@@ -923,7 +923,7 @@ def devotions_for(sup, lanes, pets):
         for cv in d["conversions"]:
             if cv.split("->")[1] in keys:
                 sc += 2; why.append(f"conv→{cv.split('->')[1]}")
-        if sc >= 6:
+        if sc >= keep:
             out.append({"name": d["name"], "score": sc, "why": uniq(why),
                         "requires": "+".join(f"{x['amount']} {x['name']}" for x in d["affinity_required"])})
     return sorted(out, key=lambda x: -x["score"])
@@ -1506,10 +1506,181 @@ def route_guide(D, M, ids, r, R, gear):
     sp["labels"] = {"take": "Core build", "add": "Optional paths"}
     secs.append(sp)
 
+    # DAT-14: the devotion path and gear loadout Preview build loads with the skills
+    by_nm = {s["name"]: s["path"] for _, s in allsk}
+    paths = set(CP) | {by_nm[n] for n in R["extra"] if n in by_nm}
+    sup = set().union(*[{k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2} for c in ids])
+    devo = plan_devotions(goal_l, pet_route, sup)
+    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route)
+    R["devo"] = [d["id"] for d in devo]
+    R["load"] = {k: v[0]["id"] for k, v in gear_pick.items()}
+    R["comp"] = {k: v[0]["id"] for k, v in comp.items()}
+    R["aug"] = {k: v[0]["id"] for k, v in aug.items()}
+    R["attrPts"] = apts
+    SLOT_NAME = {s["id"]: s["name"] for s in DATA["slots"]}
+    S_ = {x["k"]: x for x in secs}
+    used_d = sum(d["stars"] for d in devo)
+    S_["devotions"]["take"] = [it(d["n"], f"{pts(d['stars'])}: {d['why']}") for d in devo]
+    S_["devotions"]["say"] += (f" Preview build takes the path listed under In the build: {pts(used_d)} of {DEVO_MAX}, each "
+                               "constellation opened by the affinity of the ones before it.")
+    S_["gear"]["take"] = [it(it_["name"], f"{SLOT_NAME[sid]}: " + (", ".join(why) or "best fit")
+                             + (f"; with {comp[sid][0]['name']}" if sid in comp else "")
+                             + (f" and {aug[sid][0]['name']}" if sid in aug else ""), "loadout")
+                          for sid, (it_, why) in sorted(gear_pick.items(), key=lambda kv: [s["id"] for s in DATA["slots"]].index(kv[0]))]
+    S_["gear"]["say"] += (" Preview build equips the loadout under In the build: per slot the item scoring best for these "
+                          "lanes and skills whose requirements the attribute points can still pay, with the best component "
+                          "and augment that fit it.")
+    word = {"str": "Physique", "dex": "Cunning", "int": "Spirit"}
+    if apts:
+        S_["attrs"]["say"] += (" The loadout's requirements take " + _and([f"{v} points in {word[k]}" for k, v in apts.items()])
+                               + f"; Preview build puts the other {ATTR_POINTS - sum(apts.values())} into "
+                               + (R["attr"] or "Physique") + ".")
+
     wt = wtext_keys(W) if W is not None else ("caster: any weapon" if caster else "any weapon")
-    opt = min(max(0, spare), used + (part["cost"] if part else 0))
+    opt =min(max(0, spare), used + (part["cost"] if part else 0))
     return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
                        "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "") + f" of {R['budget']}"}, "secs": secs}
+
+# ---------------------------------------------------------------- route loadouts (DAT-14): devotions and gear
+# Each route guide also carries a devotion path and a gear loadout, which Preview build loads with the skills.
+# Devotions: every constellation the scoring values (devotions_for, best first) is tried in turn with the cheapest
+#   constellations that supply its affinity; the path is kept only if the app's own unlock rule (a constellation opens
+#   once the completed others give its affinity) opens all of it within the devotion points (maxPoints).
+# Gear: per slot, the item scoring best for the route (craft_value: +% / flat damage of its lanes, resistance
+#   reduction, granted skills; plus ranks to its skills and masteries), its weapon kind allowed by the route, and the
+#   attribute requirements of the whole set payable with the attribute points; then the best component and augment
+#   that fit each item.
+DV = DATA["devotion"]
+DEVO_MAX = DV["maxPoints"]
+CONS = [c for c in DV["constellations"] if c["starCount"]]   # (one empty Crossroads hub has no stars)
+CON_BY_NAME = {c["name"]: c for c in CONS}       # the five one-star Crossroads share a name: supports use CONS
+
+def _data_id(p):
+    q = p[len("records/items/"):] if p.startswith("records/items/") else p
+    return q.replace(".dbr", "").replace("/", "_")
+
+GEAR_IDS = {i["id"]: i for i in DATA["items"]}
+GEAR_RAW = {}                                       # data.js item id -> raw record path
+for _p in ITEMS:
+    if _data_id(_p) in GEAR_IDS: GEAR_RAW[_data_id(_p)] = _p
+CRAFT_RAW = {}
+for _t in (COMPONENTS, AUGMENTS):
+    for _p in _t: CRAFT_RAW[_data_id(_p)] = _p
+
+def devo_open(cons):
+    """The app's unlock rule (devoAffinityState): repeatedly open a constellation whose required affinity the opened,
+    completed others give. Returns (opened names in order, affinity)."""
+    aff, opened, grow = {}, [], True
+    while grow:
+        grow = False
+        for c in cons:
+            if any(o is c for o in opened): continue
+            if all(aff.get(r["name"], 0) >= r["amount"] for r in c["affinityRequired"]):
+                opened.append(c); grow = True
+                for g in c["affinityGiven"]: aff[g["name"]] = aff.get(g["name"], 0) + g["amount"]
+    return opened, aff
+
+def devo_support(S, score):
+    """S plus the cheapest constellations that let every member open (None if no way within the points)."""
+    S = list(S)
+    for _ in range(16):
+        opened, aff = devo_open(S)
+        if len(opened) == len(S): return S
+        need = {}
+        for c in S:
+            if any(o is c for o in opened): continue
+            for r in c["affinityRequired"]:
+                need[r["name"]] = max(need.get(r["name"], 0), r["amount"] - aff.get(r["name"], 0))
+        need = {k: v for k, v in need.items() if v > 0}
+        best = None
+        for c in CONS:
+            if any(x is c for x in S) or not all(aff.get(r["name"], 0) >= r["amount"] for r in c["affinityRequired"]): continue
+            gain = sum(min(g["amount"], need.get(g["name"], 0)) for g in c["affinityGiven"])
+            if gain <= 0: continue
+            key = (gain / c["starCount"], score.get(c["name"], 0), -c["starCount"])
+            if not best or key > best[0]: best = (key, c)
+        if not best: return None
+        S.append(best[1])
+    return None
+
+def plan_devotions(goal_l, pets, sup):
+    ranked = devotions_for(sup, goal_l, pets, keep=1)
+    score = {d["name"]: d["score"] for d in ranked}
+    why = {d["name"]: d["why"] for d in ranked}
+    S = []
+    for d in ranked:
+        c = CON_BY_NAME.get(d["name"])
+        if not c or any(x is c for x in S): continue
+        T = devo_support(S + [c], score)
+        if T and sum(x["starCount"] for x in T) <= DEVO_MAX: S = T
+    order, _ = devo_open(S)
+    out = []
+    for c in order:
+        n = c["name"]
+        gives = _and([f"{g['amount']} {g['name']}" for g in c["affinityGiven"]])
+        out.append({"id": c["id"], "n": n, "stars": c["starCount"],
+                    "why": (", ".join(why[n]) if score.get(n, 0) >= 6 else "for its affinity") + (f"; gives {gives}" if gives else "")})
+    return out
+
+def item_value(r, goal, skill_paths, ids):
+    sc, why = craft_value(r, goal)
+    for i in range(1, 6):
+        p, lv = r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))
+        if p in skill_paths and lv:
+            sc += 6 * lv; why.append(f"+{lv:g} {NODE[p]['name'] if p in NODE else 'skill'}")
+    for i in range(1, 4):
+        p, lv = r.get(f"augmentMasteryName{i}") or "", top(r.get(f"augmentMasteryLevel{i}"))
+        for c in ids:
+            if f"class{c}" in p and lv:
+                sc += 8 * lv; why.append(f"+{lv:g} to all {mname(c)} skills")
+    if top(r.get("augmentAllLevel")):
+        sc += 10 * top(r.get("augmentAllLevel")); why.append(f"+{top(r.get('augmentAllLevel')):g} to all skills")
+    oa = top(r.get("characterOffensiveAbility"))
+    if oa: sc += oa / 25
+    return sc, why
+
+def plan_gear(goal, GW, ids, skill_paths, pets):
+    """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take."""
+    best = {}
+    for it in DATA["items"]:
+        p = GEAR_RAW.get(it["id"])
+        if not p: continue
+        kind = ITEM_KIND.get(it["cls"])
+        if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
+        sc, why = item_value(ITEMS[p], set() if pets else goal, skill_paths, ids)
+        if sc <= 0: continue
+        best.setdefault(it["slot"], []).append((sc, it, why, p))
+    for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
+    slots = [s for s in DATA["slots"]]
+    need, pick, used = {"str": 0, "dex": 0, "int": 0}, {}, set()
+    pts = lambda n: sum(attr_points(v) for v in n.values() if v)
+    order = sorted(slots, key=lambda s: -(best.get(s["type"], [(0,)])[0][0]))
+    for s in order:
+        for sc, it, why, p in best.get(s["type"], []):
+            if it["name"] in used: continue
+            req = IR.get(p) or {}
+            trial = {k: max(need[k], req.get(k) or 0) for k in need}
+            if pts(trial) > ATTR_POINTS: continue
+            if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
+                break                                 # a two-hander leaves the off-hand empty
+            if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
+                continue
+            pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
+            break
+    comp, aug = {}, {}
+    for sid, (it, _) in pick.items():
+        for table, out in ((DATA["components"], comp), (DATA["augments"], aug)):
+            cands = []
+            for x in table:
+                if it["cls"] not in (x.get("fits") or []): continue
+                raw = (COMPONENTS if table is DATA["components"] else AUGMENTS).get(CRAFT_RAW.get(x["id"]))
+                if not raw: continue
+                sc, why = craft_value(raw, goal)
+                if sc > 0: cands.append((sc, x["levelReq"] or 0, x, why))
+            if cands:
+                sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
+                out[sid] = (x, why)
+    return pick, comp, aug, {k: attr_points(v) for k, v in need.items() if v}
 
 # Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
 # offence counts 1 per kind, defence 0.5.

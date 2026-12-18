@@ -48,6 +48,14 @@ const uiLayout   = readJSON(path.join(TABLES, "ui_layout.json"));
 const skillsRaw  = readJSON(path.join(TABLES, "skills.json"));
 const devoRaw    = readJSON(path.join(TABLES, "devotion.json"));
 const progression = readJSON(path.join(TABLES, "progression.json"));
+// weapon and off-hand type names, the game's own (text_en: tagOneHandedSword ... tagShield, tagOffHand)
+const textEn = readJSON(path.join(EXTRACT, "data", "text_en.json"));
+const WEAPON_TYPE = { WeaponMelee_Sword: "tagOneHandedSword", WeaponMelee_Axe: "tagOneHandedAxe", WeaponMelee_Mace: "tagOneHandedMace",
+  WeaponMelee_Dagger: "tagOneHandedDagger", WeaponMelee_Scepter: "tagOneHandedScepter", WeaponHunting_Ranged1h: "tagOneHandedPistol",
+  WeaponMelee_Sword2h: "tagTwoHandedSword", WeaponMelee_Axe2h: "tagTwoHandedAxe", WeaponMelee_Mace2h: "tagTwoHandedMace",
+  WeaponMelee_Spear2h: "tagTwoHandedSpear", WeaponHunting_Ranged2h: "tagTwoHandedRifle", WeaponArmor_Shield: "tagShield",
+  WeaponArmor_Offhand: "tagOffHand", WeaponMagical_Staff: "tagStaff" };
+const TWO_HANDED = new Set(["WeaponMelee_Sword2h", "WeaponMelee_Axe2h", "WeaponMelee_Mace2h", "WeaponMelee_Spear2h", "WeaponHunting_Ranged2h", "WeaponMagical_Staff"]);
 
 const labelName = (field) => {
   const l = labels[field];
@@ -198,6 +206,8 @@ function buildItem(recPath, rec, slotId) {
     skills,
     set: rec.itemSetName ? String(rec.itemSetName).replace(/^records.*[\/\\]/, "").replace(/\.dbr$/, "") : null,
     cls: rec.Class,                     // which components / augments fit it (CRAFT-1)
+    wtype: WEAPON_TYPE[rec.Class] ? textEn[WEAPON_TYPE[rec.Class]] : undefined,   // UX-10: weapon / off-hand type
+    twoHand: TWO_HANDED.has(rec.Class) || undefined,                                // a two-hander empties the off-hand
   };
 }
 
