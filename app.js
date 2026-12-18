@@ -748,7 +748,8 @@
     const D = curGuide; if (!D || !D.plans || !D.plans[i]) return;
     const prev = state.preview ? state.preview.prev : toSaved();
     applySaved(routeBuild(D, i));
-    state.preview = { name: `${D.tc.routes[i].name} (${D.name})`, prev };
+    state.preview = { name: `${D.tc.routes[i].name} (${D.name})`, prev, a: D.a, b: D.b || null, i,
+                      route: D.plans[i].guide ? D.tc.routes[i].name : null };
     renderApp(); closeAllLayers();
   }
   function keepPreview() {
@@ -784,7 +785,8 @@
       </header>
       <main class="planning-main">
         ${state.preview ? `<section class="preview-bar"><span>Previewing <b>${esc(state.preview.name)}</b></span>
-          <span class="pv-actions"><button data-action="keep-preview">Keep build</button>
+          <span class="pv-actions">${state.preview.route ? `<button class="ghost" data-action="preview-guide">Read the ${esc(state.preview.route)} guide</button>` : ""}
+          <button data-action="keep-preview">Keep build</button>
           <button class="ghost" data-action="discard-preview">Discard preview</button></span></section>` : ""}
         ${classPanelHTML()}
         <section class="paperdoll">${renderPaperdoll()}</section>
@@ -1872,6 +1874,11 @@
       case "dossier": openDossier(); break;   // the build's class, or the first mastery; the footer switches
       case "share": shareBuild(); break;
       case "builds": openBuilds(); break;
+      case "preview-guide": {   // the previewed route's own guide; Back leads to its class guide
+        const P = state.preview, D = P && guideKey(P.a, P.b);
+        if (D) { curGuide = D; openRouteGuide(P.i); }
+        break;
+      }
       case "keep-preview": keepPreview(); break;
       case "discard-preview": discardPreview(); break;
       case "clear":

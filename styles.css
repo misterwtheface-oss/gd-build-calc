@@ -778,7 +778,7 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem;
   max-width: 620px; margin: 0 auto 1rem; padding: .5rem .75rem; }
 .preview-bar b { color: var(--gd-effect-heading); }
-.pv-actions { display: flex; gap: .5rem; }
+.pv-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 /* allocated skills under the paperdoll (UX-9) */
 .alloc-skills { margin: 0 auto 1.25rem; max-width: 620px; padding: .75rem 1rem; }
 .as-grid { display: grid; grid-template-columns: 1fr; gap: .75rem; }
