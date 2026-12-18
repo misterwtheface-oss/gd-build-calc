@@ -119,6 +119,14 @@ HOTBAR = {"attack", "debuff", "timed buff", "summon", "transform", "default atta
 GLOBAL_ROLES = {"passive", "toggle", "timed buff", "proc"}
 BUFF_ROLES = {"passive", "toggle", "timed buff"}  # their % bonuses lift the whole character
 
+def at_rank(v, n):
+    """Value at rank n (arrays are per rank; 0 below rank 1)."""
+    if n < 1: return 0
+    if isinstance(v, list):
+        nums = [x for x in v[:n] if isinstance(x, (int, float))]
+        return nums[-1] if nums else 0
+    return v if isinstance(v, (int, float)) else 0
+
 def chain(path, depth=0, seen=None):
     """The node record plus records it reaches on the player side (buff / modified skill chain)."""
     seen = seen if seen is not None else set()
@@ -1819,16 +1827,20 @@ def route_guide(D, M, ids, r, R, gear):
     dual = 0
     for x in paths:
         dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
-    split = point_split(R, r, ids)                       # DAT-21; its bars give the attributes the requirements count
+    taken = {}
+    split = point_split(R, r, ids, taken)                # DAT-21; its bars give the attributes the requirements count
     # UX-17 / DAT-18: requirements meet the live attribute, so the bars Preview build buys, the devotion path's flat and %
-    # attributes and the build's always-on skills' ones count too (the app's character sheet does the same)
+    # attributes and the build's always-on skills' ones (at the rank taken; points in a node give none themselves) count
+    # too (the app's character sheet does the same)
     free = bar_attrs({x["t"]: x["bar"] for x in split})
     pct = {k: 0 for k in ATTR_FIELD}
     stars = [x for d in devo for c_ in CONS if c_["id"] == d["id"] for st in c_["stars"] for x in st["stats"]]
-    sk_recs = [r_ for c_ in ids for s_ in M[c_].values() if s_["path"] in paths and s_["global"] for _, r_ in chain(s_["path"])]
+    sk_recs = [(r_, taken.get(s_["path"], 0)) for c_ in ids for s_ in M[c_].values()
+               if s_["path"] in paths and s_["global"] for _, r_ in chain(s_["path"])]
     for k, f in ATTR_FIELD.items():
-        free[k] += sum(x["value"] for x in stars if x["field"] == f) + sum(top(r_.get(f)) for r_ in sk_recs)
-        pct[k] = sum(x["value"] for x in stars if x["field"] == f + "Modifier") + sum(top(r_.get(f + "Modifier")) for r_ in sk_recs)
+        free[k] += sum(x["value"] for x in stars if x["field"] == f) + sum(at_rank(r_.get(f), n) for r_, n in sk_recs)
+        pct[k] = (sum(x["value"] for x in stars if x["field"] == f + "Modifier")
+                  + sum(at_rank(r_.get(f + "Modifier"), n) for r_, n in sk_recs))
         free[k] += int(pct[k] / 100 * (ATTR_BASE + free[k]))
     gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free)
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
@@ -1894,10 +1906,11 @@ def route_guide(D, M, ids, r, R, gear):
 
 NODE_CLASS = {n["skill"]: c for c, t in TREE.items() for n in t["nodes"] if n.get("name")}
 
-def point_split(R, r, ids):
+def point_split(R, r, ids, ranks=None):
     """DAT-21: [{t, bar, skills}] per mastery, spending the points exactly as Preview build does (routeBuild in app.js):
     the route's core, its core skills and the suggested fill, each with what it needs at one rank; bars at the core's
-    levels raised to every taken skill's tier; then full rank in that order while the budget lasts."""
+    levels raised to every taken skill's tier; then full rank in that order while the budget lasts. `ranks`, if given,
+    is filled with {skill path: rank taken}."""
     by = {}
     for c in ids:
         for n in TREE[c]["nodes"]:
@@ -1919,6 +1932,7 @@ def point_split(R, r, ids):
     for n in want:
         while room > 0 and skills[n["skill"]] < n["maxLevel"]:
             skills[n["skill"]] += 1; room -= 1
+    if ranks is not None: ranks.update(skills)
     return [{"t": c, "bar": bar.get(c, 1), "skills": sum(v for p, v in skills.items() if NODE_CLASS[p] == c)} for c in ids]
 
 # ---------------------------------------------------------------- route loadouts (DAT-14): devotions and gear
