@@ -243,6 +243,42 @@
     for (const r of Object.values(state.skills)) sum += r;
     return sum;
   }
+  // gear skill ranks (user 2026-12-18): +N to a skill (augmentSkill) and +N to all of a mastery's skills (augmentMastery)
+  // from the equipped items and their components / augments. They count only on a skill with a point, can lift it past
+  // its top manual rank up to its ultimate level, and never raise the mastery bar. tools/combo_dossiers.py gear_ranks()
+  // counts the same for the guides.
+  function gearRanks(v = state) {
+    const out = {}, cids = v.masteries || [];
+    for (const [sid, id] of Object.entries(v.build || {})) {
+      const it = id && byId.get(id); if (!it) continue;
+      for (const x of [it, compById.get((v.comp || {})[sid]), augById.get((v.aug || {})[sid])]) {
+        for (const g of (x && x.skills) || []) {
+          const lv = Number(g.level); if (!(lv > 0)) continue;
+          for (const cid of cids) for (const n of ST.classes[cid]?.nodes || []) {
+            if (n.masteryBar) continue;
+            if ((g.type === "augmentSkill" && n.name === g.name) || (g.type === "augmentMastery" && ST.classes[cid].name === g.name))
+              out[n.skill] = (out[n.skill] || 0) + lv;
+          }
+        }
+      }
+    }
+    return out;
+  }
+  let gearRankKey = "", gearRankCache = {};
+  function gearBonus(path) {                         // recomputed whenever the gear or the masteries change
+    const k = JSON.stringify([state.build, state.comp, state.aug, state.masteries]);
+    if (k !== gearRankKey) { gearRankKey = k; gearRankCache = gearRanks(); }
+    return gearRankCache[path] || 0;
+  }
+  // the rank a skill works at: its points plus gear ranks (only once it has a point), capped at the ultimate level
+  function effRank(n, rank = state.skills[n.skill] || 0) {
+    return rank > 0 ? Math.min(rank + gearBonus(n.skill), n.ultimateLevel || n.maxLevel) : 0;
+  }
+  function gearRanksUsed() {
+    let sum = 0;
+    for (const [p, r] of Object.entries(state.skills)) { const n = nodeByPath.get(p)?.node; if (n && r > 0) sum += effRank(n, r) - r; }
+    return sum;
+  }
   function devoUsed() { return Object.keys(state.devotion).length; }
   // one attribute point per level after the first (playerlevels.dbr characterModifierPoints)
   const attrPointsAvailable = () => (state.level - 1) * (PROG.attributePointsPerLevel ?? 1);
@@ -434,7 +470,7 @@
       const n = nodeByPath.get(path)?.node; if (!n || !onSheet(n) || !skillQualifies(n)) continue;
       for (const sc of n.scaling || []) {
         if (!sc.field || sc.conv === "flag") continue;
-        add(sc.field, sc.scalar ? sc.values[0] : sc.values[rank - 1]);
+        add(sc.field, sc.scalar ? sc.values[0] : sc.values[Math.min(effRank(n, rank), sc.values.length) - 1]);
       }
     }
     for (const k of Object.keys(state.devotion)) {
@@ -668,7 +704,7 @@
       const add = (n, depth) => {
         rows.push(`<button class="as-skill${depth ? " mod" : ""}" style="--d:${depth}" data-skillcard="${esc(n.skill)}">
           ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="">` : `<span class="asset-missing">?</span>`}
-          <span class="as-name">${esc(n.name)}</span><span class="as-rank">${state.skills[n.skill]} / ${n.maxLevel}</span></button>`);
+          <span class="as-name">${esc(n.name)}</span><span class="as-rank${gearBonus(n.skill) ? " gear" : ""}">${effRank(n)} / ${n.maxLevel}</span></button>`);
         for (const m of ranked) if (m.requires === n.skill) add(m, depth + 1);
       };
       ranked.filter((n) => !n.requires || !has.has(n.requires)).sort((a, b) => a.tier - b.tier).forEach((n) => add(n, 0));
@@ -731,7 +767,10 @@
     for (const b of plan.coreBars || plan.bars) bar[b.t] = Math.max(1, b.lvl);   // optional paths raise bars by tier below
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
     let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
-    for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
+    // the loadout's gear ranks reach full rank for some of the points (user 2026-12-18): a skill stops at its top rank
+    // less those ranks, and what that saves goes to the next skills
+    const gr = gearRanks({ masteries: cids, build: plan.load || {}, comp: plan.comp || {}, aug: plan.aug || {} });
+    for (const n of want) while (room > 0 && skills[n.skill] < Math.max(1, n.maxLevel - (gr[n.skill] || 0))) { skills[n.skill]++; room--; }
     // DAT-14: the guide's gear loadout (its requirements take attribute points first), devotion path, components, augments
     const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr) || (plan.load ? "strength" : null);
     const ap = plan.attrPts || {}, attr = { strength: ap.str || 0, dexterity: ap.dex || 0, intelligence: ap.int || 0 };
@@ -1004,7 +1043,8 @@
       else slots.push(`<button class="st-tab add ${state.skill.cid === "__pick__" + i ? "on" : ""}" data-action="st-pick" data-slot="${i}">＋ Add Mastery</button>`);
     }
     const spAvail = skillPointsAvailable(), spUsed = skillPointsUsed();
-    slots.push(`<span class="st-points ${spUsed > spAvail ? "over" : ""}">Skill Points <b>${spUsed}</b> / ${spAvail}</span>`);
+    const gr = gearRanksUsed();
+    slots.push(`<span class="st-points ${spUsed > spAvail ? "over" : ""}">Skill Points <b>${spUsed}</b> / ${spAvail}${gr ? ` <span class="tip-gear">+${gr} from gear</span>` : ""}</span>`);
     // synergy edge dropdown: pick a shared damage type to focus (only with 2 masteries sharing one)
     const e = currentEdge();
     if (e) {
@@ -1128,7 +1168,8 @@
       const edgeCls = amp ? "edge-amp" : (dealer ? "edge-deal" : "");
       const off = rank > 0 && !skillQualifies(n);          // UX-11: the equipped weapons switch it off
       const cls2 = [n.circular ? "circ" : "", rank > 0 ? "allocated" : "", !unlocked ? "locked" : "", maxed ? "maxed" : "", off ? "weapon-off" : "", edgeCls].join(" ");
-      const badge = rank > 0 || unlocked ? `<span class="st-rank">${rank}/${n.maxLevel}</span>` : `<span class="st-lock">🔒</span>`;
+      const eff = effRank(n, rank);                         // gear ranks on top of the points (blue)
+      const badge = rank > 0 || unlocked ? `<span class="st-rank${eff > rank ? " gear" : ""}">${eff}/${n.maxLevel}</span>` : `<span class="st-lock">🔒</span>`;
       return `<div class="st-node ${cls2}" style="left:${pct(n.x, cw)};top:${pct(n.y, ch)};width:${pct(bw, cw)};height:${pct(bh, ch)}"
           data-action="st-node" data-skill="${esc(n.skill)}" title="${esc(n.name)}${off ? ` (needs ${weaponNeedText(n)})` : ""}">
         ${n.icon ? `<img src="assets/${esc(n.icon)}" alt="">` : `<span class="asset-missing" title="Missing icon: ${esc(n.skill)}">?</span>`}
@@ -1501,11 +1542,12 @@
     // node.lines are already the game's lines in the game's order; the old raw list keeps its hide-list and sort
     const stats = node.lines ? node.lines : (node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
       .sort((a, b) => (TIP_CAT[a.cat] ?? 8) - (TIP_CAT[b.cat] ?? 8));
+    const er = effRank(node, rank), gb = er - rank;
     const line = (sc) => {
-      const r = rank > 0 ? rank : 1, last = rank > 0 && rank < node.maxLevel && !sc.scalar;
+      const r = Math.max(er, 1), last = rank > 0 && rank < node.maxLevel && er < (node.ultimateLevel || node.maxLevel) && !sc.scalar;
       if (sc.tpl) return `<li>${tipLineHTML(sc, r, last ? r + 1 : null)}</li>`;
       const cur = valAt(sc, r);
-      const nxt = last ? valAt(sc, rank + 1) : null;
+      const nxt = last ? valAt(sc, r + 1) : null;
       return `<li>${tipStat(sc, cur)}${nxt != null && nxt !== cur ? ` <span class="tip-next">→ ${esc(String(nxt) + tipUnit(sc.conv))}</span>` : ""}</li>`;
     };
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
@@ -1513,7 +1555,7 @@
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
       ${weaponNeedText(node) ? `<div class="tip-sub ${skillQualifies(node) ? "" : "tip-warn"}">Needs ${esc(weaponNeedText(node))}${skillQualifies(node) ? "" : " (not equipped: inactive)"}</div>` : ""}
       ${view ? `<div class="tip-rank"><span>Rank <b>${rank}</b> / ${node.maxLevel} <span class="muted">(top rank, as in the guide)</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
-        <span>Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
+        <span>Rank <b>${er}</b> / ${node.maxLevel}${gb ? ` <span class="tip-gear">(${rank} + ${gb} from gear)</span>` : node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
         <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}
       ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
       ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}

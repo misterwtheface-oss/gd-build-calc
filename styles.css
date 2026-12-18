@@ -782,6 +782,8 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .as-skill.mod img { width: 26px; height: 26px; }
 .as-name { flex: 1; }
 .as-rank { color: var(--gd-number); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a rank raised by gear (+N to a skill / to all of a mastery's skills) */
+.st-rank.gear, .st-node.maxed .st-rank.gear, .as-rank.gear, .tip-gear { color: #7fc4ff; }
 /* saved builds (UX-8) */
 .sb-save { display: flex; gap: .5rem; align-items: center; margin-bottom: .75rem; }
 .sb-input { flex: 1; min-width: 0; }

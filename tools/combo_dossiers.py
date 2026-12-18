@@ -29,6 +29,7 @@ ME = jload(os.path.join(EXT, "data", "model", "mastery_edges.json"))
 GE = jload(os.path.join(EXT, "data", "model", "gear_edges.json"))
 IR = jload(os.path.join(EXT, "data", "model", "item_requirements.json"))   # Physique/Cunning/Spirit per item, from code
 ITEMS = jload(os.path.join(EXT, "data", "tables", "items.json"))
+ITEMS.update(jload(os.path.join(EXT, "data", "tables", "relics.json")))   # relics (the 14th slot) have their own table
 _js = open(os.path.join(APP, "data.js"), encoding="utf-8").read()
 DATA = json.loads(_js[_js.index("{"):_js.rstrip().rstrip(";").rindex("}") + 1])
 TREE = DATA["skilltree"]["classes"]
@@ -610,7 +611,7 @@ def build(*ids):
     for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
         R["text"] = route_text(D, R)
         R["guide"] = route_guide(D, M, ids, r, R, gm)       # DAT-13
-        del R["_picked"], R["_core"]
+        del R["_picked"], R["_core"], R["_alts"]
     return D
 
 # ---------------------------------------------------------------- attributes (DAT-10)
@@ -723,6 +724,32 @@ def is_pet_route(r):
     """The pets carry the damage: "Vitality (pets)", "Pets: Bleeding", or a route named for pets / summons."""
     return "pets" in (r.get("lane") or "").lower() or bool(re.search(r"\bpets?\b|\bsummon", r.get("name", ""), re.I))
 
+def main_cd(M, c, s, picked):
+    """A picked attack's cooldown with its picked modifiers' skillCooldownTime (as the hotbar counts it)."""
+    return max(0, (s["cd"] or 0) + sum(top(rec(M[c][k]["path"]).get("skillCooldownTime")) for k in s["children"] if k in picked))
+
+def one_each(M, picked, core):
+    """A build runs one main attack and one Exclusive (user 2026-12-18): the route text also names alternatives ("Run X,
+    or Y if ...") and side mentions, so keep the first of each (core first, then text order) and drop the rest with
+    their modifiers, unless a kept skill needs it. In place."""
+    order = sorted(picked, key=lambda p: (picked[p][1]["name"] not in core, list(core).index(picked[p][1]["name"])
+                                          if picked[p][1]["name"] in core else 0))
+    def is_spam(p):
+        c, s = picked[p]
+        if s["parent"] in picked: return False
+        return s["role"] == "default attack" or (s["role"] == "attack" and is_main(main_cd(M, c, s, picked), s["dur"]))
+    mains = [p for p in order if is_spam(p)]
+    excls = [p for p in order if picked[p][1]["exclusive"]]
+    drop = set(mains[1:]) | set(excls[1:])
+    drop |= {p for p in picked if picked[p][1]["parent"] in drop}
+    needed = {n for p in picked if p not in drop for n in picked[p][1]["needs"]}
+    gone = drop - needed
+    alts = {"main": [picked[p][1]["name"] for p in mains[1:] if p in gone],
+            "excl": [picked[p][1]["name"] for p in excls[1:] if p in gone]}
+    for p in gone:
+        del picked[p]
+    return alts
+
 LEAVE_OUT = re.compile(r"^(Leave out|Skip)\b|\bLeave \*\*.+?\*\* off\b|\bskip it\b|\bpoorly\b")
 
 def route_plan(M, ids, r):
@@ -738,6 +765,7 @@ def route_plan(M, ids, r):
             c, s = by_name[n]
             picked.setdefault(s["path"], (c, s))
     pre_needs(M, picked)
+    alts = one_each(M, picked, r.get("core", []))
     bars = {c: 1 for c in ids}                       # picking a mastery puts it at level 1
     for c, s in picked.values():
         bars[c] = max(bars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
@@ -764,7 +792,7 @@ def route_plan(M, ids, r):
     cbars = {c: 1 for c in ids}
     for c, s in cp.values():
         cbars[c] = max(cbars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
-    return {"_picked": picked, "_core": cp, "skills": [s["name"] for _, s in picked.values()],
+    return {"_picked": picked, "_core": cp, "_alts": alts, "skills": [s["name"] for _, s in picked.values()],
             "coreSkills": [s["name"] for _, s in cp.values()], "coreBars": [{"t": c, "lvl": cbars[c]} for c in ids],
             "core": sum(cbars.values()) + sum(NODE[p]["maxLevel"] for p in cp if p in NODE),
             "bars": [{"t": c, "lvl": bars[c]} for c in ids], "min": sum(bars.values()) + len(picked),
@@ -1158,6 +1186,10 @@ def route_guide(D, M, ids, r, R, gear):
                 cand += 1
                 add.insert(0, it(s["name"], f"{an(ML)} {ML} attack you can press constantly"))
     if mains: say.append(f"Main attack: {_and(mains)}; the rest of the bar is cast on cooldown.")
+    alt = R["_alts"]
+    if alt["main"] and mains:
+        say.append(f"The route also names {_and(['**' + n + '**' for n in alt['main']])} as a main attack: swap "
+                   f"{'it' if len(alt['main']) == 1 else 'one'} in for {mains[0]} rather than running both.")
     elif pet_route: say.append("The pets deal the damage; your buttons summon them, debuff the enemy and buff the pack.")
     elif form: say.append(f"**{form}** carries the attacks while it lasts; the other buttons are cast around it.")
     elif weapon_route: say.append("No spam skill is picked, so the default weapon attack is the main attack and the "
@@ -1391,6 +1423,16 @@ def route_guide(D, M, ids, r, R, gear):
     # includes any mastery levels it needs beyond what is already bought; the fill takes the best that still fit.
     say = [bits["points"]]
     CP = R["_core"]
+    # DAT-14: the gear loadout first (scored for the route's own skills), so the ranks it adds (+N to a skill, +N to all
+    # of a mastery's skills) count in the points: a skill reaches full rank with that many fewer points (user 2026-12-18)
+    dual = 0
+    for x in P:
+        dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
+    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, P, pet_route, dual)
+    GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
+    saved = lambda s: min(GR.get(s["path"], 0), max(0, NODE[s["path"]]["maxLevel"] - 1)) if s["path"] in NODE else 0
+    core_saved = sum(saved(s) for _, s in CP.values())
+    R["core"] -= core_saved
     lv = lambda s: TIER_LEVELS[(s["tier"] or 1) - 1]
     take = []
     for c, s in CP.values():                             # the reach a core skill alone pays: levels past the rest of the core
@@ -1402,7 +1444,7 @@ def route_guide(D, M, ids, r, R, gear):
     bar = {b["t"]: b["lvl"] for b in R["bars"]}
     cur = {b["t"]: b["lvl"] for b in R["coreBars"]}
     open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
-    ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
+    ranks = lambda s: NODE[s["path"]]["maxLevel"] - saved(s) if s["path"] in NODE else 1
     need = lambda fam: {c: max(TIER_LEVELS[(x["tier"] or 1) - 1] for cc, x in fam if cc == c) for c in {cc for cc, _ in fam}}
     unit = lambda n, fam, sc, why, k: {"n": n, "names": [x["name"] for _, x in fam], "ranks": sum(ranks(x) for _, x in fam),
                                        "need": need(fam), "s": sc, "why": why, "k": k,
@@ -1448,8 +1490,8 @@ def route_guide(D, M, ids, r, R, gear):
             # Debuffs, buffs and always-on skills cost little or no upkeep, so they keep their full value.
             spam = s["role"] == "default attack" or is_main(s["cd"] or 0, s["dur"])
             if spam and (mains or weapon_route or form):
-                sc *= 0.4; note = "; a second spam attack, so it competes with the main one"
-            elif not spam:
+                continue                                 # one main attack per build (user 2026-12-18)
+            if not spam:
                 sc *= 0.75
         elif s["role"] == "debuff" and s["dur"]:
             note = f"; lasts {s['dur']:g}s, so it costs one cast per {s['dur']:g}s"
@@ -1512,6 +1554,11 @@ def route_guide(D, M, ids, r, R, gear):
             for u in units[:12]]
     pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
     used = spare - left                                  # real spend: shared reach is counted once
+    gsk = [(s["name"], GR[s["path"]]) for _, s in picked.values() if GR.get(s["path"])]
+    if gsk:
+        say.append("The loadout's gear adds " + _and([f"+{v} to {n}" for n, v in gsk])
+                   + (f": full rank in the core costs {pts(core_saved)} less ({R['core']} points)" if core_saved else "")
+                   + "; those ranks count only once a skill has a point, and they can lift it past its normal top rank.")
     if spare < 0:
         say.append("The core alone is over the cap: max the first core skills and leave the last below full rank.")
     elif units:
@@ -1531,15 +1578,8 @@ def route_guide(D, M, ids, r, R, gear):
     secs.append(sp)
 
     # DAT-14: the devotion path and gear loadout Preview build loads with the skills
-    by_nm = {s["name"]: s["path"] for _, s in allsk}
-    paths = set(CP) | {by_nm[n] for n in R["extra"] if n in by_nm}
     sup = set().union(*[{k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2} for c in ids])
     devo = plan_devotions(goal_l, pet_route, sup)
-    dual = 0
-    for x in paths:
-        nd = NODE.get(x)
-        if nd: dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0)
-    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual)
     R["devo"] = [d["id"] for d in devo]
     R["load"] = {k: v[0]["id"] for k, v in gear_pick.items()}
     R["comp"] = {k: v[0]["id"] for k, v in comp.items()}
@@ -1667,6 +1707,29 @@ def item_value(r, goal, skill_paths, ids):
     if oa: sc += oa / 25
     return sc, why
 
+def gear_ranks(items, ids, M):
+    """{skill path: ranks} the equipped items (and their components / augments) add to the build's skills: +N to a
+    skill (augmentSkill, matched by name in the build's masteries) and +N to all of a mastery's skills (augmentMastery).
+    The app counts the same (gearRanks in app.js)."""
+    out = {}
+    for x in items:
+        for g in x.get("skills") or []:
+            lv = g.get("level")
+            if not isinstance(lv, (int, float)) or lv <= 0: continue
+            for c in ids:
+                for s in M[c].values():
+                    if (g["type"] == "augmentSkill" and s["name"] == g["name"]) or (
+                            g["type"] == "augmentMastery" and mname(c) == g["name"]):
+                        out[s["path"]] = out.get(s["path"], 0) + int(lv)
+    return out
+
+def item_general(r):
+    """(score, words) of an item's build-wide stats (GENERAL weights, resistances): the filler for a slot where no item
+    adds to the build's lanes or skills."""
+    got = {w: v for f, w, v in GENERAL if top(r.get(f)) > 0}
+    if any(RE_RESIST.match(f) and top(x) > 0 for f, x in r.items()): got["+resistances"] = .5
+    return sum(got.values()), list(got)
+
 def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
     """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take."""
     best = {}
@@ -1692,8 +1755,9 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
         if it["slot"] == "offhand" and need_off and kind != "Offhand": continue
         if it["slot"] == "mainhand" and not main_ok(kind): continue
         sc, why = item_value(ITEMS[p], set() if pets else goal, skill_paths, ids)
-        if sc <= 0 and not ((need_shield and kind == "Shield") or (need_off and kind == "Offhand")): continue
-        sc = max(sc, (it["levelReq"] or 0) / 1000)         # a needed shield with no lane value: the highest level
+        if sc <= 0:                                    # every slot gets an item (user 2026-12-18): with nothing for the
+            g, w = item_general(ITEMS[p])              # lanes, the best build-wide stats, then the highest level
+            sc, why = g / 100 + (it["levelReq"] or 0) / 100000, (["for " + _and(w)] if w else [])
         best.setdefault(it["slot"], []).append((sc, it, why, p))
         # dual wielding (UX-11): a one-hander of a kind the build's skills enable can also go in the off-hand
         if it["slot"] == "mainhand" and (GW is None or kind in GW) and (
@@ -1705,12 +1769,22 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
     pts = lambda n: sum(attr_points(v) for v in n.values() if v)
     order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
                                          -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
+    # every armour / jewelry slot gets an item (user 2026-12-18): a pick must leave each still-empty one an item whose
+    # requirements the attribute points can pay
+    reqs = {t: {tuple((IR.get(x[3]) or {}).get(k) or 0 for k in need) for x in v} for t, v in best.items()}
+    def leaves_room(trial, done):
+        for o in slots:
+            if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
+            if not any(pts({k: max(trial[k], r[i]) for i, k in enumerate(need)}) <= ATTR_POINTS for r in reqs.get(o["type"], ())):
+                return False
+        return True
     for s in order:
         for sc, it, why, p in best.get(s["type"], []):
             if it["name"] in used: continue
             req = IR.get(p) or {}
             trial = {k: max(need[k], req.get(k) or 0) for k in need}
             if pts(trial) > ATTR_POINTS: continue
+            if not leaves_room(trial, set(pick) | {s["id"]}): continue
             if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
                 break                                 # a two-hander leaves the off-hand empty
             if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
