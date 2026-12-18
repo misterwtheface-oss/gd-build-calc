@@ -1352,7 +1352,14 @@ def route_guide(D, M, ids, r, R, gear):
     # includes any mastery levels it needs beyond what is already bought; the fill takes the best that still fit.
     say = [bits["points"]]
     CP = R["_core"]
-    take = [it(s["name"], "core: full rank") for _, s in CP.values()]
+    lv = lambda s: TIER_LEVELS[(s["tier"] or 1) - 1]
+    take = []
+    for c, s in CP.values():                             # the reach a core skill alone pays: levels past the rest of the core
+        others = [lv(x) for cc, x in CP.values() if cc == c and x is not s]
+        gap = lv(s) - max(others + [1])
+        take.append(it(s["name"], "core: full rank" + (f"; the only core skill this deep in {mname(c)}, it costs "
+                                                      f"{gap} more mastery levels to reach (level {lv(s)})" if gap > 0 and others else
+                                                      f"; reaching it takes {mname(c)} to level {lv(s)}" if gap > 0 else "")))
     bar = {b["t"]: b["lvl"] for b in R["bars"]}
     cur = {b["t"]: b["lvl"] for b in R["coreBars"]}
     open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
@@ -1411,27 +1418,36 @@ def route_guide(D, M, ids, r, R, gear):
         if s["exclusive"]:
             u["k"], u["why"] = 0, "the Exclusive: " + u["why"]
         units.append(u)
-    units.sort(key=lambda u: (u["k"], -u["s"], u["ranks"]))
+    # Value per point (user 2026-12-17: "cost to reach"). A path's points are its ranks plus the mastery levels still
+    # to buy to reach its tier; that reach is shared among every useful path the same raise unlocks (the more a tier
+    # holds that the build wants, the easier the trip), and paths are re-priced after each pick (once a tier is
+    # reached, the next path there pays nothing to reach it). Weights: an Exclusive is a capstone whose one record
+    # understates it (x3); a skill the route names carries the author's intent (x1.5).
+    for u in units:
+        u["v"] = u["s"] * (3 if u["k"] == 0 else 1.5 if u["k"] == 1 else 1)
     spare = R["budget"] - R["core"]
 
-    def price(u):                                        # ranks plus the mastery levels still to buy
+    def price(u, pool):
         raise_ = {c: l - cur[c] for c, l in u["need"].items() if l > cur[c]}
-        u["cost"] = u["ranks"] + sum(raise_.values())
-        u["raise"] = "".join(f"; raises {mname(c)} to level {u['need'][c]} (+{v} points)" for c, v in raise_.items())
+        share = sum(v / (1 + sum(1 for o in pool if o is not u and o["need"].get(c, 0) > cur[c])) for c, v in raise_.items())
+        u["reach"], u["cost"] = sum(raise_.values()), u["ranks"] + sum(raise_.values())
+        u["dens"] = u["v"] / (u["ranks"] + share)
+        u["raise"] = "".join(f"; {v} of them to reach {mname(c)} level {u['need'][c]}" for c, v in raise_.items())
         return u["cost"]
-    fill, left, part = [], max(0, spare), None
-    for u in units:
-        if price(u) <= left:
-            fill.append(u); left -= u["cost"]
-            for c, l in u["need"].items(): cur[c] = max(cur[c], l)
-        elif left and (u["cost"] * 0.75 <= left or u["k"] == 1) and u["cost"] - u["ranks"] < left:
-            part, left = u, 0                            # a strong (or route-named) path that mostly fits takes the rest
-            break
-    for u in units:
-        if u not in fill and u is not part: price(u)
-    rest = [u for u in units if u not in fill and u is not part]
-    if left and rest and not part:                       # too few points for a whole path: the next one's first ranks
-        part = next((u for u in rest if u["cost"] - u["ranks"] < left), None)
+    fill, left, part, pool = [], max(0, spare), None, list(units)
+    while pool:
+        for u in pool: price(u, pool)
+        fit = [u for u in pool if u["cost"] <= left]
+        if not fit: break
+        u = max(fit, key=lambda x: (x["dens"], -x["cost"]))
+        fill.append(u); pool.remove(u); left -= u["cost"]
+        for c, l in u["need"].items(): cur[c] = max(cur[c], l)
+    for u in pool: price(u, pool)
+    pool.sort(key=lambda x: -x["dens"])
+    if left and pool:                                    # the rest goes into the best path whose reach still fits
+        ok = [u for u in pool if u["reach"] < left]          # prefer one the rest mostly fills (a quarter or more)
+        part = next((u for u in ok if left >= u["cost"] / 4), ok[0] if ok else None)
+    units = fill + ([part] if part else []) + [u for u in pool if u is not part]
     R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
     opts = [it(u["n"], f"{u['cost']} points: {u['why']}{u['raise']}", "suggested" if u in fill else "partly" if u is part else None)
             for u in units[:12]]
@@ -1440,8 +1456,9 @@ def route_guide(D, M, ids, r, R, gear):
     if spare < 0:
         say.append("The core alone is over the cap: max the first core skills and leave the last below full rank.")
     elif units:
-        say.append(f"The core build leaves {pts(spare)} for the optional paths below: the Exclusive if the route has "
-                   "none, then the route's other skills, then what else its mastery levels unlock"
+        say.append(f"The core build leaves {pts(spare)} for the optional paths below, ranked by value per point: a path's "
+                   "points include the mastery levels still needed to reach its tier, shared with every other path that "
+                   "raise opens (those levels still add the mastery's own health and attributes)"
                    + (f"; the suggested fill ({_and([u['n'] for u in fill])}) uses {used}" if fill else "")
                    + (f"; {part['n']} takes the {'rest' if fill else pts(spare)} ({pts(spare - used)} of its {part['cost']})" if part else "")
                    + (f"; {pts(left)} stay free for a deeper skill if you raise a mastery" if left and not part else "")
