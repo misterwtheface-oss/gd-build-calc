@@ -233,7 +233,13 @@ def mastery_skills(cid):
         if role == "attack" and not dmg and not a["rr"] and not a["deb"]:
             role = "timed buff"                                      # e.g. a link/shield with no damage
         out[n["skill"]] = dict(name=n["name"], path=n["skill"], role=role, cls=r.get("Class"), tier=n.get("tier", 1),
-                               parent=n.get("requires"), exclusive=bool(n.get("exclusive")), x=n["x"], y=n["y"],
+                               # the base it rides on; a game prerequisite on a skill of its own (Feral Hunger -> Brute
+                               # Force) is a need, not a base
+                               parent=None if n.get("requiresGame") and role not in CHILD_ROLES else n.get("requires"),
+                               # what the game makes it need first (skillDependancy: Feral Hunger -> Brute Force); any = one of
+                               needs=n.get("requiresAll") or n.get("requiresAny") or ([n["requires"]] if n.get("requires") else []),
+                               needsAll=bool(n.get("requiresAll")) or not n.get("requiresAny"),
+                               exclusive=bool(n.get("exclusive")), x=n["x"], y=n["y"],
                                pet=None, **a)
     # unresolved children: a pet modifier belongs to the summon whose pet carries its petSkillName (pets.json
     # abilities -> summonedBy); any other modifier sits on its base's row (nearest base to the left).
@@ -690,6 +696,21 @@ def fam_types(fam):
                 t |= expand({CONV_NAME.get(to, to)})
     return t
 
+def pre_needs(M, picked):
+    """Add what picked skills need first (in place, repeated until stable): every listed need, or for an "any one of"
+    list (the game's skillDependancy, e.g. Nidalla's Hidden Hand: one of three Nightblade attacks) the first, only
+    when none of the list is already picked."""
+    grew = True
+    while grew:
+        grew = False
+        for c, s in list(picked.values()):
+            needs = [p for p in s["needs"] if p in M[c]]
+            if not needs: continue
+            add = [p for p in needs if p not in picked] if s["needsAll"] else (
+                [] if any(p in picked for p in needs) else needs[:1])
+            for p in add:
+                picked[p] = (c, M[c][p]); grew = True
+
 def is_pet_route(r):
     """The pets carry the damage: "Vitality (pets)", "Pets: Bleeding", or a route named for pets / summons."""
     return "pets" in (r.get("lane") or "").lower() or bool(re.search(r"\bpets?\b|\bsummon", r.get("name", ""), re.I))
@@ -704,13 +725,11 @@ def route_plan(M, ids, r):
             named += re.findall(r"\*\*(.+?)\*\*", sent)
     names = uniq(list(r.get("core", [])) + named)
     picked = {}
-    for n in names:
-        if n not in by_name:
-            continue                                  # a devotion or item, not a tree skill
-        c, s = by_name[n]
-        while s and s["path"] not in picked:          # a modifier needs its base skill
-            picked[s["path"]] = (c, s)
-            s = M[c].get(s["parent"]) if s["parent"] else None
+    for n in names:                                  # the named skills first, so an "any one of" need can see them
+        if n in by_name:                             # (a name not in the trees is a devotion or item)
+            c, s = by_name[n]
+            picked.setdefault(s["path"], (c, s))
+    pre_needs(M, picked)
     bars = {c: 1 for c in ids}                       # picking a mastery puts it at level 1
     for c, s in picked.values():
         bars[c] = max(bars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
@@ -732,12 +751,8 @@ def route_plan(M, ids, r):
     pet_route = is_pet_route(r)
     attr = None if pet_route else "Cunning" if main in CUNNING_TYPES else ("Spirit" if main in TYPE_ORDER else None)
     other = [x for x in types if (x in CUNNING_TYPES) != (attr == "Cunning")] if attr else []
-    cp = {}                                          # the core: the route's core skills and the bases they need
-    for c, s in picked.values():
-        if s["name"] in set(r.get("core", [])):
-            while s and s["path"] not in cp:
-                cp[s["path"]] = (c, s)
-                s = M[c].get(s["parent"]) if s["parent"] else None
+    cp = {p: cs for p, cs in picked.items() if cs[1]["name"] in set(r.get("core", []))}   # the core: core skills
+    pre_needs(M, cp)                                 # and what they need (bases, the game's prerequisites)
     cbars = {c: 1 for c in ids}
     for c, s in cp.values():
         cbars[c] = max(cbars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
@@ -1414,8 +1429,13 @@ def route_guide(D, M, ids, r, R, gear):
                 sc *= 0.75
         elif s["role"] == "debuff" and s["dur"]:
             note = f"; lasts {s['dur']:g}s, so it costs one cast per {s['dur']:g}s"
-        u = unit(s["name"], [(c, s)] + [(c, k) for k in kids], sc,
-                 ", ".join(w) + (f"; with {_and([k['name'] for k in kids])}" if kids else "") + note, 2)
+        tmp = {x: picked[x] for x in P}; tmp[s["path"]] = (c, s)
+        pre_needs(M, tmp)
+        pre = [cs[1] for x, cs in tmp.items() if x not in P and x != s["path"]]
+        u = unit(s["name"], [(c, s)] + [(c, k) for k in kids] + [(c, x) for x in pre], sc,
+                 ", ".join(w) + (f"; with {_and([k['name'] for k in kids])}" if kids else "")
+                 + (f"; needs a point in {_and([x['name'] for x in pre])} first" if pre else "") + note, 2)
+        u["ranks"] -= sum(ranks(x) - 1 for x in pre)      # the prerequisite needs one point, not full rank
         if s["exclusive"]:
             u["k"], u["why"] = 0, "the Exclusive: " + u["why"]
         units.append(u)

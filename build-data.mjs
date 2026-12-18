@@ -432,7 +432,7 @@ const skilltree = {
 if (!skilltree.canvas.bg) errors.push(`skill-tree bg missing: ${stSrc.canvas.bg}`);
 if (!skilltree.classSelectBg) errors.push(`class-selection bg missing`);
 skilltree.bannerArt.forEach((a, i) => { if (!a) errors.push(`class-selection nameplate ${i + 1} missing`); });
-let stIcons = 0, stNodes = 0, stMods = 0, stModRes = 0;
+let stIcons = 0, stNodes = 0, stMods = 0, stModRes = 0, stDeps = 0;
 
 for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   // pre-index this class's non-modifier ("base") nodes for prereq resolution
@@ -492,6 +492,20 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         }
         if (base) { requires = base.n.skill; stModRes++; }
       }
+      // the game's own prerequisite overrides the resolver: record field skillDependancy (Skill::GetSkillDependancies
+      // @ 103c0040, read by SkillProfile with skillDependancyAll, default 0 = any one of the list). Weapon pool skills
+      // need their passive (Feral Hunger -> Brute Force), Nidalla's Hidden Hand any of the three Nightblade attacks.
+      let requiresAny, requiresAll, requiresGame;
+      const dep = rec.skillDependancy || sRec.skillDependancy;
+      if (dep && !n.masteryBar) {
+        const inTree = new Set(enriched.map((x) => x.n.skill.toLowerCase()));
+        const byLower = new Map(enriched.map((x) => [x.n.skill.toLowerCase(), x.n.skill]));
+        const ds = (Array.isArray(dep) ? dep : String(dep).split(";")).map((d) => d.trim().toLowerCase()).filter((d) => inTree.has(d)).map((d) => byLower.get(d));
+        if (ds.length) {
+          requires = ds[0]; requiresGame = true; stDeps++;
+          if (ds.length > 1) { if (N(rec.skillDependancyAll || sRec.skillDependancyAll) === 1) requiresAll = ds; else requiresAny = ds; }
+        } else warnings.push(`skill dependency outside the tree: class ${cid} ${n.name || n.skill} -> ${dep}`);
+      }
       const ranks = N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1;
       const _scaling = n.masteryBar ? [] : skillScaling(sRec, ranks);
       const _lines = n.masteryBar ? [] : tooltipLines(sRec, { ranks, skillClass: sRec.Class });   // the game's tooltip lines (DAT-9)
@@ -520,7 +534,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         exclusive: N(sRec.exclusiveSkill) === 1 || undefined,
         maxLevel: N(sRec.skillMaxLevel) || (n.masteryBar ? barMax : 1),
         ultimateLevel: N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1,
-        requires,
+        requires, requiresAny, requiresAll, requiresGame,
         desc: sRec.desc || rec.desc || null,
         deals: _edge.deals.length ? _edge.deals : undefined,
         buffs: _edge.buffs.length ? _edge.buffs : undefined,
@@ -653,7 +667,7 @@ console.log("── GD data hygiene report ────────────�
 console.log(`✓ ${items.length} items, ${masteries.length} masteries, ${traits.length} traits, ${iconCount} icons copied`);
 const byRarity = items.reduce((a, i) => ((a[i.rarity] = (a[i.rarity] || 0) + 1), a), {});
 console.log(`  rarity: ${Object.entries(byRarity).map(([k, v]) => `${k}=${v}`).join(", ")}`);
-console.log(`  paperdoll: ${paperdoll.slots.length} slots · skilltree: ${Object.keys(skilltree.classes).length} classes, ${stIcons}/${stNodes} nodes iconed, ${stModRes}/${stMods} modifier prereqs resolved`);
+console.log(`  paperdoll: ${paperdoll.slots.length} slots · skilltree: ${Object.keys(skilltree.classes).length} classes, ${stIcons}/${stNodes} nodes iconed, ${stModRes}/${stMods} modifier prereqs resolved, ${stDeps} game prerequisites (skillDependancy)`);
 console.log(`  devotion: ${constellations.length} constellations, ${dvPixels}/${dvStars} stars placed · budgets: L${progression.maxPlayerLevel}, ${progression.maxDevotionPoints} devo, mastery bar ${progression.masteryBarMax}`);
 if (errors.length) { console.log(`✗ ${errors.length} error(s):`); errors.slice(0, 40).forEach((e) => console.log(`    ${e}`)); if (errors.length > 40) console.log(`    …and ${errors.length - 40} more`); }
 if (warnings.length) { console.log(`⚠ ${warnings.length} warning(s):`); warnings.forEach((w) => console.log(`    ${w}`)); }

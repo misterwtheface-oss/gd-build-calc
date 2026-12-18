@@ -259,7 +259,7 @@
         if (!info || !state.masteries.includes(info.cid)) { delete state.skills[path]; changed = true; continue; }
         const n = info.node;
         if (!tierUnlocked(info.cid, n.tier)) { delete state.skills[path]; changed = true; continue; }
-        if (n.requires && !(state.skills[n.requires] > 0)) { delete state.skills[path]; changed = true; continue; }
+        if (!skillReqMet(n)) { delete state.skills[path]; changed = true; continue; }
         if (state.skills[path] > n.maxLevel) { state.skills[path] = n.maxLevel; changed = true; }
         if (state.skills[path] <= 0) { delete state.skills[path]; changed = true; }
       }
@@ -663,7 +663,10 @@
     // DAT-13: the core build first, then the guide's suggested optional paths (skills the route's mastery levels
     // already unlock) while the level-100 points last
     const want = [...new Set([...route.core, ...(plan.coreSkills || plan.skills), ...(plan.extra || [])])].map(find).filter(Boolean);
-    for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) skills[x.skill] = 1;
+    for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) {
+      skills[x.skill] = 1;
+      if (x.requiresAny && x.requiresAny.some((p) => skills[p] || want.some((w) => w.skill === p))) break;   // one of them is enough
+    }
     for (const b of plan.coreBars || plan.bars) bar[b.t] = Math.max(1, b.lvl);   // optional paths raise bars by tier below
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
     let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
@@ -1008,7 +1011,7 @@
     const sel = selectedEdgeTypes();   // Set of focused damage types (null = synergy off)
     const nodeHTML = named.map((n) => {
       const rank = state.skills[n.skill] || 0;
-      const unlocked = tierUnlocked(cid, n.tier) && (!n.requires || (state.skills[n.requires] > 0));
+      const unlocked = tierUnlocked(cid, n.tier) && skillReqMet(n);
       const maxed = rank >= n.maxLevel;
       // amplifier (buffs the type) vs dealer (deals it) — coloured differently; amp takes the ring
       const amp = sel && (n.buffs || []).some((t) => sel.has(t));
@@ -1059,7 +1062,7 @@
     const rank = state.skills[path] || 0;
     if (delta > 0) {
       if (!tierUnlocked(cid, node.tier)) return flash("Requires mastery level " + (TIER_LEVELS[node.tier - 1]));
-      if (node.requires && !(state.skills[node.requires] > 0)) return flash("Requires its base skill first");
+      if (!skillReqMet(node)) return flash(`Requires ${reqText(node)} first`);
       if (rank >= node.maxLevel) return;
       if (skillPointsUsed() >= skillPointsAvailable()) return flash("No skill points remaining");
       state.skills[path] = rank + 1;
@@ -1365,11 +1368,23 @@
     const more = nextR != null && pv(nextR) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(nextR))}</span>` : "";
     return render(r, true) + more;
   }
+  // prerequisite (build-data `requires`; the game's skillDependancy lists add requiresAny / requiresAll)
+  function skillReqMet(n, skills = state.skills) {
+    if (n.requiresAll) return n.requiresAll.every((p) => skills[p] > 0);
+    if (n.requiresAny) return n.requiresAny.some((p) => skills[p] > 0);
+    return !n.requires || skills[n.requires] > 0;
+  }
+  function reqText(n) {
+    const nm = (p) => nodeByPath.get(p)?.node?.name || "?";
+    if (n.requiresAll) return n.requiresAll.map(nm).join(" and ");
+    if (n.requiresAny) return "one of " + n.requiresAny.map(nm).join(", ");
+    return n.requires ? nm(n.requires) : "";
+  }
   function buildTooltipHTML(node, cid, rank, view = false) {
     const cname = ST.classes[cid]?.name || "";
     const tierReq = TIER_LEVELS[node.tier - 1] || 1;
     const type = node.kind || (node.circular ? "Modifier" : "Skill");
-    const baseName = node.requires ? nodeByPath.get(node.requires)?.node?.name : null;
+    const baseName = node.requires ? reqText(node) : null;
     const valAt = (sc, r) => sc.scalar ? sc.values[0] : sc.values[Math.min(Math.max(r, 1), sc.values.length) - 1];
     // node.lines (DAT-9): the game's tooltip lines, tpl with {i} / {i:1} placeholders over per-rank args; a line
     // without tpl is a generic labelled stat (labels.json fallback)
@@ -1385,7 +1400,7 @@
     };
     const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
-      <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · Modifies ${esc(baseName)}` : ""}</div>
+      <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
       ${view ? `<div class="tip-rank"><span>Rank <b>${rank}</b> / ${node.maxLevel} <span class="muted">(top rank, as in the guide)</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${rank}</b> / ${node.maxLevel}${node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
         <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}
