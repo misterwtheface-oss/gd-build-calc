@@ -132,12 +132,14 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 .overlay-footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; padding: 0.6rem 1rem; border-top: 1px solid var(--border); background: var(--surface2); }
 
 .overlay-body { display: flex; flex: 1; overflow: hidden; }
-.ovl-info { display: contents; }
-.ovl-left { order: 1; } .ovl-center { order: 2; } .ovl-right { order: 3; }
-.ovl-center-scroll, .ovl-left, .ovl-right-body, .ovl-info { overscroll-behavior: contain; }
-
-.ovl-left { width: 260px; flex-shrink: 0; border-right: 1px solid var(--border); overflow-y: auto; padding: 0.75rem; }
-.ovl-left h3, .ovl-right h3:not([class*="rar-"]) { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin-bottom: 0.5rem; }
+/* item picker (UX-13): one column; search + filters pinned on top, rows expand in place; or the equipped item alone */
+#overlay-root .overlay-panel.ovl-picker { max-width: 640px; }
+.ovl-center-scroll, .ovl-equipped { overscroll-behavior: contain; }
+.ovl-expand { padding: .5rem .6rem .75rem 3.6rem; }
+.ovl-expand-actions { display: flex; justify-content: flex-end; margin-top: .6rem; }
+.ovl-equipped { flex: 1; overflow-y: auto; padding: .75rem 1rem; }
+.ovl-eq-head { display: flex; align-items: center; gap: .65rem; margin-bottom: .6rem; }
+.ovl-eq-head h3 { font-size: 1.1rem; margin-bottom: .1rem; }
 .ovl-center { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .ovl-center-search { flex-shrink: 0; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border); }
 .ovl-search { width: 100%; padding: 0.4rem 0.6rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
@@ -156,11 +158,7 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 .ovl-row-type { flex: 0 0 auto; font-size: .72rem; margin-left: auto; padding-right: .4rem; white-space: nowrap; }   /* UX-10 weapon type */
 .overlay-footer button:disabled { opacity: .45; cursor: default; }
 
-.ovl-right { width: 280px; flex-shrink: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
-.ovl-right-top { flex-shrink: 0; padding: 0.75rem; border-bottom: 1px solid var(--border); }
-.ovl-right-top h3 { font-size: 1rem; text-transform: none; letter-spacing: 0; margin-bottom: .15rem; }
-.ovl-sub { font-size: .78rem; margin-bottom: .5rem; }
-.ovl-right-body { flex: 1; overflow-y: auto; padding: 0.75rem; }
+.ovl-sub { font-size: .78rem; }
 .item-skills { list-style: none; margin-top: .3rem; }
 .item-skills li { font-size: .84rem; padding: .12rem 0; color: var(--text-muted); }
 .item-skills b { color: var(--gold); }
@@ -239,22 +237,15 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .detail-sub { font-size: .82rem; margin-bottom: .6rem; }
 
 /* ═══ RESPONSIVE ═══ */
-@media (max-width: 700px) {
-  .ovl-left { width: 200px; } .ovl-right { width: 210px; }
-}
 @media (max-width: 600px) {
   #overlay-root, #detail-overlay-root { padding: 0; }
   .overlay-panel, #detail-overlay-root .overlay-panel { width: 100vw; max-width: none; height: 100dvh; max-height: 100dvh; border: none; border-radius: 0; }
   .overlay-body { flex-direction: column; }
-  .ovl-center { flex: none; height: 50dvh; }
   .overlay-header { padding-top: calc(0.7rem + env(safe-area-inset-top)); }
   .overlay-footer { padding-bottom: calc(0.6rem + env(safe-area-inset-bottom)); }
   .ovl-center-scroll { -webkit-overflow-scrolling: touch; }
-  .ovl-info { display: flex; flex-direction: column; flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-  .ovl-left, .ovl-right, .ovl-right-body { overflow: visible; width: auto; border: none; }
-  .ovl-right { order: 0; } .ovl-left { order: 1; }
-  .overlay-body:not(.has-selection) .ovl-center { height: 100%; }
-  .overlay-body:not(.has-selection) .ovl-info { display: none; }
+  .ovl-equipped { -webkit-overflow-scrolling: touch; }
+  .ovl-expand { padding-left: .6rem; }
 }
 
 ::-webkit-scrollbar { width: 7px; height: 7px; }
@@ -608,7 +599,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font); }
 /* a guide reference card sits over running text, so it is opaque like a window */
 .st-tooltip.ref-card { background: var(--surface2); }
 .overlay-header, .overlay-footer, .app-header { background: transparent; }
-.overlay-header, .ovl-center-search, .ovl-right-top { border-bottom: 3px solid transparent; border-image: var(--t-divider) 0 0 3 0 / 0 0 3px 0 stretch; }
+.overlay-header, .ovl-center-search { border-bottom: 3px solid transparent; border-image: var(--t-divider) 0 0 3 0 / 0 0 3px 0 stretch; }
 .overlay-footer { border-top: 3px solid transparent; border-image: var(--t-divider) 3 0 0 0 / 3px 0 0 0 stretch; }
 .app-header { border-bottom: 3px solid transparent; border-image: var(--t-divider) 0 0 3 0 / 0 0 3px 0 stretch; }
 .overlay-header h2, .totals-head h2, .xref-section h2 { color: var(--gd-title); font-weight: 700; text-transform: none; letter-spacing: .02em; }
@@ -666,8 +657,7 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .devo-starrow { margin-bottom: 2px; }
 
 /* item names / stats in the game's role colours */
-.ovl-right-top h3 { font-size: 1.1rem; }
-.ovl-left h3, .ovl-right h3:not([class*="rar-"]), .detail-main h3 { color: var(--gd-subtitle); }
+.detail-main h3 { color: var(--gd-subtitle); }
 .stat-key { color: var(--gd-text-bonus); } .stat-total { color: var(--gd-text); } .stat-base { color: var(--gd-text-req); }
 .stat-header { color: var(--gd-subtitle); border-bottom: 0; }
 .item-skills li { color: var(--gd-text-bonus); } .item-skills b { color: var(--gd-item-skill); }

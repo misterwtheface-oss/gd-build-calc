@@ -802,49 +802,61 @@
     if (newMain) newMain.scrollTop = prevScroll;
   }
 
-  // ══ ITEM SELECTOR OVERLAY (unchanged) ════════════════════════════════════════
+  // ══ ITEM SELECTOR OVERLAY ═══════════════════════════════════════════════════
+  // UX-13: an empty slot opens the search (filters pinned on top, each row expands in place to its component, augment,
+  // stats and Equip); a filled slot opens on the equipped item alone (component/augment changed live, then its stats).
+  // Unequip goes back to the search.
   function openOverlay(slotId) {
     const slot = slotById.get(slotId);
     if (!slot) return;
-    state.ovl = { slotId, pending: state.build[slotId] || null, search: "",
-                  comp: state.comp[slotId] || "", aug: state.aug[slotId] || "" };
+    state.ovl = { slotId, open: null, search: "", comp: state.comp[slotId] || "", aug: state.aug[slotId] || "" };
+    const root = document.getElementById("overlay-root");
+    root.innerHTML = `
+      <div class="overlay-panel ovl-picker" role="dialog" aria-modal="true">
+        <div class="overlay-header"><h2>${esc(slot.name)}</h2>
+          <button class="overlay-close" data-action="cancel" aria-label="Close">&times;</button></div>
+        <div class="overlay-body"></div>
+        <div class="overlay-footer"></div>
+      </div>`;
+    root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
+    openLayer("ovl");
+    renderPickerBody();
+  }
+  // the overlay's body + footer for the slot's state: the equipped item, or the search
+  function renderPickerBody() {
+    const panel = document.querySelector("#overlay-root .overlay-panel");
+    if (!panel || !state.ovl) return;
+    const slot = slotById.get(state.ovl.slotId);
+    const body = panel.querySelector(".overlay-body"), foot = panel.querySelector(".overlay-footer");
+    if (state.build[slot.id]) {
+      body.innerHTML = `<div class="ovl-equipped"></div>`;
+      foot.innerHTML = `<button class="ghost" data-action="unequip">Unequip</button><button data-action="cancel">Close</button>`;
+      refreshOverlay();
+      return;
+    }
     const pool = slotPool(slot);
-    const opt = (v, label, cur) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(label)}</option>`;
+    const opt = (v, label, c) => `<option value="${esc(v)}" ${c === v ? "selected" : ""}>${esc(label)}</option>`;
     const rarities = [...new Set(pool.map((it) => it.rarity))].sort((a, b) => rarityRank(b) - rarityRank(a));
     const types = (DATA.traits || []).filter((t) => pool.some((it) => (it.traits || []).includes(t.id)));
     if (!types.some((t) => t.id === pickerFilter.trait)) pickerFilter.trait = "";
     const wtypes = [...new Set(pool.map((it) => it.wtype).filter(Boolean))].sort();   // UX-10: the game's weapon type names
     if (!wtypes.includes(pickerFilter.wtype)) pickerFilter.wtype = "";
-    const root = document.getElementById("overlay-root");
-    root.innerHTML = `
-      <div class="overlay-panel" role="dialog" aria-modal="true">
-        <div class="overlay-header"><h2>${esc(slot.name)}</h2>
-          <button class="overlay-close" data-action="cancel" aria-label="Close">&times;</button></div>
-        <div class="overlay-body">
-          <div class="ovl-info"><div class="ovl-left"></div><div class="ovl-right"></div></div>
-          <div class="ovl-center">
-            <div class="ovl-center-search">
-              <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" />
-              <div class="ovl-filters">
-                <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
-                <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}</select>
-                ${wtypes.length > 1 ? `<select data-filter="wtype" aria-label="Weapon type">${opt("", "All weapon types", pickerFilter.wtype)}${wtypes.map((w) => opt(w, w, pickerFilter.wtype)).join("")}</select>` : ""}
-                ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All damage types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
-              </div>
-            </div>
-            <div class="ovl-center-scroll"><div class="ovl-list"></div></div>
+    body.innerHTML = `
+      <div class="ovl-center">
+        <div class="ovl-center-search">
+          <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" value="${esc(state.ovl.search)}" />
+          <div class="ovl-filters">
+            <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
+            <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}</select>
+            ${wtypes.length > 1 ? `<select data-filter="wtype" aria-label="Weapon type">${opt("", "All weapon types", pickerFilter.wtype)}${wtypes.map((w) => opt(w, w, pickerFilter.wtype)).join("")}</select>` : ""}
+            ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All damage types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
           </div>
         </div>
-        <div class="overlay-footer">
-          ${state.build[slotId] ? `<button class="ghost" data-action="unequip">Unequip</button>` : ""}
-          <button class="ghost" data-action="cancel">Cancel</button>
-          <button data-action="confirm" class="ovl-equip">Equip</button>
-        </div>
+        <div class="ovl-center-scroll"><div class="ovl-list"></div></div>
       </div>`;
-    root.classList.remove("hidden"); root.setAttribute("aria-hidden", "false");
-    openLayer("ovl");
+    foot.innerHTML = `<button class="ghost" data-action="cancel">Cancel</button>`;
     refreshOverlay();
-    const input = root.querySelector(".ovl-search");
+    const input = body.querySelector(".ovl-search");
     const isTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     if (input && !isTouch) input.focus();
   }
@@ -858,37 +870,42 @@
     if (!d.melee && !d.ranged) return pool;
     return pool.concat((itemsBySlotType.get("mainhand") || []).filter((it) => (d.melee && MELEE1H.has(it.cls)) || (d.ranged && it.cls === PISTOL)));
   }
-  const SCROLLERS = [".ovl-center-scroll", ".ovl-info", ".ovl-left", ".ovl-right-body"];
+  const SCROLLERS = [".ovl-center-scroll", ".ovl-equipped"];
+  // one item's panel, shared by an expanded row and the equipped view: component + augment, then the item's stats
+  function itemPanelHTML(it) {
+    return `${craftPickHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}`;
+  }
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
     if (!panel || !state.ovl) return;
     const saved = SCROLLERS.map((sel) => { const el = panel.querySelector(sel); return el ? el.scrollTop : 0; });
-    const slot = slotById.get(state.ovl.slotId);
-    const q = state.ovl.search.trim().toLowerCase();
-    const pool = slotPool(slot);
-    const f = pickerFilter;
-    const items = pool.filter((it) => (!q || it.name.toLowerCase().includes(q))
-      && (!f.rarity || it.rarity === f.rarity)
-      && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
-      && (!f.trait || (it.traits || []).includes(f.trait))
-      && (!f.wtype || it.wtype === f.wtype));
-    panel.querySelector(".ovl-list").innerHTML = items.length
-      ? items.map((it) => `<button class="ovl-row ${it.id === state.ovl.pending ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}">
-          <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
-          <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
-          ${it.wtype ? `<span class="ovl-row-type muted">${esc(it.wtype)}</span>` : ""}
-          <span class="ovl-row-lvl">${it.levelReq ? esc(it.levelReq) : ""}</span></button>`).join("")
-      : `<p class="muted">No matching items.</p>`;
-    const pending = state.ovl.pending ? byId.get(state.ovl.pending) : null;
-    panel.querySelector(".ovl-left").innerHTML = pending ? `<h3>Stats</h3>${itemStatsHTML(pending)}` : "";
-    panel.querySelector(".ovl-right").innerHTML = pending
-      ? `<div class="ovl-right-top"><h3 class="${raritySlug(pending.rarity)}">${esc(pending.name)}</h3>
-           <div class="ovl-sub muted">${esc(pending.rarity)}${pending.levelReq ? " · Level " + pending.levelReq : ""}</div>
-           <button class="ghost" data-action="detail" data-id="${esc(pending.id)}">View details</button></div>
-         <div class="ovl-right-body">${craftPickHTML(pending)}${traitBannersHTML(pending)}${itemSkillsHTML(pending)}</div>`
-      : "";
-    panel.querySelector(".overlay-body").classList.toggle("has-selection", !!pending);
-    const equip = panel.querySelector(".ovl-equip"); if (equip) equip.disabled = !pending;
+    const slot = slotById.get(state.ovl.slotId), cur = byId.get(state.build[slot.id]);
+    const eq = panel.querySelector(".ovl-equipped");
+    if (cur && eq) {
+      eq.innerHTML = `<div class="ovl-eq-head"><span class="ovl-row-icon">${cur.icon ? `<img src="assets/${esc(cur.icon)}" alt="">` : ""}</span>
+          <div><h3 class="${raritySlug(cur.rarity)}">${esc(cur.name)}</h3>
+          <div class="ovl-sub muted">${esc(cur.rarity)}${cur.wtype ? " · " + esc(cur.wtype) : ""}${cur.levelReq ? " · Level " + cur.levelReq : ""}</div></div></div>
+        ${itemPanelHTML(cur)}`;
+    }
+    const list = panel.querySelector(".ovl-list");
+    if (list) {
+      const q = state.ovl.search.trim().toLowerCase();
+      const f = pickerFilter;
+      const items = slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
+        && (!f.rarity || it.rarity === f.rarity)
+        && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
+        && (!f.trait || (it.traits || []).includes(f.trait))
+        && (!f.wtype || it.wtype === f.wtype));
+      list.innerHTML = items.length
+        ? items.map((it) => { const open = it.id === state.ovl.open;
+            return `<div class="ovl-item${open ? " open" : ""}"><button class="ovl-row ${open ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}" aria-expanded="${open}">
+              <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
+              <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
+              ${it.wtype ? `<span class="ovl-row-type muted">${esc(it.wtype)}</span>` : ""}
+              <span class="ovl-row-lvl">${it.levelReq ? esc(it.levelReq) : ""}</span></button>
+              ${open ? `<div class="ovl-expand">${itemPanelHTML(it)}<div class="ovl-expand-actions"><button data-action="confirm" data-id="${esc(it.id)}">Equip</button></div></div>` : ""}</div>`; }).join("")
+        : `<p class="muted">No matching items.</p>`;
+    }
     SCROLLERS.forEach((sel, i) => { const el = panel.querySelector(sel); if (el) el.scrollTop = saved[i]; });
   }
   // component + augment for the item being picked: drop-downs of what fits its class, the chosen one's lines below
@@ -905,6 +922,12 @@
     const chosen = [compById.get(o.comp), augById.get(o.aug)].filter(Boolean);
     return `<div class="craft-picks">${sel("craft-comp", DATA.components || [], o.comp, "Component")}${sel("craft-aug", DATA.augments || [], o.aug, "Augment")}</div>`
       + chosen.map((c) => `<div class="craft-lines"><div class="craft-head">${c.icon ? `<img src="assets/${esc(c.icon)}" alt="">` : ""}<span class="${raritySlug(c.rarity)}">${esc(c.name)}</span></div>${itemStatsHTML(c)}${itemSkillsHTML(c)}</div>`).join("");
+  }
+  function unequipSlot() {
+    const sid = state.ovl.slotId;
+    state.build[sid] = null; delete state.comp[sid]; delete state.aug[sid];
+    Object.assign(state.ovl, { comp: "", aug: "", open: null });
+    persist(); renderPickerBody();
   }
   function equipPending(id) {
     if (!state.ovl) return;
@@ -1918,12 +1941,17 @@
     }
     switch (el.dataset.action) {
       // item selector
-      case "pick": state.ovl.pending = state.ovl.pending === el.dataset.id ? null : el.dataset.id; refreshOverlay(); break;
-      case "unequip": equipPending(null); break;
-      case "detail": openDetail(el.dataset.id); break;
+      case "pick": {
+        state.ovl.open = state.ovl.open === el.dataset.id ? null : el.dataset.id; refreshOverlay();
+        // keep the opened row in view; closing a row leaves the list where it was (A-no-scroll-reset)
+        const row = state.ovl.open && document.querySelector("#overlay-root .ovl-item.open");
+        if (row) row.scrollIntoView({ block: "nearest" });
+        break;
+      }
+      case "unequip": unequipSlot(); break;
       case "nav-trait": openTraitDetail(el.dataset.trait); break;
       case "cancel": closeTop(); break;
-      case "confirm": if (state.ovl.pending) equipPending(state.ovl.pending); break;
+      case "confirm": if (el.dataset.id) equipPending(el.dataset.id); break;
       // skill tree
       case "st-class": state.skill.cid = el.dataset.cid; renderSkillTree(); break;
       case "st-pick": state.skill.cid = "__pick__" + el.dataset.slot; state.skill.pickSel = null; renderSkillTree(); break;
@@ -1954,8 +1982,12 @@
     if (t.classList.contains("ovl-search")) { state.ovl.search = t.value; refreshOverlay(); }
     else if (t.dataset.filter) { pickerFilter[t.dataset.filter] = t.value; refreshOverlay(); }
     else if (t.dataset.role === "devo-jump" && t.value) devoJump(t.value);
-    else if (t.dataset.role === "craft-comp" && state.ovl) { state.ovl.comp = t.value; refreshOverlay(); }
-    else if (t.dataset.role === "craft-aug" && state.ovl) { state.ovl.aug = t.value; refreshOverlay(); }
+    else if ((t.dataset.role === "craft-comp" || t.dataset.role === "craft-aug") && state.ovl) {
+      const k = t.dataset.role === "craft-comp" ? "comp" : "aug", sid = state.ovl.slotId;
+      state.ovl[k] = t.value;
+      if (state.build[sid]) { state[k][sid] = t.value || undefined; persist(); }   // the equipped view changes the build live
+      refreshOverlay();
+    }
   }
   function onDetailClick(e) {
     const el = e.target.closest("[data-action]");
