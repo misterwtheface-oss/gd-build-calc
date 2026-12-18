@@ -58,8 +58,9 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
 - **Route point check (DAT-26):** `python tools/check_route_points.py` sums every route's point split (bars + skill ranks,
   as Preview build spends them) against the level-100 Ultimate budget (248); lists any route off it, exit 1.
 - **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
-  skills against its gear loadout and lists switched-off skills and weapon clashes (exit 1 on any); run it after
-  editing `dossier_notes.json` routes or the gear planner.
+  skills and suggested fill against its gear loadout and lists switched-off skills, weapon clashes, more than one main
+  attack and weapon pool skills beside a main attack that does not trigger them (DAT-28; exit 1 on any); run it after
+  editing `dossier_notes.json` routes, the fill or the gear planner.
 
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 

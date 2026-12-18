@@ -718,13 +718,9 @@ def mastery_reference(D, combos):
             left.append(ATTR_POINTS - sum(ap.values()))
             ni, nf = loadout_floor(C, R); n += ni; fb += nf
         k = max(paid, key=paid.get) if paid else None
-        others = [supply[c][k] for c in MASTERY_IDS if c != a] if k else []
-        mean = sum(others) / len(others) if others else 0
         gives = supply[b][k] if k else 0
-        verdict = (None if not k else "helps" if gives > 1.15 * mean else "hurts" if gives < 0.85 * mean else "neutral")
         pairs.append({"b": b, "B": mname(b), "name": C["name"], "key": C["key"], "lanes": lanes,
-                      "solo": C["solo"][b], "bar": supply[b], "need": k, "gives": gives, "mean": round(mean),
-                      "verdict": verdict, "routes": len(C["plans"]), "left": round(sum(left) / len(left)) if left else None,
+                      "solo": C["solo"][b], "bar": supply[b], "need": k, "gives": gives, "routes": len(C["plans"]), "left": round(sum(left) / len(left)) if left else None,
                       "paid": {x: round(v / len(C["plans"])) for x, v in paid.items()} if C["plans"] else {},
                       "items": n, "fallbacks": fb})
     pairs.sort(key=lambda p: (-sum(2 if l["strong"] else 1 for l in p["lanes"]), p["B"]))
@@ -761,30 +757,20 @@ def bar_lead(D):
     o = X["own"]
     big = max(("phy", "cun", "spi"), key=lambda k: o[k])
     last = X["path"][-1]
-    return (f"Each bar level costs one skill point; the bar opens a new tier of skills at the levels below and gives "
-            f"attributes and health on every level, at the rates in {A}'s bar record. At level {last['lvl']} it gives "
-            f"{o['phy']} Physique, {o['cun']} Cunning and {o['spi']} Spirit, most in {ATTR_WORD[big]}. The whole tree at "
-            f"full rank costs {X['treePts']} points plus {last['lvl']} for the bar, against the {SKILL_POINTS} a "
-            f"level-100 character has, so a pair puts the rest into its second tree.")
+    return f"At bar level {last['lvl']} it gives {o['phy']} Physique, {o['cun']} Cunning and {o['spi']} Spirit, most in {ATTR_WORD[big]}."
 
 def pair_lead(D):
-    return (f"Every two-class pairing, the ones sharing most lanes first. A strong lane has real attacks from both trees; "
-            f"a thin one is barely touched by one. Each pairing also says how the partner's bar attributes (at level "
-            f"{TIER_LEVELS[-1]}) help or hurt reaching max-level gear: the attribute the pair's gear asks most for, set against "
-            f"what the other partners would give, and what the pair's own route loadouts leave for damage.")
+    return ""
 
 def pair_attr_text(D, p):
     if not p["need"]:
         return f"{p['B']}'s bar gives {p['bar']['phy']} Physique, {p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit; no route loadout to measure."
     w = ATTR_WORD[p["need"]]
-    verdict = {"helps": f"helps: more {w} than the average partner ({p['mean']})",
-               "hurts": f"hurts: less {w} than the average partner ({p['mean']})",
-               "neutral": f"is about average for {w} ({p['mean']})"}[p["verdict"]]
     paid = _and([f"{v} {ATTR_WORD[k]}" for k, v in sorted(p["paid"].items(), key=lambda kv: -kv[1]) if v])
     fb = (f"; every slot at max level" if not p["fallbacks"] else
           f"; {p['fallbacks']} of {p['items']} items below max level for lack of points")
     return (f"Gear asks most for {w}. {p['B']}'s bar gives {p['gives']} {w} ({p['bar']['phy']} Physique, "
-            f"{p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit), which {verdict}. Its {p['routes']} route "
+            f"{p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit). Its {p['routes']} route "
             f"loadout{'s' if p['routes'] != 1 else ''} spend on average {paid or 'no'} points on requirements, "
             f"leaving {p['left']} of {ATTR_POINTS} for damage{fb}.")
 
@@ -920,6 +906,11 @@ def one_each(M, picked, core):
     mains = [p for p in order if is_spam(p)]
     excls = [p for p in order if picked[p][1]["exclusive"]]
     drop = set(mains[1:]) | set(excls[1:])
+    # weapon pool skills fire only from the default attack or a skill that replaces it (Cadence, Savagery): beside a
+    # main attack of its own they do nothing, so the side the route names first stays (user 2026-12-18)
+    wps = [p for p in order if picked[p][1]["role"] == "WPS" and picked[p][1]["parent"] not in picked]
+    if mains and wps and picked[mains[0]][1]["role"] == "attack":
+        drop |= set(wps) if order.index(mains[0]) < order.index(wps[0]) else {mains[0]}
     drop |= {p for p in picked if picked[p][1]["parent"] in drop}
     needed = {n for p in picked if p not in drop for n in picked[p][1]["needs"]}
     gone = drop - needed
@@ -1258,10 +1249,13 @@ def route_guide(D, M, ids, r, R, gear):
     it = lambda n, why, g=None: dict(n=n, why=why, **({"g": g} if g else {}))
 
     # the weapon: every picked skill's weapon flags must hold at once
+    def skill_loadouts(s):                              # weapon types and hand state both apply (UX-11)
+        wk, hl = loadouts(s["weap"]), hand_loadouts(s.get("hands") or 0)
+        return (wk & hl if wk else hl) if hl is not None else wk
+
     W, clash = None, []
     for c, s in picked.values():
-        wk, hl = loadouts(s["weap"]), hand_loadouts(s.get("hands") or 0)
-        wk = (wk & hl if wk else hl) if hl is not None else wk     # weapon types and hand state both apply (UX-11)
+        wk = skill_loadouts(s)
         if wk:
             if W is not None and not (W & wk): clash.append(s["name"])
             else: W = wk if W is None else W & wk
@@ -1278,12 +1272,24 @@ def route_guide(D, M, ids, r, R, gear):
     form_rec = next((s for _, s in picked.values() if s.get("formLock")), None)
     weap_side = [s["name"] for _, s in picked.values() if s["role"] in WEAPON_ATTACK_ROLES and s["parent"] not in P]
 
+    main_atk = next((s["name"] for c, s in picked.values() if s["role"] == "attack" and s["parent"] not in P
+                     and is_main(main_cd(M, c, s, picked), s["dur"])), None)
+
+    def narrows(s):
+        """Optional points never change the weapon the build's own skills settle (user 2026-12-18): a skill that needs a
+        weapon the build does not already need (Ranged Expertise in a melee or free-weapon build, Shield Training beside
+        a two-hander option) stays out of the fill."""
+        wk = skill_loadouts(s)
+        return bool(wk) and (W is None or not W <= wk)
+
     def lock(s):
+        if main_atk and s["role"] == "WPS":
+            return f"fires only on the default weapon attack, and this build presses {main_atk} instead"
         if form_rec and s["role"] in WEAPON_ATTACK_ROLES:
             return f"{form_rec['name']} form cannot use default weapon attacks or weapon pool skills"
         if s.get("formLock") and weap_side:
             return f"its form cannot use default weapon attacks or weapon pool skills, and this build runs {_and(weap_side[:2])}"
-        wk = loadouts(s["weap"])
+        wk = skill_loadouts(s)
         if not wk: return None
         if W is not None and not (wk & W): return f"needs {wtext_keys(wk)}, which this build's weapon rules out"
         if caster: return f"only works with {wtext_keys(wk)}, which a caster does not need"
@@ -1473,7 +1479,15 @@ def route_guide(D, M, ids, r, R, gear):
         x["r"] = rationale(c, s, alts)
         return x
 
+    SK = {s["name"]: (c, s) for c, s in allsk}
+
+    def fits(n):                                         # an addition keeps the weapon the build's skills settle
+        if n not in SK: return True
+        c, s = SK[n]
+        return not narrows(s) and not (par(c, s) and narrows(par(c, s)))
+
     def sec(k, t, say, take=(), add=(), skip=(), cap=8):
+        add = [x for x in add if k in ("gear", "devotions", "attrs") or fits(x["n"])]
         return {"k": k, "t": t, "say": " ".join(x for x in say if x), "take": list(take), "add": list(add)[:cap],
                 "skip": list(skip)[:cap]}
 
@@ -1851,7 +1865,7 @@ def route_guide(D, M, ids, r, R, gear):
                                        "by": {c: max((lv(x), x["name"]) for cc, x in fam if cc == c)[1] for c in {cc for cc, _ in fam}}}
 
     def usable(c, s):
-        if s["path"] in P or lock(s): return False
+        if s["path"] in P or lock(s) or narrows(s): return False
         if not open_(c, s) and not (s["exclusive"] and s["name"] == rec_excl): return False   # the Exclusive may raise a bar
         if s["role"] == "WPS" and not weapon_route: return False
         if s["role"] == "summon" and not pet_route: return False
@@ -1868,6 +1882,7 @@ def route_guide(D, M, ids, r, R, gear):
         units.append(unit(s["name"], fam, sc, "named in the route: " + on + (", ".join(w) or s["role"]), 1))
     for c, s in allsk:
         if not usable(c, s): continue
+        spam_u = False
         p = par(c, s)
         if p and p["path"] in P:                         # a modifier on a skill the build already takes
             sc, w = judge(s)
@@ -1888,11 +1903,12 @@ def route_guide(D, M, ids, r, R, gear):
         if s["role"] in ("attack", "default attack"):
             # a second press-constantly attack competes with the main one for time; a cooldown attack less so.
             # Debuffs, buffs and always-on skills cost little or no upkeep, so they keep their full value.
-            spam = s["role"] == "default attack" or is_main(s["cd"] or 0, s["dur"])
+            spam = s["role"] == "default attack" or is_main(fam_cd(s, kids), s["dur"])   # with its modifiers' cooldown
             if spam and (mains or weapon_route or form):
                 continue                                 # one main attack per build (user 2026-12-18)
             if not spam:
                 sc *= 0.75
+            spam_u = spam
         elif s["role"] == "debuff" and s["dur"]:
             note = f"; lasts {s['dur']:g}s, so it costs one cast per {s['dur']:g}s"
         tmp = {x: picked[x] for x in P}; tmp[s["path"]] = (c, s)
@@ -1904,6 +1920,7 @@ def route_guide(D, M, ids, r, R, gear):
         u["ranks"] -= sum(ranks(x) - 1 for x in pre)      # the prerequisite needs one point, not full rank
         if s["exclusive"]:
             u["k"], u["why"] = 0, "the Exclusive: " + u["why"]
+        u["spam"] = spam_u
         units.append(u)
     # Value per point (user 2026-12-17: "cost to reach"). A path's points are its ranks plus the mastery levels still
     # to buy to reach its tier; that reach is shared among every useful path the same raise unlocks (the more a tier
@@ -1928,6 +1945,8 @@ def route_guide(D, M, ids, r, R, gear):
         if not fit: break
         u = max(fit, key=lambda x: (x["dens"], -x["cost"]))
         fill.append(u); pool.remove(u); left -= u["cost"]
+        if u.get("spam"):                                # one main attack per build: the others leave the pool
+            pool = [o for o in pool if not o.get("spam")]
         for c, l in u["need"].items(): cur[c] = max(cur[c], l)
     # Shown reach is marginal: measured from the deepest node the rest of the finished build reaches in that mastery
     # (Star Pact pays 25 past Elemental Balance at level 25, not 30 from the core's 20). The fill's total is unchanged.
@@ -1948,13 +1967,19 @@ def route_guide(D, M, ids, r, R, gear):
     if left and pool:                                    # the rest goes into the best path whose reach still fits
         ok = [u for u in pool if u["reach"] < left]          # prefer one the rest mostly fills (a quarter or more)
         part = next((u for u in ok if left >= u["cost"] / 4), ok[0] if ok else None)
+    one = any(u.get("spam") for u in fill + ([part] if part else []))
+    for u in list(pool):                                 # the ranked rest keeps at most one main attack too
+        if u.get("spam") and u is not part:
+            if one: pool.remove(u)
+            one = True
     units = fill + ([part] if part else []) + [u for u in pool if u is not part]
     R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
     # DAT-26: the paths ranked below, which spend whatever full bars and full-rank prerequisites leave
     more = [n for u in units if u not in fill and u is not part for n in u["names"] if n not in R["extra"]]
     # last resort: the masteries' other passives, then their auras, buffs and curses, then those skills' plain modifiers,
     # shallowest first (no attack, summon, Exclusive or transmuter, so no weapon, pet or main-attack clash)
-    rest = [s for _, s in allsk if s["path"] not in P and not s["exclusive"] and s["name"] not in R["extra"] + more]
+    rest = [s for _, s in allsk if s["path"] not in P and not s["exclusive"] and s["name"] not in R["extra"] + more
+            and not lock(s) and not narrows(s)]
     rank = {"passive": 0, "toggle": 1, "timed buff": 1, "proc": 1, "debuff": 2}
     bases = sorted([s for s in rest if not s["parent"] and s["role"] in rank], key=lambda s: (rank[s["role"]], s["tier"] or 1))
     ok = P | {s["path"] for s in bases}
@@ -2538,8 +2563,6 @@ def leads(D):
         no_rr = [l for l in top3 if not lanes[l]["rr"]]
         if rr_all: s.append(f"Resistance reduction for them comes from {_and(rr_all[:5])}.")
         if no_rr: s.append(f"Nothing in the tree lowers {_and(no_rr)} resistance, so that has to come from gear or devotions.")
-        s.append(f"This is a reference for the tree, not a build: a finished character takes a second mastery, and "
-                 f"the Pairings section shows where each partner meets these lanes and what its bar does for the gear.")
     elif D["strong"]:
         s.append(f"{A} and {B} meet most strongly in **{_and(D['strong'][:3])}**"
                  + (f", with lighter overlap in {_and(D['strong'][3:] + D['thin'])}" if D["strong"][3:] or D["thin"] else "") + ".")
@@ -2573,8 +2596,8 @@ def leads(D):
         s.append(f"Outside the overlap, {_and(solo)} to itself; a build there takes only support from the other tree.")
     P["lanes"] = " ".join(s)
 
-    s = ["Most builds press one **main attack** (used constantly) plus a handful of **cooldowns**; "
-         "modifiers upgrade a skill without taking a button."]
+    s = [] if single else ["Most builds press one **main attack** (used constantly) plus a handful of **cooldowns**; "
+                           "modifiers upgrade a skill without taking a button."]
     for h in D["hotbar"][:1]:
         own = defaultdict(list)
         for e in h["main"]: own[T(e["t"])].append(e["n"] + (f" with {e['cdOnly']}" if e.get("cdOnly") else ""))
@@ -2590,7 +2613,7 @@ def leads(D):
         s.append(" ".join(f"{n} only deals {_and(ls)} with its {m} modifier." for (n, m), ls in list(gate.items())[:3]))
     dbs = next((g["items"] for g in D["buttons"] if g["kind"] == "Debuff buttons"), [])
     rr_b = [x["n"] for x in dbs if x["what"].startswith("RR")]
-    if rr_b:
+    if rr_b and not single:
         s.append(f"Of the support buttons, the ones that lower resistance ({_and(rr_b[:4])}) are usually worth a slot "
                  "in any build, because every point of resistance removed adds to all of that type's damage.")
     linger = uniq(e["n"] for h in D["hotbar"] for e in h["cd"] if e.get("lasts") and e["cd"] <= MAIN_CD)
@@ -2603,10 +2626,11 @@ def leads(D):
     tog = [x["n"] for x in D["always"] if x["kind"] == "toggle" and not x["excl"]]
     wps = [x["n"] for x in D["always"] if x["kind"] == "WPS"]
     procs = [x["n"] for x in D["always"] if x["kind"] == "proc"]
-    s.append("These skills work without a button, so they are where spare points go once the hotbar is set.")
-    if tog: s.append(f"Toggled auras ({_and(tog[:4])}) stay on permanently once switched on.")
-    if procs: s.append(f"Procs such as {_and(procs[:3])} fire by themselves on hits, crits or low health.")
-    if wps: s.append(f"Weapon pool skills ({_and(wps[:4])}) only fire on the default weapon attack, so they suit weapon "
+    if not single:
+        s.append("These skills work without a button, so they are where spare points go once the hotbar is set.")
+        if tog: s.append(f"Toggled auras ({_and(tog[:4])}) stay on permanently once switched on.")
+        if procs: s.append(f"Procs such as {_and(procs[:3])} fire by themselves on hits, crits or low health.")
+    if wps and not single: s.append(f"Weapon pool skills ({_and(wps[:4])}) only fire on the default weapon attack, so they suit weapon "
                      "builds that spam it and do nothing for a caster.")
     ex = [x for x in D["always"] if x["excl"]]
     if ex:
@@ -2620,14 +2644,17 @@ def leads(D):
     cc = uniq(r["what"] for r in rows if r["what"] in ("stun", "freeze", "knockdown", "confuse", "fear", "trap", "sleep", "petrify"))
     soft = uniq(r["what"] for r in rows if r["what"].startswith(("-% enemy damage", "-enemy Offensive", "-enemy attack", "fumble", "projectile")))
     s = []
-    if rr:
+    if rr and single:
+        s.append(f"{A} lowers {_and(uniq(r['what'].replace(' resistance', '') for r in rr))} resistance.")
+    elif rr:
         types = uniq(r["what"].replace(" resistance", "") for r in rr)
         s.append(f"Resistance reduction (**RR**) raises every hit and tick of its type, which makes it one of the "
                  f"strongest damage tools; {'this mastery' if single else 'this pair'} can lower {_and(types)} resistance.")
     else:
         s.append(f"{'The tree lowers no' if single else 'Neither tree lowers'} enemy resistances; get RR from gear and devotions.")
-    if soft: s.append(f"Defensive debuffs ({_and(soft)}) make the enemy hit you less often or for less.")
-    if cc: s.append(f"Crowd control on offer: {_and(cc)}. Bosses resist most of it, so treat it as a bonus against packs.")
+    if soft and not single: s.append(f"Defensive debuffs ({_and(soft)}) make the enemy hit you less often or for less.")
+    if cc: s.append(f"Crowd control: {_and(cc)}." if single else
+                    f"Crowd control on offer: {_and(cc)}. Bosses resist most of it, so treat it as a bonus against packs.")
     if D["rrBoth"]: s.append(f"Both trees lower {_and(D['rrBoth'])}; whether two reductions of one kind add up is not yet traced in the game code.")
     P["debuffs"] = " ".join(s)
 
@@ -2635,7 +2662,7 @@ def leads(D):
         feeds = uniq(x["n"] for x in D["conv"] if "feeds" in x["eff"])
         drains = uniq(x["n"] for x in D["conv"] if "drains" in x["eff"])
         whole = uniq(x["n"] for x in D["conv"] if x["scope"] == "whole build")
-        s = ["A **conversion** turns one damage type into another, so it decides which type a build stacks."]
+        s = [] if single else ["A **conversion** turns one damage type into another, so it decides which type a build stacks."]
         if whole: s.append(f"{_and(whole)} convert{'s' if len(whole) == 1 else ''} the whole build; the rest change only one skill.")
         if feeds: s.append(f"{_and(feeds)} push{'es' if len(feeds) == 1 else ''} damage into {'a main' if single else 'a shared'} lane.")
         if drains: s.append(f"{_and(drains)} pull{'s' if len(drains) == 1 else ''} damage out of {'a main' if single else 'a shared'} lane: take {'it' if len(drains) == 1 else 'them'} only if the build is moving to the new type.")
@@ -2648,9 +2675,7 @@ def leads(D):
                          "anything that buffs them, and lets the pets do the damage; "
                          + (f"pets of both trees share {_and(D['petShared'])}." if D["petShared"] else "the two trees' pets deal different types."))
         elif single:
-            P["pets"] = (f"{A} summons ({_and(pets[:4])}). A pet build puts its points into the summons and the skills "
-                         "that buff them and lets the pets do the damage; in any other build they still work as "
-                         "distractions and extra debuffs.")
+            P["pets"] = f"{A} summons {_and(pets[:4])}."
         else:
             P["pets"] = (f"Only {T(D['pets'])} summons ({_and(pets[:4])}). In a non-pet build these still work as "
                          "distractions and extra debuffs; a full pet build leans on this tree.")
@@ -2675,11 +2700,11 @@ def leads(D):
     if "shield" in keys and "off-hand" in keys:
         s.append("A shield and a caster off-hand use the same slot, so the shield skills and the off-hand skills "
                  "exclude each other.")
-    if D["gear"].get("components") or D["gear"].get("augments"):
+    if (D["gear"].get("components") or D["gear"].get("augments")) and not single:
         s.append("Every item also takes one component and one augment; the lists below are the ones that add to these "
                  "lanes, with the item kinds each fits.")
     if D["gear"].get("dual"): s.append("Items that add skill ranks to both masteries are the natural centrepieces.")
-    if D["gear"].get("plus"): s.append(f"Items that add ranks to {A} skills (such as {_and(D['gear']['plus'][:3])}) let the tree go past its normal caps.")
+    if D["gear"].get("plus") and not single: s.append(f"Items that add ranks to {A} skills (such as {_and(D['gear']['plus'][:3])}) let the tree go past its normal caps.")
     P["gear"] = " ".join(s)
 
     X, s = D["attrs"], []
@@ -2696,21 +2721,25 @@ def leads(D):
                  "boosts your main damage type: Cunning for Physical, Pierce and Bleeding, Spirit for every other type.")
     word = {"phy": "Physique", "cun": "Cunning", "spi": "Spirit"}
     if X["need"]:
-        s.append("The table lists options, not a full set; the heaviest ask for "
+        s.append(("The heaviest ask for " if single else "The table lists options, not a full set; the heaviest ask for ")
                  + _and([f"{'about ' if v['approx'] else ''}{v['v']} {word[k]} ({v['n']}, {v['pts']} points)"
                          for k, v in X["need"].items()])
-                 + f". Each point adds {ATTR_STEP} to one attribute, which starts at {ATTR_BASE}; a level "
-                 f"{X['points'] + 1} character has {X['points']} points.")
+                 + (f"; a level-{X['points'] + 1} character has {X['points']} points." if single else
+                    f". Each point adds {ATTR_STEP} to one attribute, which starts at {ATTR_BASE}; a level "
+                    f"{X['points'] + 1} character has {X['points']} points."))
         over = [v["n"] for v in X["need"].values() if v["pts"] > X["points"]]
         if over:
             s.append(f"{_and(over)} need{'s' if len(over) == 1 else ''} more than points alone can buy.")
-    s.append("Physique adds no damage, only health and Defensive Ability, so past requirements it is a defensive choice.")
+    if not single:
+        s.append("Physique adds no damage, only health and Defensive Ability, so past requirements it is a defensive choice.")
     P["attrs"] = " ".join(s)
 
     if D["devotions"]:
         d0 = D["devotions"][0]
         rrd = [d["n"] for d in D["devotions"] if any(w.endswith(" RR") for w in d["why"])]
-        P["devotions"] = (f"These constellations back this {'mastery' if single else 'pair'}'s damage types. "
+        P["devotions"] = ((f"{_and(rrd[:3])} add{'s' if len(rrd) == 1 else ''} resistance reduction for these lanes."
+                           if rrd else "") if single else
+                          f"These constellations back this {'mastery' if single else 'pair'}'s damage types. "
                           + (f"{_and(rrd[:3])} add{'s' if len(rrd) == 1 else ''} resistance reduction, usually worth more than one that only adds damage. " if rrd else "")
                           + f"Check the affinity each needs (the cost to unlock it, e.g. {d0['n']}: {d0['needs'] or 'none'}) against the path you can afford.")
     return P
@@ -2910,7 +2939,7 @@ def to_md(D):
                   + (f"{';' if len(x['deals']) > 1 else ':'} boosts {', '.join(x['boosts'])}" if len(x["boosts"]) > 1 else ""))
             w("")
         w("## Mastery bar\n")
-        w(f"*{bar_lead(D)}*\n")
+        w(f"*{X['barLead']}*\n")
         w("| Bar level | Points | Physique | Cunning | Spirit | Health | Unlocks (full-rank points) |")
         w("|---|---|---|---|---|---|---|")
         for p in X["path"]:
@@ -2918,7 +2947,7 @@ def to_md(D):
             w(f"| {p['lvl']} | +{p['steps']} | {b['phy']} | {b['cun']} | {b['spi']} | {b['life']} | "
               f"{', '.join(p['skills']) or '-'} ({p['pts']}) |")
         w("\n## Pairings\n")
-        w(f"*{pair_lead(D)}*\n")
+        if X["pairLead"]: w(f"*{X['pairLead']}*\n")
         for p in X["pairs"]:
             w(f"### {p['name']} (with {p['B']})\n")
             for l in p["lanes"]:

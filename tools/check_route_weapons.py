@@ -4,7 +4,8 @@
 Reads dossiers.js (plans[i].load) and the trees' weapon needs (combo_dossiers.mastery_skills: record weapon flags and
 hand-state mask) and applies the app's skillQualifies() rule (Skill::IsQualifyingWeapons: no listed type, or either
 hand holds one; Skill::QualifyingHandState: the dual / hand-state mask). Lists any route skill the loadout switches
-off and any route whose guide reports a weapon clash between its own skills, and (DAT-19) any route whose text names a
+off (route skills and the suggested fill), any route running two main attacks or weapon pool skills
+beside a main attack that is not a default-attack replacer, and any route whose guide reports a weapon clash between its own skills, and (DAT-19) any route whose text names a
 were-form (Wereraven, Werewolf) beside a default-attack replacer or weapon pool skill. Exit 1 on any.
 
   python tools/check_route_weapons.py
@@ -38,6 +39,13 @@ def qualifies(s, mh, oh):
     if h & 0x22 == 0x22: return oh == "WeaponArmor_Shield" and mh not in (PISTOL, RIFLE)
     return (dm if h & 1 else True) and (dr if h & 0x40 else True)
 
+def is_spam(s, names, by):
+    """A press-constantly attack with its taken modifiers' cooldown (combo_dossiers.one_each), not a modifier."""
+    taken = {by[n]["path"] for n in names if n in by}
+    if s["parent"] in taken: return False
+    kids = sum(cd.top(cd.rec(k).get("skillCooldownTime")) for k in s["children"] if k in taken)
+    return s["role"] == "default attack" or (s["role"] == "attack" and cd.is_main(max(0, (s["cd"] or 0) + kids), s["dur"]))
+
 def main():
     t = open(os.path.join(cd.APP, "dossiers.js"), encoding="utf-8").read()
     doss = json.loads(t[t.index("{"):t.rstrip().rstrip(";").rindex("}") + 1])
@@ -50,12 +58,20 @@ def main():
             for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
                 mh = items.get(R["load"].get("mainhand"), {}).get("cls")
                 oh = items.get(R["load"].get("offhand"), {}).get("cls")
-                off = [n for n in R["skills"] if n in by and not qualifies(by[n], mh, oh)]
+                names = list(dict.fromkeys(R["skills"] + R.get("extra", [])))   # what Preview build loads: route + fill
+                off = [n for n in names if n in by and not qualifies(by[n], mh, oh)]
+                spam = [n for n in names if n in by and is_spam(by[n], names, by)]
+                wps = [n for n in names if n in by and by[n]["role"] == "WPS"]
+                no_wps = [n for n in spam if by[n]["role"] == "attack"] and wps   # WPS fire only from the default attack
                 clash = any(s["k"] == "gear" and "Weapon clash" in s["say"] for s in R["guide"]["secs"])
                 form = cd.route_plan({c: trees[c] for c in D["ids"]}, D["ids"], r)["_alts"]["form"]
-                if off or clash or form:
+                if off or clash or form or len(spam) > 1 or no_wps:
                     bad += 1
                     print(f"{D['name']} | {r['name']} | {mh} / {oh} | switched off: {', '.join(off) or '-'}"
+                          + (f" | {len(spam)} main attacks: {', '.join(spam)}" if len(spam) > 1 else "")
+                          + (f" | from the fill: {', '.join(n for n in off + spam + wps if n not in R['skills'])}"
+                             if any(n not in R["skills"] for n in off + spam + wps) else "")
+                          + (f" | weapon pool skills beside {', '.join(spam)}: {', '.join(wps)}" if no_wps else "")
                           + (" | weapon clash in the route" if clash else "")
                           + (f" | were-form beside weapon attacks, dropped: {', '.join(form)}" if form else ""))
     print(f"{bad} route(s) with weapon problems")

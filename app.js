@@ -1985,9 +1985,8 @@
       out.push(`<h3>Mastery bar</h3><p class="dz-lead">${prose(RF.barLead)}</p><ul class="dz-rows">${RF.path.map((p) =>
         row(`Level ${p.lvl} <span class="dz-tag">+${p.steps} points · ${p.bar.phy} Physique · ${p.bar.cun} Cunning · ${p.bar.spi} Spirit · ${p.bar.life} Health</span>`,
           p.skills.length ? `${p.skills.map(sk).join(", ")} <span class="muted">(${p.pts} points at full rank)</span>` : none)).join("")}</ul>`);
-      out.push(`<h3>Pairings</h3><p class="dz-lead">${prose(RF.pairLead)}</p>`);
-      for (const p of RF.pairs) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(p.name)} <span class="dz-tag">with ${esc(p.B)}${
-        p.verdict ? ` · bar ${esc(p.verdict)}` : ""}</span></div>
+      out.push(`<h3>Pairings</h3>${RF.pairLead ? `<p class="dz-lead">${prose(RF.pairLead)}</p>` : ""}`);
+      for (const p of RF.pairs) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(p.name)} <span class="dz-tag">with ${esc(p.B)}</span></div>
         ${p.lanes.length ? `<dl class="dz-dl">${p.lanes.map((l) => `<dt>${esc(l.lane)}${l.strong ? "" : " (thin)"}</dt><dd>${
           `${esc(D.A)}: ${l.mine.length ? l.mine.map(sk).join(", ") : none}<br>${esc(p.B)}: ${l.theirs.length ? l.theirs.map(sk).join(", ") : none}`}</dd>`).join("")}</dl>`
           : `<p class="dz-sub">No shared lane: the pair works through debuffs, conversions or pets.</p>`}
