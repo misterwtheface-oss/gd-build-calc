@@ -132,6 +132,7 @@ def analyse(path):
     debv = {}
     weapon_pct = 0
     cd = mana = dur = 0
+    petb = False                                       # a petBonusName: the skill also buffs every pet
     for p, r in recs:
         is_debuf = "Debuf" in str(r.get("Class", "")) or "debuf" in p.lower()
         for f, v in r.items():
@@ -160,6 +161,7 @@ def analyse(path):
                 deb.append(lbl)
                 debv[lbl] = max(debv.get(lbl, 0), top(r.get(f)))
         if top(r.get("weaponDamagePct")): weapon_pct = max(weapon_pct, top(r.get("weaponDamagePct")))
+        if r.get("petBonusName"): petb = True
         for k in range(0, 3):
             sfx = "" if k == 0 else str(k + 1)
             a, b, pc = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx), top(r.get("conversionPercentage" + sfx))
@@ -172,7 +174,7 @@ def analyse(path):
         dur = dur or top(r.get("skillActiveDuration"))
     rr = sorted({(t, k, v, p) for t, k, v, p in rr}, key=lambda x: (x[0], x[1]))
     return dict(hit=hit, dot=dot, pct=pct, dpct=dpct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
-                weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur)
+                weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb)
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
 PETS = jload(os.path.join(EXT, "data", "tables", "pets.json"))
@@ -589,8 +591,12 @@ def build(*ids):
     D["lead"] = leads(D)
     D["tc"] = NOTES.get(D["key"])
     D["plans"] = [route_plan(M, ids, r) for r in (D["tc"] or {}).get("routes", [])]
-    for R in D["plans"]:
+    gm = dict(g or {}, plus_names=[(n, f"+skills to {A}") for n in G.get("plus", [])] if single else
+              [(n, f"{d['slot']}: +skills to both masteries") for d in G.get("dual", []) for n in d["items"]])
+    for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
         R["text"] = route_text(D, R)
+        R["guide"] = route_guide(D, M, ids, r, R, gm)       # DAT-13
+        del R["_picked"]
     return D
 
 # ---------------------------------------------------------------- attributes (DAT-10)
@@ -622,6 +628,14 @@ def attr_points(v):
 def attributes(D, single):
     G = D["gear"]
     names = G.get("plus", []) if single else [n for d in G.get("dual", []) for n in d["items"]]
+    rows, need = attr_rows(names)
+    lanes = D["strong"][:3] or D["thin"][:3]
+    main = None if not lanes else ("Cunning" if lanes[0] in CUNNING_LANES else "Spirit")
+    return {"main": main, "cun": [l for l in lanes if l in CUNNING_LANES],
+            "spi": [l for l in lanes if l not in CUNNING_LANES], "items": rows, "need": need, "points": ATTR_POINTS}
+
+def attr_rows(names):
+    """Physique / Cunning / Spirit asked by each named item, heaviest first, and the heaviest ask per attribute."""
     rows = []
     for n in uniq(names):
         p = ITEM_BY_NAME.get(n)
@@ -636,10 +650,7 @@ def attributes(D, single):
         t = max(rows, key=lambda x: x[k], default=None)
         if t and t[k]:
             need[k] = {"v": t[k], "n": t["n"], "pts": attr_points(t[k]), "approx": t["approx"]}
-    lanes = D["strong"][:3] or D["thin"][:3]
-    main = None if not lanes else ("Cunning" if lanes[0] in CUNNING_LANES else "Spirit")
-    return {"main": main, "cun": [l for l in lanes if l in CUNNING_LANES],
-            "spi": [l for l in lanes if l not in CUNNING_LANES], "items": rows, "need": need, "points": ATTR_POINTS}
+    return rows, need
 
 # ---------------------------------------------------------------- route plans (DAT-11)
 # Per authored route: the skills it names (core + every **bold** tree skill in its text, plus the base skill a
@@ -663,6 +674,25 @@ def expand(types):
         out |= {"Fire", "Cold", "Lightning"} if t == "Elemental" else {t}
     return out
 
+
+def fam_types(fam):
+    """Damage types a base skill deals with the given modifiers (fam[0] = the base): a named modifier's 100%
+    conversion moves its base's type."""
+    t = set()
+    for x in fam:
+        if not x.get("buff"):
+            t |= expand(x["hit"] | x["dot"])
+    for x in fam[1:]:
+        for fr, to, pc in x["conv"]:
+            if pc >= 100:
+                gone = expand({CONV_NAME.get(fr, fr)})
+                t = {y for y in t if y not in gone and DOT_HIT.get(y) not in gone}
+                t |= expand({CONV_NAME.get(to, to)})
+    return t
+
+def is_pet_route(r):
+    """The pets carry the damage: "Vitality (pets)", "Pets: Bleeding", or a route named for pets / summons."""
+    return "pets" in (r.get("lane") or "").lower() or bool(re.search(r"\bpets?\b|\bsummon", r.get("name", ""), re.I))
 
 LEAVE_OUT = re.compile(r"^(Leave out|Skip)\b|\bLeave \*\*.+?\*\* off\b|\bskip it\b|\bpoorly\b")
 
@@ -690,61 +720,58 @@ def route_plan(M, ids, r):
         if s["parent"] in picked:
             continue                                  # handled with its base
         fam = [s] + [M[c][k] for k in s["children"] if k in picked]
-        t = set()
         for x in fam:
-            if not x.get("buff"):
-                t |= expand(x["hit"] | x["dot"])
             if x["weapon_pct"] and x["name"] not in weapon and x["role"] not in ("passive", "toggle"):
                 weapon.append(x["name"])
             if x.get("pet"):
                 pets |= set(x["pet"]["lanes"])
-        for x in fam[1:]:
-            for fr, to, pc in x["conv"]:
-                if pc >= 100:
-                    gone = expand({CONV_NAME.get(fr, fr)})
-                    t = {y for y in t if y not in gone and DOT_HIT.get(y) not in gone}
-                    t |= expand({CONV_NAME.get(to, to)})
-        types |= t
+        types |= fam_types(fam)
     types = [x for x in TYPE_ORDER if x in types]
     lane = r.get("lane") or ""
     main = lane.split(",")[0].split("/")[0].strip()
-    pet_route = "pets" in lane.lower()           # "Vitality (pets)", "Pets: Bleeding": the pets carry the damage
+    pet_route = is_pet_route(r)
     attr = None if pet_route else "Cunning" if main in CUNNING_TYPES else ("Spirit" if main in TYPE_ORDER else None)
     other = [x for x in types if (x in CUNNING_TYPES) != (attr == "Cunning")] if attr else []
-    return {"skills": [s["name"] for _, s in picked.values()],
+    return {"_picked": picked, "skills": [s["name"] for _, s in picked.values()],
             "bars": [{"t": c, "lvl": bars[c]} for c in ids], "min": sum(bars.values()) + len(picked),
             "full": sum(bars.values()) + sum(ranks), "budget": SKILL_POINTS, "types": types,
             "weapon": weapon, "pets": sorted(pets), "attr": attr, "attrOther": other,
             "elemental": bool({"Fire", "Cold", "Lightning"} & set(types))}
 
-def route_text(D, R):
-    """One plain-language paragraph per route: points, then what to boost."""
+def route_bits(D, R):
+    """The route plan in plain words, one sentence per topic (points, boost, weapon, pets, attr)."""
     T = lambda c: D["A"] if c == D["a"] else D["B"]
-    s = []
+    s = {}
     bars = " and ".join(f"{T(b['t'])} to level {b['lvl']}" for b in R["bars"])
     nb = sum(b["lvl"] for b in R["bars"])
     fit = "fits" if R["full"] <= R["budget"] else "does not fit"
-    s.append(f"Points: {bars} to unlock its skills ({nb} points), then {R['min'] - nb} to {R['full'] - nb} on the "
-             f"skills (one rank each to full rank): {R['min']} to {R['full']} in all, which {fit} in the "
-             f"{R['budget']} a level-100 character has"
-             + (", so some skills stay below full rank." if R["full"] > R["budget"] else "."))
+    s["points"] = (f"Points: {bars} to unlock its skills ({nb} points), then {R['min'] - nb} to {R['full'] - nb} on the "
+                   f"skills (one rank each to full rank): {R['min']} to {R['full']} in all, which {fit} in the "
+                   f"{R['budget']} a level-100 character has"
+                   + (", so some skills stay below full rank." if R["full"] > R["budget"] else "."))
     if R["types"]:
-        hits = [t for t in R["types"] if t not in DOT_HIT]
-        dots = [t for t in R["types"] if t in DOT_HIT]
-        b = [f"+% {t}" + (f" (also raises {DOT_OF_TYPE[t]})" if DOT_OF_TYPE.get(t) in dots else "") for t in hits]
-        b += [f"+% {t} (or +% {DOT_HIT[t]}, which raises both)" for t in dots if DOT_HIT[t] not in hits]
-        line = f"Its skills deal {_and(R['types'])}: boost {_and(b)}"
-        if R["elemental"]: line += "; +% Elemental counts for Fire, Cold and Lightning"
-        s.append(line + ".")
+        s["boost"] = f"Its skills deal {_and(R['types'])}: boost {boost_words(R['types'])}."
     if R["weapon"]:
-        s.append(f"{_and(R['weapon'][:3])} hit{'s' if len(R['weapon']) == 1 else ''} with a share of your weapon "
-                 "damage, so the weapon's own damage type and any flat damage on gear count too.")
+        s["weapon"] = (f"{_and(R['weapon'][:3])} hit{'s' if len(R['weapon']) == 1 else ''} with a share of your weapon "
+                       "damage, so the weapon's own damage type and any flat damage on gear count too.")
     if R["pets"]:
-        s.append(f"Its pets deal {_and(R['pets'])}.")
+        s["pets"] = f"Its pets deal {_and(R['pets'])}."
     if R["attr"]:
-        s.append(f"Attribute: {R['attr']}" + (f" ({_and(R['attrOther'])} scale{'s' if len(R['attrOther']) == 1 else ''} "
-                 f"with {'Spirit' if R['attr'] == 'Cunning' else 'Cunning'})" if R["attrOther"] else "") + ".")
-    return " ".join(s)
+        s["attr"] = (f"Attribute: {R['attr']}" + (f" ({_and(R['attrOther'])} scale{'s' if len(R['attrOther']) == 1 else ''} "
+                     f"with {'Spirit' if R['attr'] == 'Cunning' else 'Cunning'})" if R["attrOther"] else "") + ".")
+    return s
+
+def boost_words(types):
+    """"+% Fire (also raises Burn), +% Poison (or +% Acid, which raises both)"; Elemental noted for F/C/L."""
+    hits = [t for t in types if t not in DOT_HIT]
+    dots = [t for t in types if t in DOT_HIT]
+    b = [f"+% {t}" + (f" (also raises {DOT_OF_TYPE[t]})" if DOT_OF_TYPE.get(t) in dots else "") for t in hits]
+    b += [f"+% {t} (or +% {DOT_HIT[t]}, which raises both)" for t in dots if DOT_HIT[t] not in hits]
+    return _and(b) + ("; +% Elemental counts for Fire, Cold and Lightning" if FCL & set(types) else "")
+
+def route_text(D, R):
+    """One plain-language paragraph per route: points, then what to boost."""
+    return " ".join(route_bits(D, R).values())
 
 # ---------------------------------------------------------------- components and augments (CRAFT-2)
 # One component and one augment go on each gear item. For a guide's lanes: the ones that add +% damage (+% Elemental
@@ -807,16 +834,19 @@ def craft_value(r, lanes):
                 score += 25
     return score, uniq(why)
 
-def craft_for(table, cls, lanes, n=2):
-    """The best n per item group (weapons and off-hands, armour, jewelry), so every slot gets a suggestion."""
+def craft_for(table, cls, lanes, n=2, hands=None):
+    """The best n per item group (weapons and off-hands, armour, jewelry), so every slot gets a suggestion. hands: the
+    weapon / off-hand fit flags a build can use (a route guide); None = any."""
     rows = []
     for p, r in table.items():
         if r.get("Class") != cls or not r.get("name") or r["name"].startswith("tag"):
             continue
         sc, why = craft_value(r, lanes)
         if sc > 0:
-            rows.append({"n": re.sub(r"^\^\w", "", r["name"]).strip(), "fits": fits_text(r), "why": why, "s": sc,
-                         "g": {g for g, ks in CRAFT_GROUPS if any(top(r.get(k)) == 1 for k in ks)}})
+            g = {g for g, ks in CRAFT_GROUPS if any(top(r.get(k)) == 1 for k in ks)}
+            if hands is not None and not any(top(r.get(k)) == 1 for k in hands):
+                g.discard("weapons")
+            rows.append({"n": re.sub(r"^\^\w", "", r["name"]).strip(), "fits": fits_text(r), "why": why, "s": sc, "g": g})
     rows.sort(key=lambda x: (-x["s"], x["n"]))
     out, seen = [], set()
     for g, _ in CRAFT_GROUPS:            # one line per name (augments repeat across faction ranks)
@@ -845,8 +875,10 @@ def devotions_single(c, lanes, pets):
     """Constellations that back one mastery's top lanes: the extract's pair scoring (analyze_mastery_edges.py
     score_devotion) applied to a single tree - RR 6, lane damage 3 (2 if DoT only, +1 proc), pets 4, +1 per support
     axis the tree invests in, conversion into a lane 2; kept at 6 and up."""
+    return devotions_for({k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2}, lanes, pets)
+
+def devotions_for(sup, lanes, pets):
     keys = set(lanes)
-    sup = {k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2}
     out = []
     for d in ME["devotions"].values():
         sc, why = 0, []
@@ -869,6 +901,446 @@ def devotions_single(c, lanes, pets):
             out.append({"name": d["name"], "score": sc, "why": uniq(why),
                         "requires": "+".join(f"{x['amount']} {x['name']}" for x in d["affinity_required"])})
     return sorted(out, key=lambda x: -x["score"])
+
+# ---------------------------------------------------------------- route guides (DAT-13)
+# Every authored route gets the whole dossier walked for that one build: each section says how the build stands and
+# lists what it already takes, what to add and what to avoid. Inputs: route_plan's pick (the route's skills), the
+# lanes the route names, and the weapon kinds its skills lock it to (the intersection of their weapon flags).
+ITEM_KIND = {"WeaponMelee_Sword": "Sword", "WeaponMelee_Axe": "Axe", "WeaponMelee_Mace": "Mace",
+             "WeaponMelee_Dagger": "Dagger", "WeaponMelee_Scepter": "Scepter", "WeaponHunting_Ranged1h": "Ranged1h",
+             "WeaponHunting_Ranged2h": "Ranged2h", "WeaponMelee_Sword2h": "Sword2h", "WeaponMelee_Axe2h": "Axe2h",
+             "WeaponMelee_Mace2h": "Mace2h", "WeaponMelee_Spear2h": "Spear2h", "WeaponArmor_Shield": "Shield",
+             "WeaponArmor_Offhand": "Offhand", "WeaponMagical_Staff": "Staff"}
+ITEM_CLASS = {}
+for _r in ITEMS.values():
+    if _r.get("name"): ITEM_CLASS.setdefault(_r["name"], _r.get("Class"))
+WEAPON_KEYS = {k for k, _ in WEAPONS} - {"Shield", "Offhand"}
+TWO_KEYS = {"Ranged2h", "Sword2h", "Axe2h", "Mace2h", "Spear2h"}
+SOFT = ("-% enemy damage", "-enemy Offensive Ability", "-enemy attack speed", "fumble (miss) chance", "projectile fumble")
+FAM_WORD = {"melee 1h": "a one-handed melee weapon", "melee 2h": "a two-handed melee weapon", "ranged 1h": "a pistol",
+            "ranged 2h": "a rifle or crossbow"}
+
+def route_lanes(lane):
+    """The lanes a route names ("Physical, Internal Trauma" -> Physical; "Pets: Bleeding" -> Bleeding), in order."""
+    out = []
+    for x in re.sub(r"\(pets\)|^Pets:", "", lane).split(","):
+        x = x.strip()
+        l = x if x in LANES else LANE.get(x)
+        for y in (["Fire", "Cold", "Lightning"] if l == "Elemental" else [l] if l else []):
+            if y not in out: out.append(y)
+    return out
+
+def gear_lanes(x):
+    """Lanes of a gear model type name ("Elemental (F/C/L)", "Acid/Poison", "Vitality")."""
+    x = x.replace(" (F/C/L)", "").replace("Acid/Poison", "Acid")
+    return lanes_from({x}) if x in LANE else set()
+
+ONE_KEYS = WEAPON_KEYS - TWO_KEYS
+
+def loadouts(weap):
+    """A skill's weapon flags as the loadouts it accepts: "Sword" (any off-hand), "Sword+S" (with a shield), "Sword+O"
+    (with a caster off-hand). A one-hander flag takes any off-hand; a Shield / Offhand flag takes any one-hander with
+    it (Forcewave: a two-hander or a shield). Empty = no lock."""
+    out = set()
+    for k in weap & WEAPON_KEYS:
+        out |= {k, k + "+S", k + "+O"} if k in ONE_KEYS else {k}
+    for f, tag in (("Shield", "+S"), ("Offhand", "+O")):
+        if f in weap: out |= {k + tag for k in ONE_KEYS}
+    return out
+
+def wtext_keys(keys):
+    mains = {k.split("+")[0] for k in keys}
+    words = " or ".join(uniq(FAM_WORD[WEAPON_FAMILY[k]] for k in sorted(mains) if k in WEAPON_FAMILY)) or "a certain weapon"
+    two = " or ".join(uniq(FAM_WORD[WEAPON_FAMILY[k]] for k in sorted(mains & TWO_KEYS)))
+    one = " or ".join(uniq(FAM_WORD[WEAPON_FAMILY[k]] for k in sorted(mains & ONE_KEYS)))
+    for tag, w in (("+S", "a shield"), ("+O", "a caster off-hand")):
+        if any(k.endswith(tag) for k in keys) and not any(k in ONE_KEYS or k.endswith("+" + ("O" if tag == "+S" else "S")) for k in keys):
+            return (f"{two}, or " if two else "") + (f"{one} with {w}" if mains & ONE_KEYS != ONE_KEYS else f"{w}")
+    return words
+
+def item_kind(n):
+    return ITEM_KIND.get(ITEM_CLASS.get(n))
+
+def hands_ok(kind, W):
+    """Can a build whose weapon skills allow loadouts W (None = any) carry an item of this kind?"""
+    if kind is None or W is None: return True
+    if kind == "Shield": return any(k.endswith("+S") for k in W)
+    if kind == "Offhand": return any(k.endswith("+O") for k in W)
+    return kind in {k.split("+")[0] for k in W}
+
+def route_guide(D, M, ids, r, R, gear):
+    picked = R["_picked"]
+    P = set(picked)
+    pet_route = is_pet_route(r)
+    goal_l = route_lanes(r["lane"]) or [LANE[t] for t in R["types"]][:1]
+    goal, ML = set(goal_l), (goal_l[0] if goal_l else None)
+    RL = lanes_from(set(R["types"]))
+    allsk = [(c, s) for c in ids for s in M[c].values()]
+    par = lambda c, s: M[c].get(s["parent"]) if s["parent"] else None
+    child = lambda c, s: par(c, s) is not None          # rides on its base skill (as build() counts it)
+    it = lambda n, why, g=None: dict(n=n, why=why, **({"g": g} if g else {}))
+
+    # the weapon: every picked skill's weapon flags must hold at once
+    W, clash = None, []
+    for c, s in picked.values():
+        wk = loadouts(s["weap"])
+        if wk:
+            if W is not None and not (W & wk): clash.append(s["name"])
+            else: W = wk if W is None else W & wk
+    weapon_route = bool(R["weapon"]) or any(s["role"] in ("default attack", "WPS") for _, s in picked.values())
+    form = next((s["name"] for _, s in picked.values() if s["role"] == "transform"), None)
+    caster = W is None and not weapon_route and not pet_route
+    GW = loadouts(ONE_KEYS) if caster else W            # gear: a caster wants a one-hander and an off-hand
+    hands = None if GW is None else {k.split("+")[0].lower() for k in GW} | (
+        {"shield"} if hands_ok("Shield", GW) else set()) | ({"offhand"} if hands_ok("Offhand", GW) else set())
+    gear_no = "a two-hander takes the off-hand slot a caster uses" if caster else "this build's weapon rules it out"
+    excl = next((s["name"] for _, s in picked.values() if s["exclusive"]), None)
+
+    def lock(s):
+        wk = loadouts(s["weap"])
+        if not wk: return None
+        if W is not None and not (wk & W): return f"needs {wtext_keys(wk)}, which this build's weapon rules out"
+        if caster: return f"only works with {wtext_keys(wk)}, which a caster does not need"
+        return None
+
+    def gains(s):
+        """What a skill adds to this build's lanes, in words (empty = nothing for them)."""
+        dto = dot_only_amps(s)
+        b = {l for l in amps_of(s) & goal if l not in dto or dto[l] in R["types"]}
+        d = lanes_of(s) & goal
+        rr = sorted({t for t, *_ in s["rr"] if rr_lanes(t) & goal})
+        out = []
+        if d: out.append("deals " + _and(sorted(d)))
+        if b and not pet_route: out.append("boosts " + _and(sorted(b)))
+        if rr: out.append("lowers " + _and(rr) + " resistance")
+        if pet_route and s.get("petb"): out.append("buffs every pet")
+        return out
+
+    def sec(k, t, say, take=(), add=(), skip=(), cap=8):
+        return {"k": k, "t": t, "say": " ".join(x for x in say if x), "take": list(take), "add": list(add)[:cap],
+                "skip": list(skip)[:cap]}
+
+    bits = route_bits(D, R)
+    secs = []
+
+    # 1. damage
+    take, say = [], []
+    for c, s in picked.values():
+        if child(c, s) or s["role"] in ("passive", "toggle"):
+            continue
+        fam = [s] + [M[c][k] for k in s["children"] if k in P]
+        ls = lanes_from(fam_types(fam)) | (set((s.get("pet") or {}).get("lanes", [])) if s["role"] == "summon" else set())
+        if ls:
+            on = sorted(ls & goal)
+            take.append(it(s["name"], ("deals " + _and(on)) if on else "side damage: " + _and(sorted(ls))))
+    off = sorted(RL - goal) if not pet_route else []
+    miss = [l for l in goal_l if l not in RL and not pet_route]
+    say.append(f"This build stacks **{_and(goal_l)}**" + (f", led by {ML}." if len(goal_l) > 1 else "."))
+    gt = [t for t in R["types"] if LANE[t] in goal]
+    if gt and not pet_route: say.append(f"Boost {boost_words(gt)}.")
+    if off: say.append(f"Some of its skills also deal {_and(off)}; that damage gets no help from those boosts, "
+                       "so treat it as a bonus rather than something to build for.")
+    if miss: say.append(f"No skill it takes deals {_and(miss)}, so that part of the plan rests on "
+                        + ("the weapon's own damage and gear." if weapon_route else "gear or devotions."))
+    if len(RL) >= 5 and not pet_route:
+        say.append(f"Its damage is spread over {len(RL)} types; a gear conversion (see Conversions) narrows it.")
+    secs.append(sec("lanes", "Damage", say, take))
+
+    # 2. hotbar
+    take, add, skip, mains, say = [], [], [], [], []
+    hb = [(c, s) for c, s in picked.values() if s["role"] in HOTBAR and not child(c, s)]
+    for c, s in hb:
+        kids = [M[c][k] for k in s["children"] if k in P]
+        cd = max(0, round((s["cd"] or 0) + sum(top(rec(k["path"]).get("skillCooldownTime")) for k in kids), 2))
+        if s["role"] in ("attack", "default attack"):
+            main = s["role"] == "default attack" or is_main(cd, s["dur"])
+            kind = "main attack" if main else "cooldown attack"
+            if main: mains.append(s["name"])
+        else:
+            kind = {"debuff": "debuff", "timed buff": "timed buff", "summon": "summon", "transform": "transform"}[s["role"]]
+        rr = sorted({t for x in [s] + kids for t, *_ in x["rr"] if rr_lanes(t) & goal})
+        why = [kind] + ([f"{cd:g}s cooldown"] if cd else []) + ([f"with {_and([k['name'] for k in kids])}"] if kids else []) \
+              + ([f"lowers {_and(rr)} resistance"] if rr else [])
+        take.append(it(s["name"], ", ".join(why)))
+        dr = drains(M[c], s)
+        for k in (M[c][x] for x in s["children"] if x not in P):
+            gone = [l for l in goal if k["name"] in dr.get(l, [])]
+            if gone:
+                skip.append(it(k["name"], f"on {s['name']}: converts its {_and(sorted(gone))} away"))
+            elif s["role"] == "summon":
+                continue                                  # pet modifiers: see Pets
+            elif lock(k):
+                skip.append(it(k["name"], f"on {s['name']}: {lock(k)}"))
+            else:
+                g = gains(k) + [d for d in k["deb"] if d in SOFT]
+                if g: add.append(it(k["name"], f"on {s['name']}: " + ", ".join(g)))
+    rr_hb = any("resistance" in x["why"] for x in take)
+    for c, s in allsk:
+        if s["path"] in P or child(c, s) or s["role"] not in HOTBAR or lock(s) or s["role"] == "summon":
+            continue
+        fam = [s] + [M[c][k] for k in s["children"]]
+        rr = sorted({t for x in fam for t, *_ in x["rr"] if rr_lanes(t) & goal})
+        if rr:
+            via = [x["name"] for x in fam[1:] if any(rr_lanes(t) & goal for t, *_ in x["rr"])]
+            add.insert(0, it(s["name"], f"lowers {_and(rr)} resistance" + (f" (with {_and(via)})" if via else "")))
+    cand = 0
+    if not mains and not weapon_route and not pet_route and not form:
+        for c, s in allsk:
+            if s["path"] in P or child(c, s) or s["role"] != "attack" or lock(s) or ML not in family(M[c], s)[1]:
+                continue
+            if is_main(s["cd"] or 0, s["dur"]):
+                cand += 1
+                add.insert(0, it(s["name"], f"{an(ML)} {ML} attack you can press constantly"))
+    if mains: say.append(f"Main attack: {_and(mains)}; the rest of the bar is cast on cooldown.")
+    elif pet_route: say.append("The pets deal the damage; your buttons summon them, debuff the enemy and buff the pack.")
+    elif form: say.append(f"**{form}** carries the attacks while it lasts; the other buttons are cast around it.")
+    elif weapon_route: say.append("No spam skill is picked, so the default weapon attack is the main attack and the "
+                                  "weapon pool skills fire from it.")
+    elif cand: say.append(f"Nothing here can be pressed constantly: add {an(ML)} {ML} attack from the list below as the main attack.")
+    else: say.append(f"Every attack here is on a cooldown and {f'neither tree has {an(ML)}' if len(ids) > 1 else 'the tree has no'} "
+                     f"{ML} attack to press constantly, so the default weapon attack fills the gaps.")
+    say.append(f"It uses {len(hb)} button{'s' if len(hb) != 1 else ''}" + (
+        ", more than one hotbar row; drop the weakest cooldown if the bar feels crowded." if len(hb) > 10 else "."))
+    if not rr_hb and not pet_route:
+        say.append(f"Nothing on its bar lowers {ML} resistance" + ("; the additions below do." if any(
+            "resistance" in x["why"] for x in add) else "; take it from gear and devotions."))
+    secs.append(sec("hotbar", "Hotbar", say, take, add, skip))
+
+    # 3. always-on
+    take, add, skip, say = [], [], [], []
+    for c, s in allsk:
+        p = par(c, s)
+        on_always = child(c, s) and p["role"] in ("passive", "toggle")
+        if not (s["role"] in ("passive", "toggle", "proc", "WPS") or on_always):
+            continue
+        if s["role"] == "proc" and p and p["role"] in HOTBAR:
+            continue                                      # rides on a button skill
+        on = f"on {p['name']}: " if p and (on_always or s["role"] == "proc") else ""
+        g = gains(s)
+        if s["path"] in P:
+            take.append(it(s["name"], on + (", ".join(g) or s["role"]) + (" (Exclusive)" if s["exclusive"] else "")))
+            continue
+        why = lock(s)
+        if not why and s["role"] == "WPS" and not weapon_route:
+            why = "fires only on the default weapon attack, which this build does not lean on"
+        if not why and s["exclusive"] and excl:
+            why = f"only one Exclusive can run; this build runs {excl}"
+        if why and (g or s["exclusive"]):
+            skip.append(it(s["name"], on + why))
+        elif g and not why:
+            add.append(it(s["name"], on + ", ".join(g) + (" (Exclusive)" if s["exclusive"] else "")
+                          + ("; take " + p["name"] + " too" if on and p["path"] not in P else "")))
+    if not excl:
+        ex = [x for x in add if x["why"].endswith("(Exclusive)")]
+        for x in ex[1:]:
+            add.remove(x); skip.append(it(x["n"], f"only one Exclusive can run; {ex[0]['n']} fits better"))
+    add.sort(key=lambda x: ("resistance" not in x["why"], (ML or "") not in x["why"]))
+    say.append((f"It takes {len(take)} always-on skill{'s' if len(take) != 1 else ''}" if take else "It takes no always-on skill")
+               + (f", with **{excl}** as its Exclusive." if excl else "."))
+    if not excl:
+        ex = [x["n"] for x in add if x["why"].endswith("(Exclusive)")]
+        say.append(f"It names no Exclusive; **{ex[0]}** suits it best." if ex else "No Exclusive in these trees helps its lanes.")
+    if add: say.append("Spare points go to the additions below, which feed its lanes without a button.")
+    if caster and any("WPS" == s["role"] for _, s in allsk):
+        say.append("As a caster it gets nothing from weapon pool skills.")
+    secs.append(sec("always", "Always-on", say, take, add, skip))
+
+    # 4. debuffs
+    take, add, say, seen = [], [], [], set()
+    rr_types, pair_rr = defaultdict(list), set()
+    for c, s in allsk:
+        owner = par(c, s) if s["role"] in CHILD_ROLES | {"proc"} and par(c, s) else s
+        via = f" via {owner['name']}" if owner is not s else ""
+        for t, k, v, _ in s["rr"]:
+            if not rr_lanes(t) & goal: continue
+            pair_rr.add(t)
+            val = f"-{v:g}{'%' if k == '%' else ''} {t} resistance"
+            if s["path"] in P and owner["path"] in P:
+                rr_types[t].append(s["name"]); take.append(it(s["name"], val + via))
+            elif (s["name"], t) not in seen and not lock(owner) and not (owner["role"] == "WPS" and not weapon_route):
+                add.append(it(s["name"], val + via))
+            seen.add((s["name"], t))
+        if s["path"] in P and owner["path"] in P:
+            for d in s["deb"]:
+                if d in SOFT: take.append(it(s["name"], f"{d} {s['debv'].get(d, 0):g}{DEB_UNIT.get(d, '')}" + via))
+        if pet_route and s["path"] in P and s.get("pet"):
+            for t, *_ in s["pet"]["rr"]:
+                if rr_lanes(t) & goal and t not in rr_types:
+                    rr_types[t].append(s["name"]); take.append(it(s["name"], f"its pets lower {t} resistance"))
+    has = sorted(rr_types)
+    covers = lambda l: any(l in rr_lanes(t) for t in rr_types)
+    if has: say.append(f"The build lowers {_and(has)} resistance, which raises every hit and tick of that type.")
+    bare = [l for l in goal_l if not covers(l)]
+    if bare:
+        offer = [l for l in bare if any(l in rr_lanes(t) for t in pair_rr)]
+        say.append(f"Nothing it takes lowers {_and(bare)} resistance" + (
+            "; the additions below do, and they are worth the points." if offer else
+            "; neither tree can, so it comes from gear and devotions (below)." if len(ids) > 1 else
+            "; the tree cannot, so it comes from gear and devotions (below)."))
+    if any(len(v) > 1 for v in rr_types.values()):
+        say.append("Two reductions of the same type are taken; whether they add up is not yet traced in the game code.")
+    secs.append(sec("debuffs", "Enemy debuffs", say, take, add))
+
+    # 5. conversions
+    take, add, skip, say = [], [], [], []
+    for c, s in allsk:
+        p = par(c, s)
+        for fr, to, pc in s["conv"]:
+            frl, tol = LANE.get(fr, fr), LANE.get(to, to)
+            scope = "whole build" if s["role"] in GLOBAL_ROLES else f"only {p['name']}" if p else "this skill"
+            why = f"{pc:g}% {fr} to {to}, {scope}"
+            if s["path"] in P:
+                take.append(it(s["name"], why)); continue
+            if not (s["role"] in GLOBAL_ROLES or (p and p["path"] in P)):
+                continue                                  # converts a skill the build does not use
+            if tol in goal and frl not in goal and (frl in RL or s["role"] in GLOBAL_ROLES):
+                add.append(it(s["name"], why + f": moves damage into {tol}"))
+            elif frl in goal and tol not in goal:
+                skip.append(it(s["name"], why + f": takes damage out of {frl}"))
+    feed = uniq(json.dumps(x, sort_keys=True) for x in (gear or {}).get("conversion_creates", []) + (gear or {}).get("conversion_negates", []))
+    for x in map(json.loads, feed):
+        f, t = x["conv"].split("->")
+        fl, tl = gear_lanes(f), gear_lanes(t)
+        if not hands_ok(item_kind(x["src"]), GW): continue
+        why = f"{x['slot']}, {f} to {t} {x['pct']}%"
+        if tl & goal and fl & (RL - goal):
+            add.append(it(x["src"], why + ": moves your side damage into the main lanes", "gear"))
+        elif fl & goal and not tl & goal:
+            skip.append(it(x["src"], why + ": pulls damage out of the main lanes", "gear"))
+    add, skip = uniq_items(add), uniq_items(skip)
+    whole = [x["n"] for x in take if "whole build" in x["why"]]
+    if take: say.append(f"It already converts with {_and([x['n'] for x in take])}" + (" (the whole build)" if whole else "") + ".")
+    else: say.append("It takes no conversion skill.")
+    if add: say.append("The additions below move damage it already deals into its main lanes, so one set of boosts covers more of it.")
+    if skip: say.append("Avoid the ones listed last: they turn this build's main damage into a type it does not boost.")
+    secs.append(sec("conv", "Conversions", say, take, add, skip))
+
+    # 6. pets
+    take, add, say = [], [], []
+    summ = [(c, s) for c, s in allsk if s["role"] == "summon" and not s.get("scaled")]
+    for c, s in summ:
+        pl = sorted((s.get("pet") or {}).get("lanes", []))
+        if s["path"] in P:
+            take.append(it(s["name"], "pets deal " + (_and(pl) or "little damage")))
+            for k in (M[c][x] for x in s["children"] if x not in P):
+                kp = k.get("pet") or {}
+                kl = set(kp.get("lanes", [])) & goal
+                if pet_route and (kl or kp.get("rr") or kp.get("deb")):
+                    add.append(it(k["name"], f"on {s['name']}: " + (f"adds {_and(sorted(kl))}" if kl else "adds debuffs")))
+        elif pet_route and set(pl) & goal:
+            add.append(it(s["name"], "another summon in " + _and(sorted(set(pl) & goal))))
+    if pet_route:
+        for c, s in allsk:
+            if s["path"] not in P and s.get("petb") and not lock(s) and not (s["exclusive"] and excl):
+                add.append(it(s["name"], "buffs every pet"))
+        say.append(f"A pet build: {_and([x['n'] for x in take]) or 'its summons'} carry the damage. Points beyond the "
+                   "summons go to their modifiers and to skills that buff every pet; your own +% damage does not reach them.")
+    elif not summ:
+        say.append("Neither tree summons, so there is no pet layer." if len(ids) > 1 else "The tree does not summon.")
+    elif take:
+        say.append(f"Not a pet build: {_and([x['n'] for x in take])} {'is' if len(take) == 1 else 'are'} here as support "
+                   "(a distraction and extra hits), so they need no more than the points the route gives them.")
+    else:
+        say.append(f"Not a pet build. The trees' summons ({_and([s['name'] for _, s in summ][:4])}) can still serve as a "
+                   "distraction for a point each, but they add nothing to this build's own damage.")
+    secs.append(sec("pets", "Pets", say, take, add))
+
+    # 7. weapons and gear
+    add, skip, say = [], [], []
+    if clash:
+        say.append(f"Weapon clash: {_and(clash)} need{'s' if len(clash) == 1 else ''} a different weapon from the rest; "
+                   "drop one side.")
+    if W is not None:
+        say.append(f"Its skills need {wtext_keys(W)}" + ("" if hands_ok("Shield", W) or hands_ok("Offhand", W)
+                                                         else ", so no shield or off-hand") + ".")
+    elif caster:
+        say.append("No skill here locks the weapon: a caster takes the weapon and off-hand with the best skill "
+                   "bonuses and stats for its lanes.")
+    elif pet_route:
+        say.append("No skill here locks the weapon: pick gear for its bonuses to pets and to the summon skills.")
+    else:
+        say.append("No skill here locks the weapon type, but it attacks with its weapon: pick the weapon for "
+                   "damage first.")
+    if bits.get("weapon"): say.append(bits["weapon"])
+    for n, lbl in (gear or {}).get("plus_names") or []:
+        if hands_ok(item_kind(n), GW):
+            if sum(1 for x in add if x.get("g") == "skills") < 5: add.append(it(n, lbl, "skills"))
+        else:
+            skip.append(it(n, f"{SLOT_OF.get(ITEM_CLASS.get(n), 'weapon')}: {gear_no}", "skills"))
+    for t, items in (gear or {}).get("rr_items", {}).items():
+        gl = {"Elemental (F/C/L)": FCL, "Total": set(LANES)}.get(t, {t})
+        if gl & goal:
+            for n in [n for n in uniq(n for n, _ in items) if hands_ok(item_kind(n), GW)][:3]:
+                add.append(it(n, f"{'All' if t == 'Total' else t} resistance reduction", "RR"))
+    if pet_route:                                        # +% damage on a component is the player's, not the pets'
+        say.append("Your own +% damage does not reach the pets, so pick components and augments for their bonuses "
+                   "to all pets; the resistance reduction below still helps, since it lowers the enemy's resistance.")
+    else:
+        for x in craft_for(COMPONENTS, "ItemRelic", goal, n=1, hands=hands):
+            add.append(it(x["n"], f"{x['fits']}: {', '.join(x['why'])}", "component"))
+        for x in craft_for(AUGMENTS, "ItemEnchantment", goal, n=1, hands=hands):
+            add.append(it(x["n"], f"{x['fits']}: {', '.join(x['why'])}", "augment"))
+    if add: say.append("The list below: items with skill ranks for " + ("the tree" if len(ids) == 1 else "both trees")
+                       + ", gear that lowers the lanes' resistance" + ("" if pet_route else ", and the best component "
+                       "and augment per item group") + ".")
+    secs.append(sec("gear", "Weapons and gear", say, (), uniq_items(add), skip, cap=30))
+
+    # 8. attributes
+    rows, need = attr_rows([x["n"] for x in add if x.get("g") == "skills"])
+    say, word = [], {"phy": "Physique", "cun": "Cunning", "spi": "Spirit"}
+    if R["attr"]:
+        say.append(f"Meet the gear's requirements first, then put the rest into **{R['attr']}**, which boosts {ML} damage.")
+        if R["attrOther"]: say.append(f"{_and(R['attrOther'])} scale{'s' if len(R['attrOther']) == 1 else ''} with "
+                                      f"{'Spirit' if R['attr'] == 'Cunning' else 'Cunning'}, a smaller share of this build.")
+    else:
+        say.append("Pets do not scale with your attributes: meet the gear's requirements, then put the rest into "
+                   "Physique for health and Defensive Ability.")
+    if need:
+        say.append("Of the gear above, the heaviest ask for " + _and(
+            [f"{'about ' if v['approx'] else ''}{v['v']} {word[k]} ({v['n']}, {v['pts']} points)" for k, v in need.items()])
+            + f"; a level-100 character has {ATTR_POINTS} points.")
+        over = [v["n"] for v in need.values() if v["pts"] > ATTR_POINTS]
+        if over: say.append(f"{_and(over)} need{'s' if len(over) == 1 else ''} more than points alone can buy, so "
+                            "gear with that attribute has to make up the rest.")
+    secs.append(sec("attrs", "Attributes", say, (), [it(x["n"], " · ".join(
+        f"{word[k]} {'~' if x['approx'] else ''}{x[k]}" for k in ("phy", "cun", "spi") if x[k])) for x in rows]))
+
+    # 9. devotions
+    sup = set().union(*[{k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2} for c in ids])
+    devs = devotions_for(sup, goal_l, pet_route)[:6]
+    say = []
+    rrd = [d["name"] for d in devs if any(w.endswith(" RR") for w in d["why"])]
+    if rrd: say.append(f"**{rrd[0]}** is the first big target: it lowers resistance for this build's lanes.")
+    say.append("Check each one's affinity cost against the path you can afford; the cheap ones on the way give the affinity.")
+    secs.append(sec("devotions", "Devotions", say, (), [it(d["name"], ", ".join(d["why"]) + (
+        f" · needs {d['requires']}" if d["requires"] else "")) for d in devs]))
+
+    # 10. skill points
+    take, say = [], [bits["points"]]
+    core = set(r.get("core", []))
+    over = R["full"] > R["budget"]
+    for c, s in picked.values():
+        take.append(it(s["name"], "core: max it first" if s["name"] in core else
+                     ("fill once the core is maxed" if over else "full rank")))
+    take.sort(key=lambda x: not x["why"].startswith("core"))
+    if over: say.append("Max the core skills first; the rest stay below full rank.")
+    elif R["budget"] - R["full"] > 0:
+        say.append(f"That leaves {R['budget'] - R['full']} points for the additions above (Always-on and Debuffs first).")
+    secs.append(sec("points", "Skill points", say, take, cap=40))
+
+    wt = wtext_keys(W) if W is not None else ("caster: any weapon" if caster else "any weapon")
+    return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
+                       "pts": f"{R['min']}-{R['full']} of {R['budget']}"}, "secs": secs}
+
+def an(w):
+    return "an" if (w or "x")[0] in "AEIOU" else "a"
+
+def uniq_items(xs):
+    seen, out = set(), []
+    for x in xs:
+        if x["n"] not in seen:
+            seen.add(x["n"]); out.append(x)
+    return out
 
 # ---------------------------------------------------------------- prose (DAT-5)
 # leads(): one plain-language paragraph per section, computed from the same data so it never drifts from the
@@ -1261,6 +1733,20 @@ def to_md(D):
         for d in D["devotions"]:
             w(f"- **{d['n']}** (needs {d['needs'] or 'nothing'}): {', '.join(d['why'])}")
         w("")
+    guides = [(r, R["guide"]) for r, R in zip((tc or {}).get("routes", []), D["plans"]) if R.get("guide")]
+    if guides:   # DAT-13: each route walked through every section
+        w("## Build guides\n")
+        for r, G in guides:
+            g = G["glance"]
+            w(f"### {r['name']}\n")
+            w(f"*Lanes {', '.join(g['lanes'])}; weapon: {g['weapon']}; Exclusive: {g['excl'] or 'none'}; "
+              f"attribute: {g['attr'] or 'none (pets)'}; skill points {g['pts']}.*\n")
+            for sc in G["secs"]:
+                w(f"**{sc['t']}.** {sc['say']}\n")
+                for k, lbl in (("take", "In the build"), ("add", "Add"), ("skip", "Avoid")):
+                    if sc[k]:
+                        w(f"- {lbl}: " + "; ".join(f"{x['n']} ({x['why']})" for x in sc[k]))
+                w("")
     return "\n".join(L)
 
 def records():

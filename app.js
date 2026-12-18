@@ -1550,13 +1550,20 @@
     tip.innerHTML = refCardHTML(ref); tip.classList.add("ref-card");
     placeTip(tip, el.getBoundingClientRect());
   });
-  function dossierHTML(D) {
-    const T = (c) => esc(c === D.a ? D.A : D.B);
-    const single = !D.b, ids = single ? [D.a] : [D.a, D.b];
-    guideIds = ids;
+  // shared by the class guide and the route guides (DAT-13): tappable names and the generator's **bold** prose
+  function guideKit(D) {
+    guideIds = D.b ? [D.a, D.b] : [D.a];
     // a name the reader can tap for its card (plain text when the game data has no card for it)
     const ref = (n, cls = "dz-ref") => refFind(n) ? `<span class="${cls}" data-ref="${esc(n)}">${esc(n)}</span>` : `<span class="${cls === "dz-ref" ? "" : cls}">${esc(n)}</span>`;
-    const sk = (n) => ref(n, "dz-skill");
+    // prose from the generator: escaped, then **x** -> bold
+    const prose = (t) => String(t).split(/\*\*(.+?)\*\*/).map((s, i) => (i % 2
+      ? (refFind(s) ? `<b class="dz-ref" data-ref="${esc(s)}">${esc(s)}</b>` : `<b>${esc(s)}</b>`) : esc(s))).join("");
+    const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
+    return { T: (c) => esc(c === D.a ? D.A : D.B), ref, sk: (n) => ref(n, "dz-skill"), prose, row };
+  }
+  function dossierHTML(D) {
+    const { T, ref, sk, prose, row } = guideKit(D);
+    const single = !D.b, ids = single ? [D.a] : [D.a, D.b];
     const refs = (xs) => xs.map((n) => ref(n)).join(", ");
     const none = `<span class="muted">none</span>`;
     const list = (xs) => (xs.length ? xs.map(sk).join(", ") : none);
@@ -1568,11 +1575,7 @@
     // a 100% conversion on a child (Tainted Flame) takes the skill out of the lane it converts away from: "not with"
     const dealt = (x) => sk(x.n) + (x.with && x.with.length ? ` <span class="dz-note">with ${refs(x.with)}</span>` : "")
       + (x.without ? ` <span class="dz-note">not with ${x.without.map((n) => ref(n)).join(" or ")}</span>` : "");
-    // prose from the generator: escaped, then **x** -> bold
-    const prose = (t) => String(t).split(/\*\*(.+?)\*\*/).map((s, i) => (i % 2
-      ? (refFind(s) ? `<b class="dz-ref" data-ref="${esc(s)}">${esc(s)}</b>` : `<b>${esc(s)}</b>`) : esc(s))).join("");
     const lead = (k) => (D.lead && D.lead[k] ? `<p class="dz-lead">${prose(D.lead[k])}</p>` : "");
-    const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
     const out = [];
     out.push(`<details class="dz-how"><summary>How to read this</summary>
       <p>A <b>lane</b> is one damage type: its hit and its damage over time together. <b>Deals</b> lists skills, with
@@ -1601,7 +1604,8 @@
       // DAT-11: each route's points (mastery levels + skill points vs the level-100 budget) and what to boost
       (tc.routes || []).forEach((r, i) => out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
         <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p>
-        ${D.plans && D.plans[i] ? `<p class="dz-sub">${esc(D.plans[i].text)}</p><button data-action="route-preview" data-i="${i}">Preview build</button>` : ""}</div>`));
+        ${D.plans && D.plans[i] ? `<p class="dz-sub">${esc(D.plans[i].text)}</p><div class="dz-actions">${D.plans[i].guide
+          ? `<button data-action="route-guide" data-i="${i}">Open build guide</button>` : ""}<button data-action="route-preview" data-i="${i}">Preview build</button></div>` : ""}</div>`));
       if ((tc.watch || []).length) out.push(`<div class="dz-card"><div class="dz-card-h">Watch out for</div><ul class="dz-watch">${tc.watch.map((x) => `<li>${prose(x)}</li>`).join("")}</ul></div>`);
     }
     // lanes
@@ -1686,6 +1690,39 @@
       row(`${esc(n)} <span class="dz-tag">${T(c)} · ${esc(role)}</span>`, `<span class="dz-rec">${esc(rec)}</span>`)));
     out.push(`<details class="dz-how"><summary>Sources</summary><ul class="dz-rows">${src.join("")}</ul></details>`);
     return `<div class="dossier">${out.join("")}</div>`;
+  }
+  // Route guide (DAT-13): one guide route walked through every section for that build, as the generator assessed it
+  // (route_guide() in tools/combo_dossiers.py): a plain assessment, then what the build takes, what to add, what to avoid.
+  function routeGuideHTML(D, i) {
+    const { ref, sk, prose, row } = guideKit(D);
+    const r = D.tc.routes[i], G = D.plans[i].guide, g = G.glance;
+    const out = [`<ul class="dz-short">
+      <li><b>Lanes:</b> ${g.lanes.map(esc).join(", ")}</li><li><b>Weapon:</b> ${esc(g.weapon)}</li>
+      ${g.excl ? `<li><b>Exclusive:</b> ${sk(g.excl)}</li>` : ""}<li><b>Attribute:</b> ${esc(g.attr || "none (pets)")}</li>
+      <li><b>Skill points:</b> ${esc(g.pts)}</li></ul>
+      <div class="dz-card"><div class="dz-card-h">The plan <span class="dz-tag">${esc(r.lane)}</span></div>
+      <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p></div>`];
+    const list = (head, xs) => (xs.length ? `<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
+      row(`${ref(x.n)}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`, esc(x.why))).join("")}</ul></div>` : "");
+    for (const s of G.secs) out.push(`<h3>${esc(s.t)}</h3><p class="dz-lead">${prose(s.say)}</p>`
+      + list("In the build", s.take) + list("Add", s.add) + list("Avoid", s.skip));
+    return `<div class="dossier">${out.join("")}</div>`;
+  }
+  let guideScroll = 0;
+  function openRouteGuide(i) {
+    const D = curGuide; if (!D || !D.plans || !D.plans[i] || !D.plans[i].guide) return;
+    const sc = document.querySelector("#detail-overlay-root .detail-main");
+    guideScroll = sc ? sc.scrollTop : 0;
+    renderDetail(`${esc(D.tc.routes[i].name)} build guide`, routeGuideHTML(D, i),
+      `<button class="ghost" data-action="guide-back">Back</button><button data-action="route-preview" data-i="${i}">Preview build</button>`);
+    const s = document.querySelector("#detail-overlay-root .detail-main");
+    if (s) s.scrollTop = 0;
+  }
+  function backToGuide() {
+    const D = curGuide; if (!D) return;
+    renderDetail(`${esc(D.name)} guide`, dossierHTML(D), guidePickHTML(D.a, D.b || null));
+    const s = document.querySelector("#detail-overlay-root .detail-main");
+    if (s) s.scrollTop = guideScroll;
   }
   // Guide browser (DAT-7): any mastery or pair from two drop-downs in the guide's footer, without touching the build.
   // Opens on the build's own class (or the first mastery); switching keeps the scroll place, since every guide has
@@ -1817,6 +1854,8 @@
       case "close-detail": closeTop(); break;
       case "equip-detail": equipPending(el.dataset.id); break;
       case "route-preview": previewRoute(Number(el.dataset.i)); break;
+      case "route-guide": openRouteGuide(Number(el.dataset.i)); break;
+      case "guide-back": backToGuide(); break;
       case "sb-save": {
         const name = (document.querySelector('#detail-overlay-root [data-role="sb-name"]')?.value || "").trim();
         if (!name) { toast("Name the build first"); break; }

@@ -43,6 +43,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   drifts from the tables. The Strategy block (overview, build routes, watch-outs) is authored per combo in
   `tools/dossier_notes.json`; only exact skill / devotion / item names may be **bold**, and `--strict` fails on any
   bold or core name the game data does not carry.
+- **Route build guides (DAT-13):** `route_guide()` walks each authored route through every section (damage, hotbar,
+  always-on, debuffs, conversions, pets, weapons and gear, attributes, devotions, skill points): a generated
+  assessment plus what the build takes, what to add and what to avoid, from the route's own skills, its named lanes
+  and the loadouts its skills accept (`loadouts()`: a Shield / Offhand flag = any one-hander with it). Stored as
+  `plans[i].guide` in `dossiers.js` (the app's "Open build guide") and as `## Build guides` in each markdown dossier.
 
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 
