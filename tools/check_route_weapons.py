@@ -47,7 +47,7 @@ def main():
     for grp in ("combos", "single"):
         for D in doss[grp].values():
             by = {s["name"]: s for c in D["ids"] for s in trees[c].values()}
-            for r, R in zip(D["tc"]["routes"], D["plans"]):
+            for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
                 mh = items.get(R["load"].get("mainhand"), {}).get("cls")
                 oh = items.get(R["load"].get("offhand"), {}).get("cls")
                 off = [n for n in R["skills"] if n in by and not qualifies(by[n], mh, oh)]

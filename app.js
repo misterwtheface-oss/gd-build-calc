@@ -1921,7 +1921,7 @@
     // strategy (DAT-5): authored theorycraft from tools/dossier_notes.json
     const tc = D.tc;
     if (tc) {
-      out.push(`<h3>Strategy</h3>${(tc.overview || []).map((p) => `<p class="dz-lead">${prose(p)}</p>`).join("")}`);
+      out.push(`<h3>${single ? "Overview" : "Strategy"}</h3>${(tc.overview || []).map((p) => `<p class="dz-lead">${prose(p)}</p>`).join("")}`);
       // DAT-11: each route's points (mastery levels + skill points vs the level-100 budget) and what to boost
       (tc.routes || []).forEach((r, i) => out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.name)} <span class="dz-tag">${esc(r.lane)}</span></div>
         <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p>
@@ -1941,6 +1941,41 @@
             ? ` <span class="dz-note">${esc(r.boostDot[n])} only</span>` : "")).join(", ") : none}</dd>
           <dt>RR</dt><dd>${list(r.rr)}</dd>
         </dl></div>`);
+    }
+    // mastery reference (DAT-22): roles, abilities across lanes, the bar's shape, every pairing
+    const RF = D.ref;
+    if (RF) {
+      const deals = (x) => {
+        const own = x.deals.filter((l) => !x.via[l]), by = {};
+        for (const l of x.deals) if (x.via[l]) (by[x.via[l]] = by[x.via[l]] || []).push(l);
+        return [own.length ? esc(own.join(", ")) : "", ...Object.entries(by).map(([k, ls]) => `${esc(ls.join(", "))} with ${ref(k)}`)]
+          .filter(Boolean).join("; ");
+      };
+      const ROLES = [["main", "Main attacks"], ["cooldown", "Cooldowns and lingering skills"], ["summon", "Summons"],
+        ["always", "Always-on"]];
+      out.push(`<h3>Abilities by role</h3>`);
+      for (const [k, head] of ROLES) {
+        const xs = RF.roles.filter((x) => x.role === k);
+        if (xs.length) out.push(`<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
+          row(`${sk(x.n)}${x.mods.length ? ` <span class="muted">+ ${refs(x.mods)}</span>` : ""} <span class="dz-tag">tier ${x.tier}${
+            k !== "always" && x.cd ? ` · ${secs(x.cd)}` : ""}${x.lasts ? ` · lasts ${x.lasts}s` : ""}${k === "always" ? ` · ${esc(x.kind)}` : ""}</span>`,
+            [x.deals.length && `deals ${deals(x)}`, x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
+              x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`].filter(Boolean).join(" · "))).join("")}</ul></div>`);
+      }
+      if (RF.straddle.length) out.push(`<h3>Abilities across lanes</h3><ul class="dz-rows">${RF.straddle.map((x) =>
+        row(sk(x.n), [x.deals.length > 1 && `deals ${deals(x)}`, x.boosts.length > 1 && `boosts ${esc(x.boosts.join(", "))}`]
+          .filter(Boolean).join(" · "))).join("")}</ul>`);
+      out.push(`<h3>Mastery bar</h3><p class="dz-lead">${prose(RF.barLead)}</p><ul class="dz-rows">${RF.path.map((p) =>
+        row(`Level ${p.lvl} <span class="dz-tag">+${p.steps} points · ${p.bar.phy} Physique · ${p.bar.cun} Cunning · ${p.bar.spi} Spirit · ${p.bar.life} Health</span>`,
+          p.skills.length ? `${p.skills.map(sk).join(", ")} <span class="muted">(${p.pts} points at full rank)</span>` : none)).join("")}</ul>`);
+      out.push(`<h3>Pairings</h3><p class="dz-lead">${prose(RF.pairLead)}</p>`);
+      for (const p of RF.pairs) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(p.name)} <span class="dz-tag">with ${esc(p.B)}${
+        p.verdict ? ` · bar ${esc(p.verdict)}` : ""}</span></div>
+        ${p.lanes.length ? `<dl class="dz-dl">${p.lanes.map((l) => `<dt>${esc(l.lane)}${l.strong ? "" : " (thin)"}</dt><dd>${
+          `${esc(D.A)}: ${l.mine.length ? l.mine.map(sk).join(", ") : none}<br>${esc(p.B)}: ${l.theirs.length ? l.theirs.map(sk).join(", ") : none}`}</dd>`).join("")}</dl>`
+          : `<p class="dz-sub">No shared lane: the pair works through debuffs, conversions or pets.</p>`}
+        <p class="dz-sub">${esc(p.text)}</p>
+        <div class="dz-actions"><button data-action="pair-guide" data-b="${esc(p.b)}">Read the ${esc(p.name)} guide</button></div></div>`);
     }
     // hotbar
     out.push(`<h3>Hotbar</h3>${lead("hotbar")}`);
@@ -2197,6 +2232,13 @@
       case "route-preview": previewRoute(Number(el.dataset.i)); break;
       case "route-guide": openRouteGuide(Number(el.dataset.i)); break;
       case "guide-back": backToGuide(); break;
+      case "pair-guide": {   // DAT-22: a mastery reference's pairing opens that pair's guide at the top
+        if (!curGuide) break;
+        openDossier(curGuide.a, el.dataset.b);
+        const s = document.querySelector("#detail-overlay-root .detail-main");
+        if (s) s.scrollTop = 0;
+        break;
+      }
       case "sb-save": {
         const name = (document.querySelector('#detail-overlay-root [data-role="sb-name"]')?.value || "").trim();
         if (!name) { toast("Name the build first"); break; }

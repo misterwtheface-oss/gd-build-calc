@@ -418,7 +418,8 @@ def uniq(xs):
 
 # ---------------------------------------------------------------- one dossier as data
 # The same dict feeds the markdown (docs/dossiers/*.md) and the app (dossiers.js), so the two never drift.
-# build(a, b) is a combination class; build(a) a single-mastery build (DAT-6): same sections, one tree, b/B None.
+# build(a, b) is a combination class; build(a) a mastery reference (DAT-6, DAT-22): same sections over one tree, b/B
+# None, no routes; main() adds D["ref"] (mastery_reference) once its nine pairings are built.
 def build(*ids):
     a, b = ids[0], (ids[1] if len(ids) > 1 else None)
     single = b is None
@@ -622,6 +623,8 @@ def build(*ids):
     D["attrs"] = attributes(D, single)
     D["lead"] = leads(D)
     D["tc"] = NOTES.get(D["key"])
+    if single and D["tc"]:                  # DAT-22: a single mastery is a reference, its routes and loadouts retired
+        D["tc"] = {k: v for k, v in D["tc"].items() if k != "routes"}
     D["plans"] = [route_plan(M, ids, r) for r in (D["tc"] or {}).get("routes", [])]
     gm = dict(g or {}, plus_names=[(n, f"+skills to {A}") for n in G.get("plus", [])] if single else
               [(n, f"{d['slot']}: +skills to both masteries") for d in G.get("dual", []) for n in d["items"]])
@@ -630,6 +633,160 @@ def build(*ids):
         R["guide"] = route_guide(D, M, ids, r, R, gm)       # DAT-13
         del R["_picked"], R["_core"], R["_alts"]
     return D
+
+# ---------------------------------------------------------------- mastery reference (DAT-22)
+# One mastery alone is a weak build (one bar's attributes, half the skills a pair reaches), so its guide is a
+# reference for the tree, not a route list: lanes and what deals them (D["lanes"]), each ability's role, the
+# abilities that serve several lanes, the bar's shape (tier levels and what each gives, from the bar record's own
+# per-level arrays), and every pairing: where the two trees' lanes meet and how the partner's bar attributes help or
+# hurt the pair's max-level gear (measured on the pair's own route loadouts).
+BAR_FIELDS = (("phy", "characterStrength"), ("cun", "characterDexterity"), ("spi", "characterIntelligence"),
+              ("life", "characterLife"), ("energy", "characterMana"))
+ATTR_KEY = {"str": "phy", "dex": "cun", "int": "spi"}          # attrPts / bar_attrs keys -> reference keys
+ATTR_WORD = {"phy": "Physique", "cun": "Cunning", "spi": "Spirit"}
+
+def ability_role(s):
+    r = s["role"]
+    if r in ("attack", "default attack"):
+        return "main" if is_main(s["cd"] or 0, s["dur"] or 0) else "cooldown"
+    if r in ("summon",): return "summon"
+    if r in ("timed buff", "transform", "debuff"): return "cooldown"
+    return "always"
+
+def bar_at(c, lvl):
+    arrs = (TREE.get(c, {}).get("bar") or {}).get("attr", {})
+    return {k: (arrs.get(f) or [0])[min(lvl, len(arrs.get(f) or [0])) - 1] if lvl else 0 for k, f in BAR_FIELDS}
+
+def floor_items(D, R):
+    """[(slot id, item, "ok" | "kept" | "fallback")] of one route loadout: an item under its slot's floor is kept on
+    purpose when no copy of it reaches the floor and it modifies one of the route's skills or extras (DAT-18), else it
+    is a fallback (DAT-23). Shared by mastery_reference and tools/check_gear_floor.py."""
+    by = {s["name"]: s for c in D["ids"] for s in mastery_skills(c).values()}
+    recs = {q for n in R["skills"] + (R.get("extra") or []) if n in by for q, _ in chain(by[n]["path"])}
+    out = []
+    for sid, iid in (R.get("load") or {}).items():
+        it = GEAR_IDS.get(iid)
+        if not it: continue
+        f = LEVEL_FLOOR.get(it["slot"], 94)
+        st = ("ok" if (it["levelReq"] or 0) >= f else
+              "kept" if NAME_TOP.get(it["name"], 0) < f and modifies_skill(GEAR_RAW.get(iid), recs) else "fallback")
+        out.append((sid, it, st))
+    return out
+
+def loadout_floor(D, R):
+    """(items, fallbacks) of one route loadout."""
+    xs = floor_items(D, R)
+    return len(xs), sum(1 for *_, st in xs if st == "fallback")
+
+def mastery_reference(D, combos):
+    """D["ref"] for a single-mastery dossier; combos = {combo key: combo dossier} holding its nine pairings."""
+    a, ms = D["a"], mastery_skills(D["a"])
+    tree_lanes = [r["lane"] for r in D["lanes"]]
+    rows = []
+    for s in ms.values():
+        if s["parent"] in ms: continue                 # modifiers ride on their base
+        kids, deals = family(ms, s)
+        boosts = set(amps_of(s)).union(*[amps_of(k) for k in kids]) if kids else set(amps_of(s))
+        rr = sorted({t for t, *_ in s["rr"] + [x for k in kids for x in k["rr"]]})
+        rows.append({"n": s["name"], "role": ability_role(s), "kind": s["role"], "tier": s["tier"],
+                     "cd": s["cd"] or 0, "lasts": s["dur"] or 0, "mods": [k["name"] for k in kids],
+                     "deals": [l for l in LANES if l in deals], "boosts": [l for l in LANES if l in boosts], "rr": rr,
+                     "via": {l: k for l in deals if (k := conv_kid(ms, s, l))}})   # lane reached only by a conversion
+    order = {"main": 0, "cooldown": 1, "summon": 2, "always": 3}
+    rows.sort(key=lambda x: (order[x["role"]], x["tier"], x["n"]))
+    straddle = [{"n": x["n"], "deals": [l for l in x["deals"] if l in tree_lanes], "via": x["via"],
+                 "boosts": [l for l in x["boosts"] if l in tree_lanes]} for x in rows
+                if len([l for l in x["deals"] if l in tree_lanes]) >= 2 or len([l for l in x["boosts"] if l in tree_lanes]) >= 2]
+    path, prev = [], 0
+    for t, lvl in enumerate(TIER_LEVELS, 1):
+        sk = [s for s in ms.values() if s["tier"] == t]
+        path.append({"tier": t, "lvl": lvl, "steps": lvl - prev, "bar": bar_at(a, lvl),
+                     "skills": [s["name"] for s in sk], "pts": sum(NODE.get(s["path"], {}).get("maxLevel") or 0 for s in sk)})
+        prev = lvl
+    supply = {c: {ATTR_KEY[k]: v for k, v in bar_attrs({c: TIER_LEVELS[-1]}).items()} for c in MASTERY_IDS}
+    pairs = []
+    for b in [c for c in MASTERY_IDS if c != a]:
+        C = combos["".join(sorted((a, b)))]
+        i = C["ids"].index(a)
+        lanes = [{"lane": r["lane"], "mine": uniq(x["n"] for x in r["deal"][i])[:3],
+                  "theirs": uniq(x["n"] for x in r["deal"][1 - i])[:3], "strong": r["lane"] in C["strong"]}
+                 for r in C["lanes"]]
+        paid, left, fb, n = defaultdict(int), [], 0, 0
+        for R in C["plans"]:
+            ap = {ATTR_KEY[k]: v for k, v in (R.get("attrPts") or {}).items()}
+            for k, v in ap.items(): paid[k] += v
+            left.append(ATTR_POINTS - sum(ap.values()))
+            ni, nf = loadout_floor(C, R); n += ni; fb += nf
+        k = max(paid, key=paid.get) if paid else None
+        others = [supply[c][k] for c in MASTERY_IDS if c != a] if k else []
+        mean = sum(others) / len(others) if others else 0
+        gives = supply[b][k] if k else 0
+        verdict = (None if not k else "helps" if gives > 1.15 * mean else "hurts" if gives < 0.85 * mean else "neutral")
+        pairs.append({"b": b, "B": mname(b), "name": C["name"], "key": C["key"], "lanes": lanes,
+                      "solo": C["solo"][b], "bar": supply[b], "need": k, "gives": gives, "mean": round(mean),
+                      "verdict": verdict, "routes": len(C["plans"]), "left": round(sum(left) / len(left)) if left else None,
+                      "paid": {x: round(v / len(C["plans"])) for x, v in paid.items()} if C["plans"] else {},
+                      "items": n, "fallbacks": fb})
+    pairs.sort(key=lambda p: (-sum(2 if l["strong"] else 1 for l in p["lanes"]), p["B"]))
+    X = {"roles": rows, "straddle": straddle, "path": path, "pairs": pairs, "own": supply[a],
+         "treePts": sum(NODE.get(s["path"], {}).get("maxLevel") or 0 for s in ms.values())}
+    D["ref"] = X
+    X["barLead"], X["pairLead"] = bar_lead(D), pair_lead(D)
+    for p in pairs: p["text"] = pair_attr_text(D, p)
+    return X
+
+REF_ROLES = (("main", "Main attacks"), ("cooldown", "Cooldowns and lingering skills"), ("summon", "Summons"),
+             ("always", "Always-on: passives, toggles, procs, weapon pool skills"))
+
+def deals_text(x):
+    """'Physical, Pierce, Bleeding; Fire, Cold, Lightning with Discord': lanes a modifier's conversion opens go last."""
+    own = [l for l in x["deals"] if l not in x["via"]]
+    by = defaultdict(list)
+    for l in x["deals"]:
+        if l in x["via"]: by[x["via"][l]].append(l)
+    return "; ".join([", ".join(own)] * bool(own) + [f"{', '.join(ls)} with {k}" for k, ls in by.items()])
+
+def ref_line(x):
+    bits = [f"tier {x['tier']}"]
+    if x["role"] != "always" and x["cd"]: bits.append(f"{x['cd']:g}s cooldown")
+    if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
+    if x["role"] == "always": bits.append(x["kind"])
+    if x["deals"]: bits.append("deals " + deals_text(x))
+    if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
+    if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
+    return f"**{x['n']}**" + (f" + {', '.join(x['mods'])}" if x["mods"] else "") + f" ({'; '.join(bits)})"
+
+def bar_lead(D):
+    X, A = D["ref"], D["A"]
+    o = X["own"]
+    big = max(("phy", "cun", "spi"), key=lambda k: o[k])
+    last = X["path"][-1]
+    return (f"Each bar level costs one skill point; the bar opens a new tier of skills at the levels below and gives "
+            f"attributes and health on every level, at the rates in {A}'s bar record. At level {last['lvl']} it gives "
+            f"{o['phy']} Physique, {o['cun']} Cunning and {o['spi']} Spirit, most in {ATTR_WORD[big]}. The whole tree at "
+            f"full rank costs {X['treePts']} points plus {last['lvl']} for the bar, against the {SKILL_POINTS} a "
+            f"level-100 character has, so a pair puts the rest into its second tree.")
+
+def pair_lead(D):
+    return (f"Every two-class pairing, the ones sharing most lanes first. A strong lane has real attacks from both trees; "
+            f"a thin one is barely touched by one. Each pairing also says how the partner's bar attributes (at level "
+            f"{TIER_LEVELS[-1]}) help or hurt reaching max-level gear: the attribute the pair's gear asks most for, set against "
+            f"what the other partners would give, and what the pair's own route loadouts leave for damage.")
+
+def pair_attr_text(D, p):
+    if not p["need"]:
+        return f"{p['B']}'s bar gives {p['bar']['phy']} Physique, {p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit; no route loadout to measure."
+    w = ATTR_WORD[p["need"]]
+    verdict = {"helps": f"helps: more {w} than the average partner ({p['mean']})",
+               "hurts": f"hurts: less {w} than the average partner ({p['mean']})",
+               "neutral": f"is about average for {w} ({p['mean']})"}[p["verdict"]]
+    paid = _and([f"{v} {ATTR_WORD[k]}" for k, v in sorted(p["paid"].items(), key=lambda kv: -kv[1]) if v])
+    fb = (f"; every slot at max level" if not p["fallbacks"] else
+          f"; {p['fallbacks']} of {p['items']} items below max level for lack of points")
+    return (f"Gear asks most for {w}. {p['B']}'s bar gives {p['gives']} {w} ({p['bar']['phy']} Physique, "
+            f"{p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit), which {verdict}. Its {p['routes']} route "
+            f"loadout{'s' if p['routes'] != 1 else ''} spend on average {paid or 'no'} points on requirements, "
+            f"leaving {p['left']} of {ATTR_POINTS} for damage{fb}.")
 
 # ---------------------------------------------------------------- attributes (DAT-10)
 # Points go first to what the wanted gear requires, the rest to the attribute that boosts the main lane. Which
@@ -2338,16 +2495,15 @@ def leads(D):
                 adds = uniq(dealt_text(dl) for dl in lanes[l]["deal"][0])[:3]
                 if adds: s.append(f"{l} comes from {_and(adds)}.")
         else:
-            s.append(f"{A} never commits to one damage type: its lanes ({_and(rest)}) are each thin, so a single-mastery "
-                     "build here leans on gear conversions to give it a direction.")
+            s.append(f"{A} never commits to one damage type: its lanes ({_and(rest)}) are each thin, so whatever "
+                     "it pairs with, or gear conversions, gives a build its direction.")
         top3 = D["strong"][:3] or rest[:3]
         rr_all = uniq(n for l in top3 for n in lanes[l]["rr"])
         no_rr = [l for l in top3 if not lanes[l]["rr"]]
         if rr_all: s.append(f"Resistance reduction for them comes from {_and(rr_all[:5])}.")
         if no_rr: s.append(f"Nothing in the tree lowers {_and(no_rr)} resistance, so that has to come from gear or devotions.")
-        s.append("With every skill point in one tree, a single-mastery build can max far more of it than a pair can, "
-                 "but anything the tree lacks (a damage type, resistance reduction, a defence) has to come from gear "
-                 "and devotions.")
+        s.append(f"This is a reference for the tree, not a build: a finished character takes a second mastery, and "
+                 f"the Pairings section shows where each partner meets these lanes and what its bar does for the gear.")
     elif D["strong"]:
         s.append(f"{A} and {B} meet most strongly in **{_and(D['strong'][:3])}**"
                  + (f", with lighter overlap in {_and(D['strong'][3:] + D['thin'])}" if D["strong"][3:] or D["thin"] else "") + ".")
@@ -2558,8 +2714,8 @@ def to_md(D):
     def secs(v):
         return f"{v:g}s" if v else "none"
     single = D["b"] is None
-    w(f"# {D['name']} - single mastery\n" if single else f"# {D['name']} - {D['A']} + {D['B']}\n")
-    w(f"*{'Single-mastery dossier (DAT-6)' if single else 'Combo dossier (DAT-4)'}, generated by `tools/combo_dossiers.py` from the game records. Values are at the "
+    w(f"# {D['name']} - mastery reference\n" if single else f"# {D['name']} - {D['A']} + {D['B']}\n")
+    w(f"*{'Mastery reference (DAT-22)' if single else 'Combo dossier (DAT-4)'}, generated by `tools/combo_dossiers.py` from the game records. Values are at the "
       "skill's top manual rank. Each skill's record is in the app's source list (`dossiers.js` records).*\n")
     w("## In short\n")
     if single:
@@ -2702,6 +2858,38 @@ def to_md(D):
         for d in D["devotions"]:
             w(f"- **{d['n']}** (needs {d['needs'] or 'nothing'}): {', '.join(d['why'])}")
         w("")
+    X = D.get("ref")
+    if X:   # DAT-22: mastery reference
+        w("## Abilities by role\n")
+        for role, head in REF_ROLES:
+            xs = [x for x in X["roles"] if x["role"] == role]
+            if not xs: continue
+            w(f"**{head}**\n")
+            for x in xs: w(f"- {ref_line(x)}")
+            w("")
+        if X["straddle"]:
+            w("## Abilities across lanes\n")
+            for x in X["straddle"]:
+                w(f"- **{x['n']}**" + (f": deals {deals_text(x)}" if len(x["deals"]) > 1 else "")
+                  + (f"{';' if len(x['deals']) > 1 else ':'} boosts {', '.join(x['boosts'])}" if len(x["boosts"]) > 1 else ""))
+            w("")
+        w("## Mastery bar\n")
+        w(f"*{bar_lead(D)}*\n")
+        w("| Bar level | Points | Physique | Cunning | Spirit | Health | Unlocks (full-rank points) |")
+        w("|---|---|---|---|---|---|---|")
+        for p in X["path"]:
+            b = p["bar"]
+            w(f"| {p['lvl']} | +{p['steps']} | {b['phy']} | {b['cun']} | {b['spi']} | {b['life']} | "
+              f"{', '.join(p['skills']) or '-'} ({p['pts']}) |")
+        w("\n## Pairings\n")
+        w(f"*{pair_lead(D)}*\n")
+        for p in X["pairs"]:
+            w(f"### {p['name']} (with {p['B']})\n")
+            for l in p["lanes"]:
+                w(f"- {'**' + l['lane'] + '**' if l['strong'] else l['lane'] + ' (thin)'}: {D['A']} {', '.join(l['mine']) or '-'}; "
+                  f"{p['B']} {', '.join(l['theirs']) or '-'}")
+            if not p["lanes"]: w("- No shared lane: the pair works through debuffs, conversions or pets.")
+            w(f"- {pair_attr_text(D, p)}\n")
     guides = [(r, R["guide"]) for r, R in zip((tc or {}).get("routes", []), D["plans"]) if R.get("guide")]
     if guides:   # DAT-13: each route walked through every section
         w("## Build guides\n")
@@ -2764,7 +2952,14 @@ if __name__ == "__main__":
         bad = check_notes(D)
         if bad:
             unknown.append(f"{D['name']}: {', '.join(bad)}")
-        fn = slug(D["name"]) if len(ids) == 2 else "mastery_" + slug(D["name"])
+    combos = {k: D for k, D in allD.items() if D["b"]}
+    for D in [D for D in allD.values() if not D["b"]]:      # DAT-22: the reference reads its nine pairings
+        for c in MASTERY_IDS:
+            k = "".join(sorted((D["a"], c)))
+            if c != D["a"] and k not in combos: combos[k] = build(*sorted((D["a"], c)))
+        D["ref"] = mastery_reference(D, combos)
+    for D in allD.values():
+        fn = slug(D["name"]) if D["b"] else "mastery_" + slug(D["name"])
         with open(os.path.join(OUT, fn + ".md"), "w", encoding="utf-8", newline="\n") as f:
             f.write(to_md(D))
     if not a.only:   # the app's copy: every combo and single mastery plus the per-mastery source list

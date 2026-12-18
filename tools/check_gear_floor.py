@@ -31,32 +31,24 @@ def main():
     else:
         t = open(os.path.join(cd.APP, "dossiers.js"), encoding="utf-8").read()
         doss = json.loads(t[t.index("{"):t.rstrip().rstrip(";").rindex("}") + 1])
-    items = {i["id"]: i for i in cd.DATA["items"]}
     total = kept = 0
     fall, empty = Counter(), Counter()
     slots = [s["id"] for s in cd.DATA["slots"]]
-    trees = {c: cd.mastery_skills(c) for c in cd.MASTERY_IDS}
     for grp in [g for g in ("combos", "single", "live") if g in doss]:
         for D in doss[grp].values():
-            by = {s["name"]: s for c in D["ids"] for s in trees[c].values()}
-            for r, R in zip(D["tc"]["routes"], D["plans"]):
-                recs = {q for n in R["skills"] + (R.get("extra") or []) if n in by for q, _ in cd.chain(by[n]["path"])}
+            for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
                 load = R.get("load") or {}
-                two = cd.ITEM_KIND.get(items.get(load.get("mainhand"), {}).get("cls")) in cd.TWO_KEYS
+                two = cd.ITEM_KIND.get(cd.GEAR_IDS.get(load.get("mainhand"), {}).get("cls")) in cd.TWO_KEYS
                 for s in slots:
                     if s not in load and not (s == "offhand" and two):
                         empty[s] += 1
-                for sid, iid in load.items():
-                    it = items.get(iid)
-                    if not it: continue
+                for sid, it, st in cd.floor_items(D, R):       # one rule with the mastery reference (DAT-22)
                     total += 1
-                    f = cd.LEVEL_FLOOR.get(it["slot"], 94)
-                    if (it["levelReq"] or 0) >= f: continue
-                    if cd.NAME_TOP.get(it["name"], 0) < f and cd.modifies_skill(cd.GEAR_RAW.get(iid), recs):
-                        kept += 1; continue
-                    fall[sid] += 1
-                    if a.list:
-                        print(f"{D['name']} | {r['name']} | {sid}: {it['name']} ({it['levelReq']})")
+                    if st == "kept": kept += 1
+                    elif st == "fallback":
+                        fall[sid] += 1
+                        if a.list:
+                            print(f"{D['name']} | {r['name']} | {sid}: {it['name']} ({it['levelReq']})")
     n = sum(fall.values())
     print(f"{total} loadout items; {kept} below the floor kept on purpose (no higher copy, modifies a build skill); {n} fallbacks"
           + (": " + ", ".join(f"{k} {v}" for k, v in fall.most_common()) if n else "")
