@@ -786,10 +786,8 @@
     for (const b of plan.coreBars || plan.bars) bar[b.t] = Math.max(1, b.lvl);   // optional paths raise bars by tier below
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
     let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
-    // the loadout's gear ranks reach full rank for some of the points (user 2026-12-18): a skill stops at its top rank
-    // less those ranks, and what that saves goes to the next skills
-    const gr = gearRanks({ masteries: cids, build: plan.load || {}, comp: plan.comp || {}, aug: plan.aug || {} });
-    for (const n of want) while (room > 0 && skills[n.skill] < Math.max(1, n.maxLevel - (gr[n.skill] || 0))) { skills[n.skill]++; room--; }
+    // full rank with points; the loadout's gear ranks are a bonus on top (user 2026-12-18)
+    for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
     // DAT-14: the guide's gear loadout (its requirements take attribute points first), devotion path, components, augments
     const attrKey = ATTR_KEYS.find((a) => metaOf.get(ATTR_FIELD[a])?.name === plan.attr) || (plan.load ? "strength" : null);
     const ap = plan.attrPts || {}, attr = { strength: ap.str || 0, dexterity: ap.dex || 0, intelligence: ap.int || 0 };

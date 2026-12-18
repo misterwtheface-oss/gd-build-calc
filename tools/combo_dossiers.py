@@ -1423,16 +1423,6 @@ def route_guide(D, M, ids, r, R, gear):
     # includes any mastery levels it needs beyond what is already bought; the fill takes the best that still fit.
     say = [bits["points"]]
     CP = R["_core"]
-    # DAT-14: the gear loadout first (scored for the route's own skills), so the ranks it adds (+N to a skill, +N to all
-    # of a mastery's skills) count in the points: a skill reaches full rank with that many fewer points (user 2026-12-18)
-    dual = 0
-    for x in P:
-        dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
-    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, P, pet_route, dual)
-    GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
-    saved = lambda s: min(GR.get(s["path"], 0), max(0, NODE[s["path"]]["maxLevel"] - 1)) if s["path"] in NODE else 0
-    core_saved = sum(saved(s) for _, s in CP.values())
-    R["core"] -= core_saved
     lv = lambda s: TIER_LEVELS[(s["tier"] or 1) - 1]
     take = []
     for c, s in CP.values():                             # the reach a core skill alone pays: levels past the rest of the core
@@ -1444,7 +1434,7 @@ def route_guide(D, M, ids, r, R, gear):
     bar = {b["t"]: b["lvl"] for b in R["bars"]}
     cur = {b["t"]: b["lvl"] for b in R["coreBars"]}
     open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
-    ranks = lambda s: NODE[s["path"]]["maxLevel"] - saved(s) if s["path"] in NODE else 1
+    ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
     need = lambda fam: {c: max(TIER_LEVELS[(x["tier"] or 1) - 1] for cc, x in fam if cc == c) for c in {cc for cc, _ in fam}}
     unit = lambda n, fam, sc, why, k: {"n": n, "names": [x["name"] for _, x in fam], "ranks": sum(ranks(x) for _, x in fam),
                                        "need": need(fam), "s": sc, "why": why, "k": k,
@@ -1554,11 +1544,6 @@ def route_guide(D, M, ids, r, R, gear):
             for u in units[:12]]
     pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
     used = spare - left                                  # real spend: shared reach is counted once
-    gsk = [(s["name"], GR[s["path"]]) for _, s in picked.values() if GR.get(s["path"])]
-    if gsk:
-        say.append("The loadout's gear adds " + _and([f"+{v} to {n}" for n, v in gsk])
-                   + (f": full rank in the core costs {pts(core_saved)} less ({R['core']} points)" if core_saved else "")
-                   + "; those ranks count only once a skill has a point, and they can lift it past its normal top rank.")
     if spare < 0:
         say.append("The core alone is over the cap: max the first core skills and leave the last below full rank.")
     elif units:
@@ -1581,6 +1566,19 @@ def route_guide(D, M, ids, r, R, gear):
     sup = set().union(*[{k for k, v in ME["masteries"][c].get("support", {}).items() if v >= 2} for c in ids])
     devo = plan_devotions(goal_l, pet_route, sup)
     R["devo"] = [d["id"] for d in devo]
+    # DAT-14: gear after the skills (user 2026-12-18): skills are bought at full rank with points; the loadout is scored for
+    # the finished build, ranks to its skills being one factor beside the lanes, resistance reduction and the rest, and the
+    # ranks it adds are a bonus past full rank
+    by_nm = {s["name"]: s["path"] for _, s in allsk}
+    paths = set(CP) | {by_nm[n] for n in R["extra"] if n in by_nm}
+    dual = 0
+    for x in paths:
+        dual |= next((s["hands"] for c in ids for s in M[c].values() if s["path"] == x), 0) if x in NODE else 0
+    gear_pick, comp, aug, apts = plan_gear(goal, GW, ids, paths, pet_route, dual)
+    GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
+    cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
+    gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
+           if s["path"] in paths and GR.get(s["path"]) and cap(s["path"])]
     R["load"] = {k: v[0]["id"] for k, v in gear_pick.items()}
     R["comp"] = {k: v[0]["id"] for k, v in comp.items()}
     R["aug"] = {k: v[0]["id"] for k, v in aug.items()}
@@ -1598,6 +1596,9 @@ def route_guide(D, M, ids, r, R, gear):
     S_["gear"]["say"] += (" Preview build equips the loadout under In the build: per slot the item scoring best for these "
                           "lanes and skills whose requirements the attribute points can still pay, with the best component "
                           "and augment that fit it.")
+    if gsk:
+        S_["gear"]["say"] += (" Its skill ranks go on top of full rank: " + _and([f"+{v} to {n}" + (f" (its cap; {t - v} more go unused)" if t > v else "")
+                                                                           for n, v, t in gsk]) + ".")
     word = {"str": "Physique", "dex": "Cunning", "int": "Spirit"}
     if apts:
         S_["attrs"]["say"] += (" The loadout's requirements take " + _and([f"{v} points in {word[k]}" for k, v in apts.items()])
@@ -1778,8 +1779,23 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
             if not any(pts({k: max(trial[k], r[i]) for i, k in enumerate(need)}) <= ATTR_POINTS for r in reqs.get(o["type"], ())):
                 return False
         return True
+    # +N to a skill is worth something only up to the skill's gear cap (ultimate level less full rank), counting the
+    # ranks the items already picked give it (user 2026-12-18: skill ranks are one factor, not the driver)
+    got = defaultdict(int)
+    def ranks_of(p):
+        r = ITEMS[p]
+        return [(r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))) for i in range(1, 6)
+                if r.get(f"augmentSkillName{i}") in skill_paths and top(r.get(f"augmentSkillLevel{i}"))]
+    def waste(p):
+        w = 0
+        for x, lv in ranks_of(p):
+            room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
+            w += max(0, lv - room)
+        return 6 * w
     for s in order:
+        cand = None
         for sc, it, why, p in best.get(s["type"], []):
+            if cand and sc <= cand[0]: break           # sorted by score; a later one cannot beat the best so far
             if it["name"] in used: continue
             req = IR.get(p) or {}
             trial = {k: max(need[k], req.get(k) or 0) for k in need}
@@ -1796,8 +1812,12 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0):
             if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
                 mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
                 if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
+            eff = sc - waste(p)
+            if not cand or eff > cand[0]: cand = (eff, it, why, p, trial)
+        if cand:
+            _, it, why, p, trial = cand
             pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
-            break
+            for x, lv in ranks_of(p): got[x] += lv
     comp, aug = {}, {}
     for sid, (it, _) in pick.items():
         for table, out in ((DATA["components"], comp), (DATA["augments"], aug)):
