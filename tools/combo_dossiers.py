@@ -1005,8 +1005,18 @@ def route_guide(D, M, ids, r, R, gear):
 
     W_L = {l: len(goal_l) - i for i, l in enumerate(goal_l)}   # lane weight: the main lane counts most
 
-    def judge(s):
-        """(score, words): what a skill adds to this build's lanes, weighted by lane (empty words = nothing)."""
+    def judge(*fam):
+        """(score, words): what skills (a base and its modifiers, or one skill) add to this build's lanes, weighted by
+        lane; the words merge the family ("deals Cold, Lightning and Fire"). Empty words = nothing for these lanes."""
+        sc, d, b, rrl, rr, cv, pb = 0, set(), set(), set(), set(), [], False
+        for s in fam:
+            x = judge_one(s)
+            sc += x[0]; d |= x[1]; b |= x[2]; rrl |= x[3]; rr |= x[4]; cv += x[5]; pb |= x[6]
+        key = lambda ls: sorted(ls, key=goal_l.index)
+        out = ([f"deals {_and(key(d))}"] if d else []) + ([f"boosts {_and(key(b))}"] if b else [])               + ([f"lowers {_and(sorted(rr))} resistance"] if rr else [])               + ([_and([f"converts {pc:g}% {fr} to {to}" for fr, to, pc in cv])] if cv else []) + (["buffs every pet"] if pb else [])
+        return sc, out
+
+    def judge_one(s):
         dto = dot_only_amps(s)
         b = {l for l in amps_of(s) & goal if l not in dto or dto[l] in R["types"]}
         d = lanes_of(s) & goal
@@ -1014,14 +1024,11 @@ def route_guide(D, M, ids, r, R, gear):
         rr = sorted({t for t, *_ in s["rr"] if rr_lanes(t) & goal})
         cv = [(fr, to, pc) for fr, to, pc in s["conv"] if s["role"] in GLOBAL_ROLES and LANE.get(to) in goal
               and LANE.get(fr) not in goal and (LANE.get(fr) in RL or (fr == "Physical" and weapon_route))]
-        out, sc = [], 0
         lw = lambda ls: sum(W_L[l] for l in ls)
-        if d: out.append("deals " + _and(sorted(d, key=goal_l.index))); sc += lw(d)
-        if b and not pet_route: out.append("boosts " + _and(sorted(b, key=goal_l.index))); sc += 2 * lw(b)
-        if rr: out.append("lowers " + _and(rr) + " resistance"); sc += 3 * lw(rrl)
-        if cv: out.append(_and([f"converts {pc:g}% {fr} to {to}" for fr, to, pc in cv])); sc += lw({LANE[t] for _, t, _ in cv})
-        if pet_route and s.get("petb"): out.append("buffs every pet"); sc += 3 * len(goal_l)
-        return sc, out
+        b = set() if pet_route else b
+        pb = bool(pet_route and s.get("petb"))
+        sc = lw(d) + 2 * lw(b) + 3 * lw(rrl) + lw({LANE[t] for _, t, _ in cv}) + (3 * len(goal_l) if pb else 0)
+        return sc, d, b, rrl, set(rr), cv, pb
 
     gains = lambda s: judge(s)[1]
 
@@ -1328,22 +1335,130 @@ def route_guide(D, M, ids, r, R, gear):
     secs.append(sec("devotions", "Devotions", say, (), [it(d["name"], ", ".join(d["why"]) + (
         f" · needs {d['requires']}" if d["requires"] else "")) for d in devs]))
 
-    # 10. skill points
+    # 10. skill points: the core build, then optional paths for what is left. Options use only skills the route's
+    # mastery levels already unlock (no extra mastery points), each a base skill with its useful modifiers at full
+    # rank (or a modifier on a core skill), scored by judge(); the suggested fill takes the best that still fit.
     take, say = [], [bits["points"]]
     core = set(r.get("core", []))
-    over = R["full"] > R["budget"]
+    spare = R["budget"] - R["full"]
     for c, s in picked.values():
         take.append(it(s["name"], "core: max it first" if s["name"] in core else
-                     ("fill once the core is maxed" if over else "full rank")))
+                     ("fill once the core is maxed" if spare < 0 else "full rank")))
     take.sort(key=lambda x: not x["why"].startswith("core"))
-    if over: say.append("Max the core skills first; the rest stay below full rank.")
-    elif R["budget"] - R["full"] > 0:
-        say.append(f"That leaves {R['budget'] - R['full']} points for the additions above (Always-on and Debuffs first).")
-    secs.append(sec("points", "Skill points", say, take, cap=40))
+    bar = {b["t"]: b["lvl"] for b in R["bars"]}
+    open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
+    ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
+
+    def usable(c, s):
+        if s["path"] in P or lock(s): return False
+        if not open_(c, s) and not (s["exclusive"] and s["name"] == rec_excl): return False   # the Exclusive may raise a bar
+        if s["role"] == "WPS" and not weapon_route: return False
+        if s["role"] == "summon" and not pet_route: return False
+        if s["exclusive"] and (excl or s["name"] != rec_excl): return False
+        return True
+    units = []
+    for c, s in allsk:
+        if not usable(c, s): continue
+        p = par(c, s)
+        if p and p["path"] in P:                         # a modifier on a skill the build already takes
+            sc, w = judge(s)
+            drain = any(s["name"] in v for l, v in drains(M[c], p).items() if l in goal)
+            if sc > 0 and not drain:
+                units.append({"n": s["name"], "names": [s["name"]], "cost": ranks(s), "s": sc,
+                              "why": f"on {p['name']}: " + ", ".join(w)})
+            continue
+        if p: continue                                   # a modifier on a skill outside the build: rides with its base
+        dr = drains(M[c], s)
+        kids = [M[c][k] for k in s["children"]]
+        kids = [k for k in kids if usable(c, k) and judge(k)[0] > 0 and not any(k["name"] in dr.get(l, []) for l in goal)]
+        sc, w = judge(s, *kids)
+        note = ""
+        if sc <= 0 and s["role"] in ("passive", "toggle", "proc"):
+            sc, w = general(s)
+            note = "; helps any build" if sc else ""
+        if sc <= 0: continue
+        if s["role"] in ("attack", "default attack"):
+            # a second press-constantly attack competes with the main one for time; a cooldown attack less so.
+            # Debuffs, buffs and always-on skills cost little or no upkeep, so they keep their full value.
+            spam = s["role"] == "default attack" or is_main(s["cd"] or 0, s["dur"])
+            if spam and (mains or weapon_route or form):
+                sc *= 0.4; note = "; a second spam attack, so it competes with the main one"
+            elif not spam:
+                sc *= 0.75
+        elif s["role"] == "debuff" and s["dur"]:
+            note = f"; lasts {s['dur']:g}s, so it costs one cast per {s['dur']:g}s"
+        units.append({"n": s["name"], "names": [s["name"]] + [k["name"] for k in kids],
+                      "cost": ranks(s) + sum(ranks(k) for k in kids), "s": sc,
+                      "why": ", ".join(w) + (f"; with {_and([k['name'] for k in kids])}" if kids else "") + note})
+    for u in units:                                     # the recommended Exclusive: first, with the mastery levels it needs
+        c, s = next((c, s) for c, s in allsk if s["name"] == u["n"])
+        if s["exclusive"]:
+            raise_ = max(0, TIER_LEVELS[(s["tier"] or 1) - 1] - bar[c])
+            u["cost"] += raise_; u["s"] = float("inf")
+            u["why"] = "the Exclusive: " + u["why"] + (f"; raises {mname(c)} to level {bar[c] + raise_} (+{raise_} points)" if raise_ else "")
+    units.sort(key=lambda u: (-u["s"], u["cost"]))
+    fill, left, part = [], max(0, spare), None
+    for u in units:
+        if u["cost"] <= left:
+            fill.append(u); left -= u["cost"]
+        elif left and u["cost"] * 0.75 <= left:          # most of a strong path still fits: give it the rest
+            part, left = u, 0
+            break
+    rest = [u for u in units if u not in fill]
+    part = part or (rest[0] if left and rest else None)  # too few points for a whole path: the next one's first ranks
+    R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
+    opts = [it(u["n"], f"{u['cost']} points: {u['why']}", "suggested" if u in fill else "partly" if u is part else None)
+            for u in units[:10]]
+    pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
+    used = sum(u["cost"] for u in fill)
+    ex_u = next((u for u in units if u["why"].startswith("the Exclusive")), None)
+    if spare < 0:
+        say.append("Max the core skills first; the rest stay below full rank."
+                   + (f" It names no Exclusive: **{ex_u['n']}** ({pts(ex_u['cost'])}) is worth making room for." if ex_u else ""))
+    elif units:
+        raised = ex_u is not None and ex_u in fill and "raises" in ex_u["why"]
+        say.append(f"The core build leaves {pts(spare)}. "
+                   + ("Apart from the mastery levels the Exclusive needs, the optional paths below use only skills the "
+                      "route's mastery levels already unlock" if raised else
+                      "The optional paths below use only skills the route's mastery levels already unlock")
+                   + (f"; the suggested fill ({_and([u['n'] for u in fill])}) uses {used}" if fill else "")
+                   + (f"; {part['n']} takes the {'rest' if fill else pts(left)} ({pts(spare - used)} of its {part['cost']})" if part else "")
+                   + (f"; {pts(left)} stay free for a deeper skill if you raise a mastery" if left and not part else "")
+                   + ". Preview build loads the core and the suggested fill.")
+    elif spare > 0:
+        say.append(f"The core build leaves {pts(spare)}; nothing else the route's mastery levels unlock helps it, "
+                   "so spend them by raising a mastery for a deeper skill.")
+    sp = sec("points", "Skill points", say, take, opts, cap=40)
+    sp["labels"] = {"take": "Core build", "add": "Optional paths"}
+    secs.append(sp)
 
     wt = wtext_keys(W) if W is not None else ("caster: any weapon" if caster else "any weapon")
     return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
-                       "pts": f"{R['min']}-{R['full']} of {R['budget']}"}, "secs": secs}
+                       "pts": f"{R['full']} core" + (f" + {min(max(0, spare), sum(u['cost'] for u in fill + ([part] if part else [])))} optional"
+                                                        if fill or part else "")
+                              + f" of {R['budget']}"}, "secs": secs}
+
+# Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
+# offence counts 1 per kind, defence 0.5.
+GENERAL = [("offensiveTotalDamageModifier", "+% all damage", 1), ("characterOffensiveAbility", "+Offensive Ability", 1),
+           ("characterOffensiveAbilityModifier", "+Offensive Ability", 1), ("offensiveCritDamageModifier", "+% crit damage", 1),
+           ("characterAttackSpeedModifier", "+attack speed", 1), ("characterSpellCastSpeedModifier", "+cast speed", 1),
+           ("characterTotalSpeedModifier", "+speed", 1), ("skillCooldownReduction", "cooldown reduction", 1),
+           ("characterDefensiveAbility", "+Defensive Ability", .5), ("characterDefensiveAbilityModifier", "+Defensive Ability", .5),
+           ("characterLife", "+health", .5), ("characterLifeModifier", "+health", .5), ("defensiveProtection", "+armour", .5),
+           ("defensiveProtectionModifier", "+armour", .5), ("defensiveAllMaxResist", "+max resistances", .5),
+           ("defensiveBlockModifier", "+block", .5), ("characterLifeRegen", "+regeneration", .5)]
+RE_RESIST = re.compile(r"^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)$")
+
+def general(*fam):
+    """(score, words) of the build-wide stats a self buff / passive gives (GENERAL, plus resistances)."""
+    got = {}
+    for s in fam:
+        for _, r in chain(s["path"]):
+            for f, w, v in GENERAL:
+                if top(r.get(f)) > 0: got[w] = v
+            if any(RE_RESIST.match(f) and top(x) > 0 for f, x in r.items()): got["+resistances"] = .5
+    return sum(got.values()), list(got)
 
 def an(w):
     return "an" if (w or "x")[0] in "AEIOU" else "a"
@@ -1757,6 +1872,7 @@ def to_md(D):
             for sc in G["secs"]:
                 w(f"**{sc['t']}.** {sc['say']}\n")
                 for k, lbl in (("take", "In the build"), ("add", "Add"), ("skip", "Avoid")):
+                    lbl = sc.get("labels", {}).get(k, lbl)
                     if sc[k]:
                         w(f"- {lbl}: " + "; ".join(f"{x['n']} ({x['why']})" for x in sc[k]))
                 w("")

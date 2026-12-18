@@ -660,7 +660,9 @@
     const cids = plan.bars.map((b) => b.t).filter((c) => ST.classes[c]);
     const find = (name) => { for (const c of cids) { const n = ST.classes[c].nodes.find((x) => x.name === name && !x.masteryBar); if (n) return n; } return null; };
     const skills = {}, bar = {};
-    const want = [...new Set([...route.core, ...plan.skills])].map(find).filter(Boolean);
+    // DAT-13: the core build first, then the guide's suggested optional paths (skills the route's mastery levels
+    // already unlock) while the level-100 points last
+    const want = [...new Set([...route.core, ...plan.skills, ...(plan.extra || [])])].map(find).filter(Boolean);
     for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) skills[x.skill] = 1;
     for (const b of plan.bars) bar[b.t] = Math.max(1, b.lvl);
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
@@ -1705,7 +1707,7 @@
     const list = (head, xs) => (xs.length ? `<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
       row(`${ref(x.n)}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`, esc(x.why))).join("")}</ul></div>` : "");
     for (const s of G.secs) out.push(`<h3>${esc(s.t)}</h3><p class="dz-lead">${prose(s.say)}</p>`
-      + list("In the build", s.take) + list("Add", s.add) + list("Avoid", s.skip));
+      + list((s.labels || {}).take || "In the build", s.take) + list((s.labels || {}).add || "Add", s.add) + list("Avoid", s.skip));
     return `<div class="dossier">${out.join("")}</div>`;
   }
   let guideScroll = 0;
