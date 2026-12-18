@@ -1857,6 +1857,7 @@ def route_guide(D, M, ids, r, R, gear):
     S_["devotions"]["take"] = [it(d["n"], f"{pts(d['stars'])}: {d['why']}") for d in devo]
     S_["devotions"]["say"] += (f" Preview build takes the path listed under In the build: {pts(used_d)} of {DEVO_MAX}, each "
                                "constellation opened by the affinity of the ones before it.")
+    word = {"str": "Physique", "dex": "Cunning", "int": "Spirit"}
     def gear_why(sid, it_, why):
         """DAT-20: why this item in this slot, against the next best one, and what its component and augment add."""
         lanes = _and(goal_l) if not pet_route else "the pets"
@@ -1870,8 +1871,18 @@ def route_guide(D, M, ids, r, R, gear):
                   f"{_and(sorted({NODE[q]['name'] for q in kept if q in NODE}) or ['one of its skills'])} "
                   + ("work." if len({q for q in kept if q in NODE}) > 1 else "works."))
         elif (it_["levelReq"] or 0) < LEVEL_FLOOR.get(it_["slot"], 94):
-            t += (f" No level-{LEVEL_FLOOR.get(it_['slot'], 94)} {slot} piece fits the attribute points the rest of the loadout "
-                  "leaves, so it takes the highest-level one that does.")
+            fl = LEVEL_FLOOR.get(it_["slot"], 94)
+            # DAT-23: name the exception's cost: the cheapest max-level piece for the slot against the points left
+            asks = [(sum(max(0, attr_points(v - free[k]) - apts.get(k, 0)) for k, v in rq.items()), rq)
+                    for i_ in DATA["items"] if i_["slot"] == it_["slot"] and (i_["levelReq"] or 0) >= fl
+                    for rq in [{k: (IR.get(GEAR_RAW.get(i_["id"])) or {}).get(k) or 0 for k in ATTR_FIELD}]]
+            more, rq = min(asks, key=lambda a: a[0], default=(0, {}))
+            left = ATTR_POINTS - sum(apts.values())
+            t += (f" No level-{fl} {slot} piece fits: the cheapest asks "
+                  + _and([f"{v} {word[k]}" for k, v in rq.items() if v]) + f": {pts(more)} more, and the rest of the loadout "
+                  f"leaves {pts(left)}. It takes the highest-level piece that fits." if more else
+                  f" No level-{fl} {slot} piece fits the attribute points the rest of the loadout leaves, so it takes "
+                  "the highest-level one that does.")
         if sid in runner:
             r_, rw = runner[sid]
             rl = [w for w in rw if not w.startswith("for ")]
@@ -1889,7 +1900,6 @@ def route_guide(D, M, ids, r, R, gear):
     if gsk:
         S_["gear"]["say"] += (" Its skill ranks go on top of full rank: " + _and([f"+{v} to {n}" + (f" (its cap; {t - v} more go unused)" if t > v else "")
                                                                            for n, v, t in gsk]) + ".")
-    word = {"str": "Physique", "dex": "Cunning", "int": "Spirit"}
     if apts:
         S_["attrs"]["say"] += (" The loadout's requirements take " + _and([f"{v} points in {word[k]}" for k, v in apts.items()])
                                + f"; Preview build puts the other {ATTR_POINTS - sum(apts.values())} into "
@@ -2140,70 +2150,120 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
             best.setdefault("offhand", []).append((sc, it, why + ["dual wielded"], p))
     for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
     slots = [s for s in DATA["slots"]]
-    need, pick, used = {"str": 0, "dex": 0, "int": 0}, {}, set()
-    bonus = {k: 0 for k in ATTR_FIELD}               # flat attributes of the items picked so far
     pts = lambda n: sum(attr_points(v - free[k]) for k, v in n.items() if v)
     order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
                                          -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
     # every armour / jewelry slot gets an item (user 2026-12-18): a pick must leave each still-empty one an item whose
     # requirements the attribute points can pay
-    reqs = {t: {tuple((IR.get(x[3]) or {}).get(k) or 0 for k in need) for x in v} for t, v in best.items()}
-    def leaves_room(trial, done):
-        for o in slots:
-            if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
-            if not any(pts({k: max(trial[k], r[i] - bonus[k]) for i, k in enumerate(need)}) <= ATTR_POINTS for r in reqs.get(o["type"], ())):
-                return False
-        return True
+    AK = ("str", "dex", "int")
+    reqs = {t: {tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for x in v} for t, v in best.items()}
     # +N to a skill is worth something only up to the skill's gear cap (ultimate level less full rank), counting the
     # ranks the items already picked give it (user 2026-12-18: skill ranks are one factor, not the driver)
-    got = defaultdict(int)
     def ranks_of(p):
         r = ITEMS[p]
         return [(r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))) for i in range(1, 6)
                 if r.get(f"augmentSkillName{i}") in skill_paths and top(r.get(f"augmentSkillLevel{i}"))]
-    def waste(p):
-        w = 0
-        for x, lv in ranks_of(p):
-            room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
-            w += max(0, lv - room)
-        return 6 * w
-    runner = {}
-    for s in order:
-        cand = cand2 = None
-        two_hander = False
-        for low_ok in (False, True):                  # DAT-18: max-level items first; a lower one only if none of them fits
-            if cand or two_hander: break
-            pool = best.get(s["type"], [])
-            pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
-            if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
-            for sc, it, why, p in pool:
-                if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
-                if low_ok and cand and (it["levelReq"] or 0) < (cand[1]["levelReq"] or 0): break   # the highest level that fits
-                if it["name"] in used: continue
-                req = IR.get(p) or {}
-                trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
-                if pts(trial) > ATTR_POINTS: continue
-                if not leaves_room(trial, set(pick) | {s["id"]}): continue
-                if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
-                    two_hander = True; break              # a two-hander leaves the off-hand empty
-                if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
-                    continue
-                mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
-                if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
-                        and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
-                    continue                              # the route's dual-wield skills want a second weapon, not an off-hand
-                if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
-                    mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
-                    if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
-                eff = sc - waste(p)
-                if not cand or eff > cand[0]: cand, cand2 = (eff, it, why, p, trial), (cand if cand and cand[1]["name"] != it["name"] else cand2)
-                elif it["name"] != cand[1]["name"] and (not cand2 or eff > cand2[0]): cand2 = (eff, it, why, p, trial)
-        if cand:
-            _, it, why, p, trial = cand
-            pick[s["id"]] = (it, why); used.add(it["name"]); need = trial
-            if cand2: runner[s["id"]] = (cand2[1], cand2[2])
-            for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
-            for x, lv in ranks_of(p): got[x] += lv
+    def run(cap):
+        """One loadout with every requirement held under `cap` ({attr: value}; None = the whole budget): per slot in
+        `order` the best-scoring item that fits, max-level ones first. Returns (pick, need, runner, score)."""
+        need, pick, used, runner, total = {k: 0 for k in AK}, {}, set(), {}, 0
+        bonus = {k: 0 for k in ATTR_FIELD}           # flat attributes of the items picked so far
+        got = defaultdict(int)
+        under = lambda r: cap is None or all((r[i] or 0) - bonus[k] <= cap[k] for i, k in enumerate(AK))
+        def leaves_room(trial, done):
+            for o in slots:
+                if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
+                if not any(under(r) and pts({k: max(trial[k], r[i] - bonus[k]) for i, k in enumerate(AK)}) <= ATTR_POINTS
+                           for r in reqs.get(o["type"], ())):
+                    return False
+            return True
+        def waste(p):
+            w = 0
+            for x, lv in ranks_of(p):
+                room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
+                w += max(0, lv - room)
+            return 6 * w
+        for s in order:
+            cand = cand2 = None
+            two_hander = False
+            for low_ok in (False, True):                  # DAT-18: max-level items first; a lower one only if none of them fits
+                if cand or two_hander: break
+                pool = best.get(s["type"], [])
+                pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
+                if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
+                for sc, it, why, p in pool:
+                    if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
+                    if low_ok and cand and (it["levelReq"] or 0) < (cand[1]["levelReq"] or 0): break   # the highest level that fits
+                    if it["name"] in used: continue
+                    req = IR.get(p) or {}
+                    if not under(tuple(req.get(k) or 0 for k in AK)): continue
+                    trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
+                    if pts(trial) > ATTR_POINTS: continue
+                    if not leaves_room(trial, set(pick) | {s["id"]}): continue
+                    if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
+                        two_hander = True; break              # a two-hander leaves the off-hand empty
+                    if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
+                        continue
+                    mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
+                    if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
+                            and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
+                        continue                              # the route's dual-wield skills want a second weapon, not an off-hand
+                    if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
+                        mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
+                        if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
+                    eff = sc - waste(p)
+                    if not cand or eff > cand[0]: cand, cand2 = (eff, it, why, p, trial), (cand if cand and cand[1]["name"] != it["name"] else cand2)
+                    elif it["name"] != cand[1]["name"] and (not cand2 or eff > cand2[0]): cand2 = (eff, it, why, p, trial)
+            if cand:
+                _, it, why, p, trial = cand
+                pick[s["id"]] = (it, why); used.add(it["name"]); need = trial; total += cand[0]
+                if cand2: runner[s["id"]] = (cand2[1], cand2[2])
+                for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
+                for x, lv in ranks_of(p): got[x] += lv
+        return pick, need, runner, total
+    # DAT-23: Masteries > Gear > attribute dump (user 2026-12-18). Picking by score alone let one strong item spend the
+    # points that three armour slots needed for their level-94 pieces. So the planner tries each way of splitting the
+    # attribute points (Physique / Cunning / Spirit held at a requirement some candidate asks, Spirit taking the rest; the
+    # others are dominated), and keeps the loadout that fills the most slots, then has a max-level main hand (the weapon
+    # sets every weapon attack's damage: a level-25 pistol is no trade for four armour pieces at 94), then the most slots
+    # at max level, the smallest level shortfall, the best score, and the most points left for the damage attribute.
+    lv = {k: sorted({attr_points((r[i] or 0) - free[k]) for t in reqs.values() for r in t} | {0}) for i, k in enumerate(AK)}
+    RQ = {x[3]: tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for v in best.values() for x in v}
+    BQ = {t: [(x[0], x[1]["name"], RQ[x[3]], x[1]["id"] in low) for x in v] for t, v in best.items()}
+    two_ok = any(ITEM_KIND.get(x[1]["cls"]) in TWO_KEYS for x in best.get("mainhand", []))
+    def bound(cap):
+        """run(cap)'s key estimated without running it: per slot, whether anything / a max-level item fits under the
+        cap and the best score that does (same-type slots, the rings, take different names)."""
+        f = m = mh = 0; sc = 0.0; taken = defaultdict(set)
+        for o in slots:
+            first, mx = None, False
+            for x in BQ.get(o["type"], ()):
+                if x[1] in taken[o["type"]] or x[2][0] > cap["str"] or x[2][1] > cap["dex"] or x[2][2] > cap["int"]: continue
+                if first is None: first = x
+                if not x[3]: mx = True; break
+            if first:
+                f += 1; m += mx; sc += first[0]; taken[o["type"]].add(first[1])
+                if o["id"] == "mainhand": mh = int(mx)
+            elif o["id"] == "offhand" and two_ok:
+                f += 1; m += 1
+        return (f, mh, m, 0, round(sc, 6), 0)
+    caps = []
+    for ps in lv["str"]:
+        for pd in lv["dex"]:
+            if ps + pd > ATTR_POINTS: break
+            cap = {k: ATTR_BASE + free[k] + ATTR_STEP * n for k, n in zip(AK, (ps, pd, ATTR_POINTS - ps - pd))}
+            caps.append((bound(cap), cap))
+    caps.sort(key=lambda c: c[0], reverse=True)
+    best_run, best_key = None, None
+    for b_, cap in caps[:60]:                        # the 60 most promising splits (a bound, not exact: items' own
+        if best_key is not None and b_ < best_key: break   # attributes and the skill-rank cap shift it a little)
+        res = run(cap)
+        two = ITEM_KIND.get(res[0]["mainhand"][0]["cls"]) in TWO_KEYS if "mainhand" in res[0] else False
+        short = [LEVEL_FLOOR.get(it["slot"], 94) - (it["levelReq"] or 0) for it, _ in res[0].values() if it["id"] in low]
+        key = (len(res[0]) + two, int("mainhand" in res[0] and res[0]["mainhand"][0]["id"] not in low),
+               len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
+        if best_key is None or key > best_key: best_run, best_key = res, key
+    pick, need, runner, _ = best_run
     comp, aug = {}, {}
     for sid, (it, _) in pick.items():
         for table, out in ((DATA["components"], comp), (DATA["augments"], aug)):

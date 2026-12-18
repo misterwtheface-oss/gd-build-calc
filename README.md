@@ -53,6 +53,8 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   the Game.dll trace in `rr_stack()`, activation order, uptime, what it was chosen over). `point_split()` mirrors the app's
   `routeBuild()` for the per-mastery totals. `plan_gear` takes max-level gear (`LEVEL_FLOOR`: 94, relics 90); a lower item only when
   no copy reaches it and it modifies a build skill, or as a fallback when nothing at the floor fits the attribute points.
+- **Gear floor check (DAT-23):** `python tools/check_gear_floor.py [--list] [--max N] [--only <combo>]` counts guide loadout
+  items below max level (94, relics 90): kept on purpose (no higher copy, changes a route skill) vs fallbacks, by slot.
 - **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
   skills against its gear loadout and lists switched-off skills and weapon clashes (exit 1 on any); run it after
   editing `dossier_notes.json` routes or the gear planner.

@@ -39,3 +39,6 @@ docs/
 
 # drafted theorycraft parts before tools/merge_dossier_notes.py folds them in
 tools/_notes/
+
+# Python bytecode (DAT-25 d)
+__pycache__/
