@@ -1366,7 +1366,8 @@ def route_guide(D, M, ids, r, R, gear):
     ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
     need = lambda fam: {c: max(TIER_LEVELS[(x["tier"] or 1) - 1] for cc, x in fam if cc == c) for c in {cc for cc, _ in fam}}
     unit = lambda n, fam, sc, why, k: {"n": n, "names": [x["name"] for _, x in fam], "ranks": sum(ranks(x) for _, x in fam),
-                                       "need": need(fam), "s": sc, "why": why, "k": k}
+                                       "need": need(fam), "s": sc, "why": why, "k": k,
+                                       "by": {c: max((lv(x), x["name"]) for cc, x in fam if cc == c)[1] for c in {cc for cc, _ in fam}}}
 
     def usable(c, s):
         if s["path"] in P or lock(s): return False
@@ -1442,6 +1443,20 @@ def route_guide(D, M, ids, r, R, gear):
         u = max(fit, key=lambda x: (x["dens"], -x["cost"]))
         fill.append(u); pool.remove(u); left -= u["cost"]
         for c, l in u["need"].items(): cur[c] = max(cur[c], l)
+    # Shown reach is marginal: measured from the deepest node the rest of the finished build reaches in that mastery
+    # (Star Pact pays 25 past Elemental Balance at level 25, not 30 from the core's 20). The fill's total is unchanged.
+    deep = {c: max(((lv(s), s["name"]) for cc, s in CP.values() if cc == c), default=(1, None), key=lambda x: x[0]) for c in ids}
+    for u in fill:
+        for c, l in u["need"].items():
+            top_ = max([deep[c]] + [(o["need"][c], o["by"][c]) for o in fill if o is not u and c in o["need"]], key=lambda x: x[0])
+            if l <= top_[0] and l > deep[c][0]:          # a deeper path in the fill pays this stretch too
+                u["reachText"] = u.get("reachText", "") + (f"; shares {l - deep[c][0]} levels of reach ({mname(c)} "
+                                                           f"{deep[c][0]} to {l}) with {top_[1]}")
+            elif l > top_[0]:
+                u["reachText"] = u.get("reachText", "") + (f"; {l - top_[0]} of them to reach {mname(c)} level {l}"
+                                                           + (f" (past {top_[1]}, level {top_[0]})" if top_[1] else ""))
+                u["reach_m"] = u.get("reach_m", 0) + l - top_[0]
+        u["cost"], u["raise"] = u["ranks"] + u.get("reach_m", 0), u.get("reachText", "")
     for u in pool: price(u, pool)
     pool.sort(key=lambda x: -x["dens"])
     if left and pool:                                    # the rest goes into the best path whose reach still fits
@@ -1452,7 +1467,7 @@ def route_guide(D, M, ids, r, R, gear):
     opts = [it(u["n"], f"{u['cost']} points: {u['why']}{u['raise']}", "suggested" if u in fill else "partly" if u is part else None)
             for u in units[:12]]
     pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
-    used = sum(u["cost"] for u in fill)
+    used = spare - left                                  # real spend: shared reach is counted once
     if spare < 0:
         say.append("The core alone is over the cap: max the first core skills and leave the last below full rank.")
     elif units:
@@ -1460,6 +1475,7 @@ def route_guide(D, M, ids, r, R, gear):
                    "points include the mastery levels still needed to reach its tier, shared with every other path that "
                    "raise opens (those levels still add the mastery's own health and attributes)"
                    + (f"; the suggested fill ({_and([u['n'] for u in fill])}) uses {used}" if fill else "")
+                   + (", shared reach counted once" if fill and used != sum(u["cost"] for u in fill) else "")
                    + (f"; {part['n']} takes the {'rest' if fill else pts(spare)} ({pts(spare - used)} of its {part['cost']})" if part else "")
                    + (f"; {pts(left)} stay free for a deeper skill if you raise a mastery" if left and not part else "")
                    + ". Preview build loads the core and the suggested fill.")
