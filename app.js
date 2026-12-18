@@ -1954,8 +1954,8 @@
         <div class="dz-w">${ids.map((c, i) => `<span>${T(c)}</span>${magBarHTML(r.w[i], max[i])}`).join("")}</div>
         <dl class="dz-dl">
           ${ids.map((c, i) => `<dt>${single ? "Deals" : `${T(c)} deals`}</dt><dd>${r.deal[i].length ? r.deal[i].map(dealt).join(", ") : none}</dd>`).join("")}
-          <dt>Boosts</dt><dd>${r.boost.length ? r.boost.map((n) => sk(n) + (r.boostDot && r.boostDot[n]
-            ? ` <span class="dz-note">${esc(r.boostDot[n])} only</span>` : "")).join(", ") : none}</dd>
+          <dt>Boosts</dt><dd>${r.boost.length ? r.boost.map((n) => sk(n) + (r.boostOnly && r.boostOnly[n]
+            ? ` <span class="dz-note">${esc(r.boostOnly[n])}</span>` : "")).join(", ") : none}</dd>
           <dt>RR</dt><dd>${list(r.rr)}</dd>
         </dl></div>`);
     }
@@ -2029,8 +2029,10 @@
     const gear = D.weapons.map((x) => dd(`${T(x.t)} needs`, x.needs.length
       ? x.needs.map((n) => `${esc(n.k)}: ${refs(n.skills)}`).join("<br>") : "any weapon"));
     if (G.chase) {
-      gear.push(dd("Stats to chase", G.chase.map((x) =>
-        `+% ${esc(x.lane)}${x.dot && x.dot !== x.lane ? `, +% ${esc(x.dot)}` : ""}${x.dot ? " and duration" : ""}${x.elem ? " (+% Elemental counts)" : ""}`).join("<br>")));
+      // hit and damage-over-time bonuses are separate in the engine: list the side(s) the build deals
+      gear.push(dd("Stats to chase", G.chase.map((x) => [
+        x.hit ? `+% ${esc(x.hit)}${x.elem ? " (+% Elemental counts)" : ""}` : "",
+        x.dot ? `+% ${esc(x.dot)} and duration` : ""].filter(Boolean).join(", ") || `+% ${esc(x.lane)}`).join("<br>")));
       // "Item (slot, A to B 30%)" -> the item name is the reference
       const gconv = (s) => { const m = /^(.*?) (\(.*)$/.exec(s); return m ? `${ref(m[1])} ${esc(m[2])}` : ref(s); };
       if (single) gear.push(dd(`+skills to ${T(D.a)}`, G.plus.length ? refs(G.plus) : "none"));

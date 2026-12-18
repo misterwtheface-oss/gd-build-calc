@@ -156,7 +156,7 @@ def analyse(path):
             if m and top(v):
                 slow, tok, kind = m.groups()
                 h, d = DT[tok]
-                if kind == "Modifier":                # +% X raises X and its DoT; +% Burn only the Burn
+                if kind == "Modifier":                # +% Fire raises Fire hits only, +% Burn the Burn only (see AMP_SIDES)
                     (dpct if slow and d and d != h else pct).add(d if slow and d else h)
                     k_ = d if slow and d else h
                     pctv[k_] = max(pctv.get(k_, 0), top(v))
@@ -234,6 +234,34 @@ def lanes_from(types):
         l = LANE[t]
         out |= {"Fire", "Cold", "Lightning"} if l == "Elemental" else {l}
     return out
+
+# AMP_SIDES: a lane is a hit type and its damage over time, sharing one resistance (the hit and DoT leaves run the same
+# ReduceDamage @ 0x100d79d0, matched on the type). A +% bonus is one side only: +% Fire makes CombatAttributeAbsDamageMod,
+# whose Execute calls ModifyAbsoluteDamage, a no-op on CombatAttributeDurDamage (Burn); +% Burn makes DurDamageMod,
+# which only DoTs take. +% Elemental makes three hit mods (F/C/L), no DoT ones; only +% All Damage
+# (DamageAttributeAbsMod_TotalDamageModifier) makes both. Flat Elemental is one third each to F/C/L hits
+# (DamageAttributeAbs_ElementalDamage, x0.3333). The records agree: 1243 give +% Fire and +% Burn at equal values.
+LANE_TYPES = defaultdict(set)
+for _t, _l in LANE.items():
+    if _t != "Elemental": LANE_TYPES[_l].add(_t)
+
+def amp_types(s):
+    """Damage types (game names) a global skill raises: its +% types, and for a buff the flat damage it adds."""
+    if not s.get("global", s["role"] in GLOBAL_ROLES):
+        return set()
+    ts = set(s["pct"]) | set(s["dpct"]) | ((s["hit"] | s["dot"]) if s.get("buff") else set())
+    return {y for t in ts for y in ({"Fire", "Cold", "Lightning"} if t == "Elemental" else {t})}
+
+def partial_amps(s):
+    """Lane -> the types of it this skill raises, for lanes it raises only in part (+% Fire: Fire hits, not Burn)."""
+    out = defaultdict(set)
+    for t in amp_types(s): out[LANE[t]].add(t)
+    return {l: ts for l, ts in out.items() if ts != LANE_TYPES[l]}
+
+def part_words(ts):
+    """"Burn only" / "hits only" for a partial boost."""
+    dots = [t for t in ts if t in DOT_HIT or t == "Bleeding"]
+    return f"{_and(sorted(dots))} only" if dots else "hits only"
 
 CHILD_ROLES = {"modifier", "transmuter", "pet modifier", "attached"}
 
@@ -321,14 +349,6 @@ def lanes_of(s):
 def amps_of(s):
     out = lanes_from(s["pct"] | s["dpct"]) if s.get("global", s["role"] in GLOBAL_ROLES) else set()
     return out | (lanes_from(s["hit"] | s["dot"]) if s.get("buff") else set())
-
-def dot_only_amps(s):
-    """Lane -> DoT name, for lanes this skill boosts only through +% to the DoT (+% Burn, not +% Fire): it raises
-    that lane's damage over time and nothing else."""
-    if not s.get("global", s["role"] in GLOBAL_ROLES):
-        return {}
-    full = lanes_from(s["pct"]) | (lanes_from(s["hit"] | s["dot"]) if s.get("buff") else set())
-    return {LANE[d]: d for d in s["dpct"] if LANE[d] not in full}
 
 def rr_lanes(t):
     """Lanes a resistance reduction of type t pays into."""
@@ -427,14 +447,14 @@ def build(*ids):
     A, B = mname(a), (mname(b) if b else None)
     deal = {c: defaultdict(list) for c in M}
     amp = {c: defaultdict(list) for c in M}
-    ampdot = defaultdict(dict)                        # booster name -> {lane: DoT name}, for DoT-only boosts
+    amppart = defaultdict(dict)                       # booster name -> {lane: types raised}, for part-lane boosts
     rrs = {c: defaultdict(list) for c in M}
     for c, ms in M.items():
         for s in ms.values():
-            dto = dot_only_amps(s)
+            part = partial_amps(s)
             for l in amps_of(s):
                 amp[c][l].append(s["name"])
-                if l in dto: ampdot[s["name"]][l] = dto[l]
+                if l in part: amppart[s["name"]][l] = part[l]
             for t, k, v, _ in s["rr"]:
                 for l in rr_lanes(t):
                     rrs[c][l].append(s["name"])
@@ -451,10 +471,11 @@ def build(*ids):
                     e = {"n": s["name"], "with": via}
                 if dr.get(l): e["without"] = dr[l]
                 deal[c][l].append(e)
-    # lanes whose damage over time the build deals (any non-buff skill of the masteries)
-    dot_lanes = {LANE[d] for c in M for s in M[c].values() if not s.get("buff") for d in s["dot"]}
-    def strength(c, l):   # a DoT-only boost counts only where the build deals that DoT
-        return len(deal[c][l]) + 0.5 * sum(1 for n in amp[c][l] if l not in ampdot.get(n, {}) or l in dot_lanes)
+    # damage types the masteries deal (any non-buff skill; a local +% on an attack means it deals that type)
+    dealt = expand({t for c in M for s in M[c].values() if not s.get("buff") for t in s["hit"] | s["dot"]}
+                   | {t for c in M for s in M[c].values() if not s.get("global") for t in s["pct"] | s["dpct"]})
+    def strength(c, l):   # a part-lane boost (+% Fire, +% Burn) counts only where the build deals that side
+        return len(deal[c][l]) + 0.5 * sum(1 for n in amp[c][l] if l not in amppart.get(n, {}) or amppart[n][l] & dealt)
     if single:   # the tree's own lanes, ranked by its stake (RR breaks ties)
         scored = sorted(((strength(a, l) + 0.5 * len(set(rrs[a][l])), l) for l in LANES if strength(a, l)), reverse=True)
     else:
@@ -475,7 +496,7 @@ def build(*ids):
 
     D["lanes"] = [{"lane": l, "w": [strength(c, l) for c in ids], "deal": [deal[c][l] for c in ids],
                    "boost": sorted({n for c in ids for n in amp[c][l]}),
-                   "boostDot": {n: ampdot[n][l] for c in ids for n in amp[c][l] if l in ampdot.get(n, {})},
+                   "boostOnly": {n: part_words(amppart[n][l]) for c in ids for n in amp[c][l] if l in amppart.get(n, {})},
                    "rr": sorted({n for c in ids for n in rrs[c][l]})}
                   for l in shared]
 
@@ -594,8 +615,10 @@ def build(*ids):
         for l in top:
             dot = DOT_OF.get(l)
             dl = sorted({s["name"] for c in M for s in M[c].values() if dot and dot in s["dot"]})
-            G["chase"].append({"lane": l, "dot": dot if dl else None, "src": dl[:6],
-                               "elem": l in ("Fire", "Cold", "Lightning")})   # +% Elemental raises all three
+            hn = next((t for t in LANE_TYPES[l] if t != dot), None)     # the lane's hit type (Acid for Acid/Poison)
+            hit = hn if hn and (hn in dealt or not dl) else None       # +% to it only pays if the build hits with it
+            G["chase"].append({"lane": l, "hit": hit, "dot": dot if dl else None, "src": dl[:6],
+                               "elem": bool(hit) and l in ("Fire", "Cold", "Lightning")})   # +% Elemental: hits only
         if single:
             G["plus"] = g["plus"]
         else:
@@ -843,7 +866,9 @@ SKILL_POINTS = (DATA["progression"].get("initialSkillPoints") or 0) + QUEST_SKIL
 NODE = {n["skill"]: n for c in TREE.values() for n in c["nodes"] if n.get("name")}
 DOT_HIT = {"Internal Trauma": "Physical", "Burn": "Fire", "Frostburn": "Cold", "Electrocute": "Lightning",
            "Poison": "Acid", "Vitality Decay": "Vitality"}
-DOT_OF_TYPE = {v: k for k, v in DOT_HIT.items()}
+# Cunning (physical equations) vs Spirit (magical): Game.dll gives Fire/Cold/Lightning/Acid/Vitality/Aether/Chaos and
+# their DoTs the *Elemental damage classes (Character+0x54c/0x550 = magicalDamage/DurationEquation); Physical, Pierce,
+# Internal Trauma and Bleeding use the physical/pierce ones (+0x544). There is no separate "+% magical damage" stat.
 CUNNING_TYPES = {"Physical", "Internal Trauma", "Pierce", "Bleeding"}
 TYPE_ORDER = ["Physical", "Internal Trauma", "Pierce", "Bleeding", "Fire", "Burn", "Cold", "Frostburn", "Lightning",
               "Electrocute", "Acid", "Poison", "Vitality", "Vitality Decay", "Aether", "Chaos"]
@@ -1015,12 +1040,11 @@ def route_bits(D, R):
     return s
 
 def boost_words(types):
-    """"+% Fire (also raises Burn), +% Poison (or +% Acid, which raises both)"; Elemental noted for F/C/L."""
-    hits = [t for t in types if t not in DOT_HIT]
-    dots = [t for t in types if t in DOT_HIT]
-    b = [f"+% {t}" + (f" (also raises {DOT_OF_TYPE[t]})" if DOT_OF_TYPE.get(t) in dots else "") for t in hits]
-    b += [f"+% {t} (or +% {DOT_HIT[t]}, which raises both)" for t in dots if DOT_HIT[t] not in hits]
-    return _and(b) + ("; +% Elemental counts for Fire, Cold and Lightning" if FCL & set(types) else "")
+    """"+% Fire and +% Burn (separate bonuses: ...)"; Elemental noted for F/C/L hits. One bonus per type (AMP_SIDES)."""
+    s = _and([f"+% {t}" for t in types])
+    if any(DOT_HIT.get(t) in types for t in types):
+        s += " (separate bonuses: +% to a hit type does not raise its damage over time, nor the reverse; +% All Damage raises both)"
+    return s + ("; +% Elemental counts for Fire, Cold and Lightning hits" if FCL & set(types) else "")
 
 def route_text(D, R):
     """One plain-language paragraph per route: points, then what to boost."""
@@ -1309,8 +1333,8 @@ def route_guide(D, M, ids, r, R, gear):
         return sc, out
 
     def judge_one(s):
-        dto = dot_only_amps(s)
-        b = {l for l in amps_of(s) & goal if l not in dto or dto[l] in R["types"]}
+        part = partial_amps(s)                         # +% Fire only pays a route that hits with Fire (AMP_SIDES)
+        b = {l for l in amps_of(s) & goal if l not in part or part[l] & set(R["types"])}
         d = lanes_of(s) & goal
         rrl = {l for t, *_ in s["rr"] for l in rr_lanes(t) & goal}
         rr = sorted({t for t, *_ in s["rr"] if rr_lanes(t) & goal})
@@ -1352,7 +1376,8 @@ def route_guide(D, M, ids, r, R, gear):
         pv = defaultdict(float)
         for x in fam:
             for t, v in (x.get("pctv") or {}).items():
-                if (LANE.get(t) in goal or (t == "Elemental" and goal & FCL)) and not pet_route: pv[t] += v
+                # one side per bonus (AMP_SIDES): +% Burn counts only if the route deals Burn
+                if (t in R["types"] or (t == "Elemental" and FCL & set(R["types"]))) and not pet_route: pv[t] += v
         if pv: out.append(_and([f"+{v:g}% {t}" for t, v in pv.items()]))
         for t, v, k, du, _ in rr_facts(fam):
             out.append(f"-{v:g}{'%' if k == '%' else ''} {t} resistance" + (f" for {du:g}s" if du else ""))
@@ -2817,13 +2842,13 @@ def to_md(D):
         w("|---|---|---|---|---|")
         for r in D["lanes"]:
             w(f"| **{r['lane']}** | {r['w'][0]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
-              f"{', '.join(n + (f' ({r["boostDot"][n]} only)' if n in r['boostDot'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
+              f"{', '.join(n + (f' ({r["boostOnly"][n]})' if n in r['boostOnly'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     elif D["lanes"]:
         w(f"| Lane | Weight {D['A'][:4]}/{D['B'][:4]} | {D['A']} deals | {D['B']} deals | Boosts (both) | RR (both) |")
         w("|---|---|---|---|---|---|")
         for r in D["lanes"]:
             w(f"| **{r['lane']}** | {r['w'][0]:g} / {r['w'][1]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
-              f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(n + (f' ({r["boostDot"][n]} only)' if n in r['boostDot'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
+              f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(n + (f' ({r["boostOnly"][n]})' if n in r['boostOnly'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     w("\n## 2. The hotbar - the few buttons you press\n")
     lead("hotbar")
     def fl(e):
@@ -2883,10 +2908,9 @@ def to_md(D):
     if G:
         w("\n**Stats to chase**\n")
         for x in G["chase"]:
-            line = f"- {x['lane']}: +% {x['lane']} damage" + (" (+% Elemental counts too)" if x.get("elem") else "")
-            if x["dot"] == x["lane"]: line += f" and duration ({x['dot']} sources: {', '.join(x['src'])})"
-            elif x["dot"]: line += f", +% {x['dot']} damage and duration ({x['dot']} sources: {', '.join(x['src'])})"
-            w(line)
+            parts = [f"+% {x['hit']} damage" + (" (+% Elemental counts too)" if x.get("elem") else "")] if x.get("hit") else []
+            if x["dot"]: parts.append(f"+% {x['dot']} damage and duration ({x['dot']} sources: {', '.join(x['src'])})")
+            w(f"- {x['lane']}: " + (", ".join(parts) or f"+% {x['lane']} damage"))
         if single:
             w(f"\n**Signature gear** (+skills to {D['A']}, examples): {', '.join(G['plus']) or 'none'}\n")
         else:
