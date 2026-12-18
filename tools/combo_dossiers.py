@@ -596,7 +596,7 @@ def build(*ids):
     for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
         R["text"] = route_text(D, R)
         R["guide"] = route_guide(D, M, ids, r, R, gm)       # DAT-13
-        del R["_picked"]
+        del R["_picked"], R["_core"]
     return D
 
 # ---------------------------------------------------------------- attributes (DAT-10)
@@ -732,7 +732,18 @@ def route_plan(M, ids, r):
     pet_route = is_pet_route(r)
     attr = None if pet_route else "Cunning" if main in CUNNING_TYPES else ("Spirit" if main in TYPE_ORDER else None)
     other = [x for x in types if (x in CUNNING_TYPES) != (attr == "Cunning")] if attr else []
-    return {"_picked": picked, "skills": [s["name"] for _, s in picked.values()],
+    cp = {}                                          # the core: the route's core skills and the bases they need
+    for c, s in picked.values():
+        if s["name"] in set(r.get("core", [])):
+            while s and s["path"] not in cp:
+                cp[s["path"]] = (c, s)
+                s = M[c].get(s["parent"]) if s["parent"] else None
+    cbars = {c: 1 for c in ids}
+    for c, s in cp.values():
+        cbars[c] = max(cbars[c], TIER_LEVELS[(s["tier"] or 1) - 1])
+    return {"_picked": picked, "_core": cp, "skills": [s["name"] for _, s in picked.values()],
+            "coreSkills": [s["name"] for _, s in cp.values()], "coreBars": [{"t": c, "lvl": cbars[c]} for c in ids],
+            "core": sum(cbars.values()) + sum(NODE[p]["maxLevel"] for p in cp if p in NODE),
             "bars": [{"t": c, "lvl": bars[c]} for c in ids], "min": sum(bars.values()) + len(picked),
             "full": sum(bars.values()) + sum(ranks), "budget": SKILL_POINTS, "types": types,
             "weapon": weapon, "pets": sorted(pets), "attr": attr, "attrOther": other,
@@ -742,13 +753,13 @@ def route_bits(D, R):
     """The route plan in plain words, one sentence per topic (points, boost, weapon, pets, attr)."""
     T = lambda c: D["A"] if c == D["a"] else D["B"]
     s = {}
-    bars = " and ".join(f"{T(b['t'])} to level {b['lvl']}" for b in R["bars"])
-    nb = sum(b["lvl"] for b in R["bars"])
-    fit = "fits" if R["full"] <= R["budget"] else "does not fit"
-    s["points"] = (f"Points: {bars} to unlock its skills ({nb} points), then {R['min'] - nb} to {R['full'] - nb} on the "
-                   f"skills (one rank each to full rank): {R['min']} to {R['full']} in all, which {fit} in the "
-                   f"{R['budget']} a level-100 character has"
-                   + (", so some skills stay below full rank." if R["full"] > R["budget"] else "."))
+    bars = " and ".join(f"{T(b['t'])} to level {b['lvl']}" for b in R["coreBars"])
+    nb = sum(b["lvl"] for b in R["coreBars"])
+    s["points"] = (f"Points: the core is {bars} ({nb} points) and its skills at full rank ({R['core'] - nb}): "
+                   f"{R['core']} of the {R['budget']} a level-100 character has"
+                   + (", so even the core stays below full rank." if R["core"] > R["budget"] else
+                      f"; the route's other skills at full rank bring it to {R['full']}, which fits." if R["full"] <= R["budget"] else
+                      f"; its other skills are optional, since all of them at full rank ({R['full']}) would not fit."))
     if R["types"]:
         s["boost"] = f"Its skills deal {_and(R['types'])}: boost {boost_words(R['types'])}."
     if R["weapon"]:
@@ -1335,19 +1346,20 @@ def route_guide(D, M, ids, r, R, gear):
     secs.append(sec("devotions", "Devotions", say, (), [it(d["name"], ", ".join(d["why"]) + (
         f" · needs {d['requires']}" if d["requires"] else "")) for d in devs]))
 
-    # 10. skill points: the core build, then optional paths for what is left. Options use only skills the route's
-    # mastery levels already unlock (no extra mastery points), each a base skill with its useful modifiers at full
-    # rank (or a modifier on a core skill), scored by judge(); the suggested fill takes the best that still fit.
-    take, say = [], [bits["points"]]
-    core = set(r.get("core", []))
-    spare = R["budget"] - R["full"]
-    for c, s in picked.values():
-        take.append(it(s["name"], "core: max it first" if s["name"] in core else
-                     ("fill once the core is maxed" if spare < 0 else "full rank")))
-    take.sort(key=lambda x: not x["why"].startswith("core"))
+    # 10. skill points: the core build (the route's core skills at full rank, which must fit), then optional paths for
+    # what is left, in order: the recommended Exclusive, the route's other named skills, then skills the route's
+    # mastery levels unlock, each a base with its useful modifiers at full rank, scored by judge(). A path's cost
+    # includes any mastery levels it needs beyond what is already bought; the fill takes the best that still fit.
+    say = [bits["points"]]
+    CP = R["_core"]
+    take = [it(s["name"], "core: full rank") for _, s in CP.values()]
     bar = {b["t"]: b["lvl"] for b in R["bars"]}
+    cur = {b["t"]: b["lvl"] for b in R["coreBars"]}
     open_ = lambda c, s: TIER_LEVELS[(s["tier"] or 1) - 1] <= bar[c]
     ranks = lambda s: NODE[s["path"]]["maxLevel"] if s["path"] in NODE else 1
+    need = lambda fam: {c: max(TIER_LEVELS[(x["tier"] or 1) - 1] for cc, x in fam if cc == c) for c in {cc for cc, _ in fam}}
+    unit = lambda n, fam, sc, why, k: {"n": n, "names": [x["name"] for _, x in fam], "ranks": sum(ranks(x) for _, x in fam),
+                                       "need": need(fam), "s": sc, "why": why, "k": k}
 
     def usable(c, s):
         if s["path"] in P or lock(s): return False
@@ -1357,6 +1369,14 @@ def route_guide(D, M, ids, r, R, gear):
         if s["exclusive"] and (excl or s["name"] != rec_excl): return False
         return True
     units = []
+    for c, s in picked.values():                      # the route's own skills outside the core: base + named modifiers
+        if s["path"] in CP or (s["parent"] in picked and s["parent"] not in CP):
+            continue
+        fam = [(c, s)] + [(c, M[c][k]) for k in s["children"] if k in picked and k not in CP]
+        sc, w = judge(*[x for _, x in fam])
+        if not w: w = general(*[x for _, x in fam])[1]   # a defence or build-wide skill the route names
+        on = f"on {par(c, s)['name']}: " if s["parent"] in CP else ""
+        units.append(unit(s["name"], fam, sc, "named in the route: " + on + (", ".join(w) or s["role"]), 1))
     for c, s in allsk:
         if not usable(c, s): continue
         p = par(c, s)
@@ -1364,8 +1384,7 @@ def route_guide(D, M, ids, r, R, gear):
             sc, w = judge(s)
             drain = any(s["name"] in v for l, v in drains(M[c], p).items() if l in goal)
             if sc > 0 and not drain:
-                units.append({"n": s["name"], "names": [s["name"]], "cost": ranks(s), "s": sc,
-                              "why": f"on {p['name']}: " + ", ".join(w)})
+                units.append(unit(s["name"], [(c, s)], sc, f"on {p['name']}: " + ", ".join(w), 2))
             continue
         if p: continue                                   # a modifier on a skill outside the build: rides with its base
         dr = drains(M[c], s)
@@ -1387,42 +1406,44 @@ def route_guide(D, M, ids, r, R, gear):
                 sc *= 0.75
         elif s["role"] == "debuff" and s["dur"]:
             note = f"; lasts {s['dur']:g}s, so it costs one cast per {s['dur']:g}s"
-        units.append({"n": s["name"], "names": [s["name"]] + [k["name"] for k in kids],
-                      "cost": ranks(s) + sum(ranks(k) for k in kids), "s": sc,
-                      "why": ", ".join(w) + (f"; with {_and([k['name'] for k in kids])}" if kids else "") + note})
-    for u in units:                                     # the recommended Exclusive: first, with the mastery levels it needs
-        c, s = next((c, s) for c, s in allsk if s["name"] == u["n"])
+        u = unit(s["name"], [(c, s)] + [(c, k) for k in kids], sc,
+                 ", ".join(w) + (f"; with {_and([k['name'] for k in kids])}" if kids else "") + note, 2)
         if s["exclusive"]:
-            raise_ = max(0, TIER_LEVELS[(s["tier"] or 1) - 1] - bar[c])
-            u["cost"] += raise_; u["s"] = float("inf")
-            u["why"] = "the Exclusive: " + u["why"] + (f"; raises {mname(c)} to level {bar[c] + raise_} (+{raise_} points)" if raise_ else "")
-    units.sort(key=lambda u: (-u["s"], u["cost"]))
+            u["k"], u["why"] = 0, "the Exclusive: " + u["why"]
+        units.append(u)
+    units.sort(key=lambda u: (u["k"], -u["s"], u["ranks"]))
+    spare = R["budget"] - R["core"]
+
+    def price(u):                                        # ranks plus the mastery levels still to buy
+        raise_ = {c: l - cur[c] for c, l in u["need"].items() if l > cur[c]}
+        u["cost"] = u["ranks"] + sum(raise_.values())
+        u["raise"] = "".join(f"; raises {mname(c)} to level {u['need'][c]} (+{v} points)" for c, v in raise_.items())
+        return u["cost"]
     fill, left, part = [], max(0, spare), None
     for u in units:
-        if u["cost"] <= left:
+        if price(u) <= left:
             fill.append(u); left -= u["cost"]
-        elif left and u["cost"] * 0.75 <= left:          # most of a strong path still fits: give it the rest
-            part, left = u, 0
+            for c, l in u["need"].items(): cur[c] = max(cur[c], l)
+        elif left and (u["cost"] * 0.75 <= left or u["k"] == 1) and u["cost"] - u["ranks"] < left:
+            part, left = u, 0                            # a strong (or route-named) path that mostly fits takes the rest
             break
-    rest = [u for u in units if u not in fill]
-    part = part or (rest[0] if left and rest else None)  # too few points for a whole path: the next one's first ranks
+    for u in units:
+        if u not in fill and u is not part: price(u)
+    rest = [u for u in units if u not in fill and u is not part]
+    if left and rest and not part:                       # too few points for a whole path: the next one's first ranks
+        part = next((u for u in rest if u["cost"] - u["ranks"] < left), None)
     R["extra"] = [n for u in fill + ([part] if part else []) for n in u["names"]]
-    opts = [it(u["n"], f"{u['cost']} points: {u['why']}", "suggested" if u in fill else "partly" if u is part else None)
-            for u in units[:10]]
+    opts = [it(u["n"], f"{u['cost']} points: {u['why']}{u['raise']}", "suggested" if u in fill else "partly" if u is part else None)
+            for u in units[:12]]
     pts = lambda n: f"{n} point{'s' if n != 1 else ''}"
     used = sum(u["cost"] for u in fill)
-    ex_u = next((u for u in units if u["why"].startswith("the Exclusive")), None)
     if spare < 0:
-        say.append("Max the core skills first; the rest stay below full rank."
-                   + (f" It names no Exclusive: **{ex_u['n']}** ({pts(ex_u['cost'])}) is worth making room for." if ex_u else ""))
+        say.append("The core alone is over the cap: max the first core skills and leave the last below full rank.")
     elif units:
-        raised = ex_u is not None and ex_u in fill and "raises" in ex_u["why"]
-        say.append(f"The core build leaves {pts(spare)}. "
-                   + ("Apart from the mastery levels the Exclusive needs, the optional paths below use only skills the "
-                      "route's mastery levels already unlock" if raised else
-                      "The optional paths below use only skills the route's mastery levels already unlock")
+        say.append(f"The core build leaves {pts(spare)} for the optional paths below: the Exclusive if the route has "
+                   "none, then the route's other skills, then what else its mastery levels unlock"
                    + (f"; the suggested fill ({_and([u['n'] for u in fill])}) uses {used}" if fill else "")
-                   + (f"; {part['n']} takes the {'rest' if fill else pts(left)} ({pts(spare - used)} of its {part['cost']})" if part else "")
+                   + (f"; {part['n']} takes the {'rest' if fill else pts(spare)} ({pts(spare - used)} of its {part['cost']})" if part else "")
                    + (f"; {pts(left)} stay free for a deeper skill if you raise a mastery" if left and not part else "")
                    + ". Preview build loads the core and the suggested fill.")
     elif spare > 0:
@@ -1433,10 +1454,9 @@ def route_guide(D, M, ids, r, R, gear):
     secs.append(sp)
 
     wt = wtext_keys(W) if W is not None else ("caster: any weapon" if caster else "any weapon")
+    opt = min(max(0, spare), used + (part["cost"] if part else 0))
     return {"glance": {"lanes": goal_l, "weapon": wt, "excl": excl, "attr": R["attr"],
-                       "pts": f"{R['full']} core" + (f" + {min(max(0, spare), sum(u['cost'] for u in fill + ([part] if part else [])))} optional"
-                                                        if fill or part else "")
-                              + f" of {R['budget']}"}, "secs": secs}
+                       "pts": f"{R['core']} core" + (f" + {opt} optional" if opt else "") + f" of {R['budget']}"}, "secs": secs}
 
 # Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
 # offence counts 1 per kind, defence 0.5.

@@ -662,9 +662,9 @@
     const skills = {}, bar = {};
     // DAT-13: the core build first, then the guide's suggested optional paths (skills the route's mastery levels
     // already unlock) while the level-100 points last
-    const want = [...new Set([...route.core, ...plan.skills, ...(plan.extra || [])])].map(find).filter(Boolean);
+    const want = [...new Set([...route.core, ...(plan.coreSkills || plan.skills), ...(plan.extra || [])])].map(find).filter(Boolean);
     for (const n of want) for (let x = n; x; x = x.requires && nodeByPath.get(x.requires)?.node) skills[x.skill] = 1;
-    for (const b of plan.bars) bar[b.t] = Math.max(1, b.lvl);
+    for (const b of plan.coreBars || plan.bars) bar[b.t] = Math.max(1, b.lvl);   // optional paths raise bars by tier below
     for (const p of Object.keys(skills)) { const { cid, node } = nodeByPath.get(p); bar[cid] = Math.max(bar[cid] || 1, TIER_LEVELS[node.tier - 1] || 1); }
     let room = skillPointsAvailable(PROG.maxLevel) - Object.values(bar).reduce((a, b) => a + b, 0) - Object.keys(skills).length;
     for (const n of want) while (room > 0 && skills[n.skill] < n.maxLevel) { skills[n.skill]++; room--; }
