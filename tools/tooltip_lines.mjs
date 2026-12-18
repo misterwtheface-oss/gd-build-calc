@@ -98,8 +98,17 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
     basic(f, f === "defensiveProtection" && item ? ["DefenseAbsorptionProtection"] : tags,
       f === "weaponDamagePct" ? "offense" : f === "defensiveProtection" ? "defense" : "skill");
 
+  // a weapon's Armor Piercing: DamageAttribute_BasePhysical reads offensivePierceRatioMin with the base Physical
+  // (LoadFromTable @ 0x10152eb0) and prints DamageBasePierceRatio (CreateText @ 0x10152f50)
+  basic("offensivePierceRatioMin", ["DamageBasePierceRatio"], "offense");
+  // attack speed: the game prints (1 + characterBaseAttackSpeed) x the player's base speed x the weapon type's attack
+  // animation rate (CharAttributeVal_BaseAttackSpeed::CreateText @ 0x10096090); the raw value is not attacks per
+  // second, and the animation rate is not extracted yet, so the line is left out
+  used.add("characterBaseAttackSpeed");
+
   // attribute classes
   for (const [cls, c] of CLASSES) {
+    if (cls === "CharAttributeVal_BaseAttackSpeed") continue;
     const F = c.fields, fam = cls.split("_")[0], kind = cls.split("_").slice(1).join("_");
     const own = Object.values(F).filter((f) => !/XOR$|Global$/.test(f));
     const mn = arr(F.min || F.value || F.modifier), mx = F.max ? arr(F.max) : null;
@@ -121,7 +130,10 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
         const secs = rng ? gd("DamageFixedRangeFormatTime", [ph(mn), ph(maxOf(mn, mx))]) : gd("DamageFixedSingleFormatTime", [ph(mn)]);
         t = gd(c.display, [secs]);
       } else if (mn) {
-        t = rng && TXT[c.display + "R"] != null ? gd(c.display + "R", [ph(mn), ph(maxOf(mn, mx))]) : gd(c.display, [ph(mn)]);
+        // a text slot ({%t0}, base weapon damage: DamageAttributeAbsBase_*) takes the range as text, "268-426"
+        const textSlot = /%t0/.test(String(TXT[c.display]));
+        t = rng && TXT[c.display + "R"] != null ? gd(c.display + "R", [ph(mn), ph(maxOf(mn, mx))])
+          : rng && textSlot ? gd(c.display, [gd("DamageRangeFormat", [ph(mn), ph(maxOf(mn, mx))])]) : gd(c.display, [ph(mn)]);
         if (!hasArg(t) && /^[%\s]/.test(String(TXT[c.display]).replace(/\{\^[A-Za-z]\}/g, "")))   // "% Reduced ...": number first
           t = (rng ? gd("DamageRangeFormat", [ph(mn), ph(maxOf(mn, mx))]) : gd("DamageSingleFormat", [ph(mn)])) + t;
       }
