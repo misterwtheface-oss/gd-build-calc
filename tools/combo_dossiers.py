@@ -1078,8 +1078,10 @@ def fits_text(r):
         elif two: w.append("some two-handed weapons")
     return ", ".join(w)
 
-def craft_value(r, lanes):
-    """(score, [why]) of one component / augment record for these lanes."""
+def craft_value(r, lanes, model=False):
+    """(score, [why]) of one component / augment record for these lanes. model (DAT-29): the damage lines are scored by the
+    build damage model instead, so they give words only here, and a resistance reduction counts its amount (a flat one
+    point for point, a % one at 0.3 per point) rather than a fixed 40."""
     why, score = [], 0.0
     for f, v in r.items():
         m = RE_DMG.match(f)
@@ -1091,24 +1093,24 @@ def craft_value(r, lanes):
             nm = (d if slow and d else h)
             if kind == "Modifier":
                 why.append(f"+{top(v):g}% {nm}")
-                score += top(v) * (0.5 if slow and d and d != h else 1)
+                if not model: score += top(v) * (0.5 if slow and d and d != h else 1)
             elif kind == "Min":
                 why.append(f"+{top(v):g} {nm}" + (" per second" if slow else ""))
-                score += top(v) * 0.5
+                if not model: score += top(v) * 0.5
             continue
         m = RE_RR.match(f)
         if m and top(v):
             t = m.group(1).replace("Total", "All").replace("Life", "Vitality").replace("Poison", "Acid")
             if rr_lanes(t) & lanes:
                 why.append(f"-{top(v):g}{'%' if m.group(2) == 'Percent' else ''} {t} resistance")
-                score += 40
+                score += (top(v) * (0.3 if m.group(2) == "Percent" else 1)) if model else 40
     for g in r.get("skillGrants") or []:
         if g.get("type") == "grantedSkill" and g.get("path"):
             a = analyse(g["path"])
             got = lanes_from(a["hit"] | a["dot"]) & lanes
             if got:
                 why.append(f"skill {g['name']} ({', '.join(sorted(got))})")
-                score += 25
+                if not model: score += 25                  # model: scored as a 0.2-weight attack (granted_attacks)
     return score, uniq(why)
 
 def craft_for(table, cls, lanes, n=2, hands=None):
@@ -2061,7 +2063,10 @@ def route_guide(D, M, ids, r, R, gear):
         pct[k] = (sum(x["value"] for x in stars if x["field"] == f + "Modifier")
                   + sum(at_rank(r_.get(f + "Modifier"), n) for r_, n in sk_recs))
         free[k] += int(pct[k] / 100 * (ATTR_BASE + free[k]))
-    gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free)
+    # DAT-29: the main attack the gear is scored for: a default-attack replacer, else the pressed attack
+    main_p = next((x for x in sorted(paths) if x in NODE and (skill_of(x) or {}).get("role") == "default attack"
+                   and (skill_of(x) or {}).get("parent") not in paths), None) or by_nm.get(main_atk)
+    gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free, stars, main_p)
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
     gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
@@ -2269,19 +2274,23 @@ def plan_devotions(goal_l, pets, sup):
                     "why": (", ".join(why[n]) if score.get(n, 0) >= 6 else "for its affinity") + (f"; gives {gives}" if gives else "")})
     return out
 
-def item_value(r, goal, skill_paths, ids):
-    sc, why = craft_value(r, goal)
+def item_value(r, goal, skill_paths, ids, model=False):
+    """(score, words) of an item's lanes, resistance reduction, granted skills, skill ranks and Offensive Ability. model
+    (DAT-29): damage comes from the build damage model (plan_gear) in % more build damage, so a skill rank weighs about
+    what it adds (1 per rank to one skill, 2 to a mastery's skills, 3 to all) instead of 6 / 8 / 10."""
+    sc, why = craft_value(r, goal, model)
+    w1, wm, wa = (1, 2, 3) if model else (6, 8, 10)
     for i in range(1, 6):
         p, lv = r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))
         if p in skill_paths and lv:
-            sc += 6 * lv; why.append(f"+{lv:g} {NODE[p]['name'] if p in NODE else 'skill'}")
+            sc += w1 * lv; why.append(f"+{lv:g} {NODE[p]['name'] if p in NODE else 'skill'}")
     for i in range(1, 4):
         p, lv = r.get(f"augmentMasteryName{i}") or "", top(r.get(f"augmentMasteryLevel{i}"))
         for c in ids:
             if f"class{c}" in p and lv:
-                sc += 8 * lv; why.append(f"+{lv:g} to all {mname(c)} skills")
+                sc += wm * lv; why.append(f"+{lv:g} to all {mname(c)} skills")
     if top(r.get("augmentAllLevel")):
-        sc += 10 * top(r.get("augmentAllLevel")); why.append(f"+{top(r.get('augmentAllLevel')):g} to all skills")
+        sc += wa * top(r.get("augmentAllLevel")); why.append(f"+{top(r.get('augmentAllLevel')):g} to all skills")
     oa = top(r.get("characterOffensiveAbility"))
     if oa: sc += oa / 25
     return sc, why
@@ -2330,6 +2339,7 @@ def bar_attrs(bars):
 # DAT-18: a level-100 build wears max-level gear (user 2026-12-18): the slot's top level is 94, or the slot's highest where
 # nothing reaches 94 (relics top at 90); a name goes in at its highest copy. Below that only an item no copy of which reaches
 # the floor and which modifies one of the build's own skills (modifiedSkillName: it changes how a skill works).
+CHAR_LEVEL = 100                                     # the game's level cap; the guides build for it
 SLOT_TOP, NAME_TOP = {}, {}
 for _i in DATA["items"]:
     SLOT_TOP[_i["slot"]] = max(SLOT_TOP.get(_i["slot"], 0), _i["levelReq"] or 0)
@@ -2351,162 +2361,387 @@ def name_ok(n, skill_recs=()):
     xs = [i for i in DATA["items"] if i["name"] == n]
     return not xs or any(not below_floor(i, skill_recs) for i in xs)
 
-def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
+# ---------------------------------------------------------------- DAT-29: build damage model for gear scoring
+# How the game assembles a skill's damage (Game.dll, ../_gd_extract/code/PROCEDURAL_MAP.md section 2, "Scope of gear
+# damage, modifiers and conversions"): flat damage from gear, the weapon(s) and buffs reaches a skill only through its
+# % weapon damage (Skill::CollectCombatParameters @ 0x103c6e10); the skill's own conversions apply first, then gear and
+# global skill conversions (Character::GetEquipConversionAttributes @ 0x10055b00 walks every equipped item, weapons
+# included), each input type's pairs scaled down to 100% (Weigh @ 0x10133cf0); then the type's +% (hits and DoTs apart,
+# +% Elemental to Fire / Cold / Lightning hits), and "+% all damage" as a separate multiplier on top (ModifyDamage
+# @ 0x100dda00). An item is scored by how much more damage the finished build deals with it: 100 x the gain / the build's
+# damage, so +% to a type the build does not deal is worth 0, and a conversion away from the boosted type costs.
+RE_FX = re.compile(r"^offensive(Base|Bonus)?(Slow)?(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding"
+                   r"|Elemental|Total)(Min|Max|Modifier)$")
+ELEM3 = ("Fire", "Cold", "Lightning")
+
+SWING = 0.6   # seconds per main-attack use: a cooldown skill weighs SWING / its cooldown against the main attack
+
+def fx_of(recs, rank=None):
+    """Damage effects of records (summed): flat {(type, 'hit'/'dot'): avg}, pct {(type, kind): %}, total %, conversions
+    [(in, out, fraction)]. A DoT's flat is per second x its duration; flat Elemental splits a third to each element
+    (DamageAttributeAbs_ElementalDamage @ 0x1014e110); a weapon's Pierce Ratio moves that share of its Physical to Pierce."""
+    top_ = (lambda v: at_rank(v, rank)) if rank else top        # an item's granted skill: at the level it grants
+    flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
+    for r in recs:
+        mm = defaultdict(dict)
+        for f, v in r.items():
+            m = RE_FX.match(f)
+            if not m or not top_(v): continue
+            pre, slow, t, kind = m.groups()
+            if t == "Total":
+                if kind == "Modifier" and not slow: tot += top_(v)
+                continue
+            k = "dot" if slow or t == "Bleeding" else "hit"
+            if kind == "Modifier":
+                for t_ in (ELEM3 if t == "Elemental" else (t,)):
+                    pct[(t_, k)] += top_(v)
+            else:
+                mm[(pre, t, k, f.replace(kind, "DurationMin") if slow else None)][kind] = top_(v)
+        for (pre, t, k, durf), x in mm.items():
+            lo = x.get("Min", 0); hi = max(x.get("Max", 0), lo)
+            ch = top_(r.get(f"offensive{pre or ''}{'Slow' if durf else ''}{t}Chance"))   # chance-gated: its expected share
+            avg = (lo + hi) / 2 * ((top_(r.get(durf)) or 1) if durf else 1) * (ch / 100 if ch else 1)
+            for t_ in (ELEM3 if t == "Elemental" else (t,)):
+                flat[(t_, k)] += avg / (3 if t == "Elemental" else 1)
+        pr = top_(r.get("offensivePierceRatioMin"))
+        if pr and flat.get(("Physical", "hit")):
+            mv = flat[("Physical", "hit")] * min(pr, 100) / 100
+            flat[("Physical", "hit")] -= mv; flat[("Pierce", "hit")] += mv
+        for k in range(3):
+            sfx = "" if k == 0 else str(k + 1)
+            a, b, pc = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx), top_(r.get("conversionPercentage" + sfx))
+            if a and b and pc: conv.append((a, b, pc / 100))
+    return dict(flat=dict(flat), pct=dict(pct), tot=tot, conv=conv)
+
+FX_EMPTY = dict(flat={}, pct={}, tot=0.0, conv=[])
+
+def fx_add(*xs):
+    flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
+    for x in xs:
+        for k, v in x["flat"].items(): flat[k] += v
+        for k, v in x["pct"].items(): pct[k] += v
+        conv += x["conv"]; tot += x["tot"]
+    return dict(flat=flat, pct=pct, tot=tot, conv=conv)
+
+def convert(amt, conv):
+    """ConversionAttributeAccumulator::Apply: per input type the pairs sum, scaled down past 100%; each component moves
+    its share to the output type (Elemental out = a third to each element), the rest stays; nothing is re-converted."""
+    if not conv: return dict(amt)
+    pairs = defaultdict(lambda: defaultdict(float))
+    for a, b, f in conv: pairs[a][b] += f
+    out = defaultdict(float)
+    for (t, k), v in amt.items():
+        ins = [a for a in pairs if a == t or (a == "Elemental" and t in ELEM3)]
+        moves = [(b, f) for a in ins for b, f in pairs[a].items()]
+        s = sum(f for _, f in moves)
+        sc = 1 / s if s > 1 else 1
+        for b, f in moves:
+            for b_ in (ELEM3 if b == "Elemental" else (b,)):
+                out[(b_, k)] += v * f * sc / (3 if b == "Elemental" else 1)
+        out[(t, k)] += v * (1 - s * sc)
+    return out
+
+SKILLS = {}
+def skill_of(p):
+    if not SKILLS:
+        for c in MASTERY_IDS: SKILLS.update(mastery_skills(c))
+    return SKILLS.get(p)
+
+def build_profile(skill_paths, stars=(), main=None):
+    """The build's attacks [(weight, wdp fraction, own fx)] and its global fx (buffs, passives, toggles, procs and their
+    modifiers; devotion star stats). The route's main attack (`main`: a default-attack replacer or its pressed attack)
+    weighs 1, a cooldown attack SWING / its cooldown (at most 0.5), a weapon pool skill its trigger chance (only beside
+    the default attack or a replacer: they fire on it), any other damage 0.2; with no main attack the default attack (100% weapon damage) is the main."""
+    # DAT-19: a were-form (formLock) cannot use default attacks or weapon pool skills; with no other main attack its
+    # own attacks are the main one
+    forms = [p for p in skill_paths if (skill_of(p) or {}).get("formLock")]
+    if main is None and forms: main = forms[0]
+    main_s = skill_of(main) if main else None
+    wps_on = not forms and (main_s is None or main_s["role"] == "default attack")
+    kids = defaultdict(list)
+    for p in skill_paths:
+        s = skill_of(p)
+        if s and s["parent"] and s["role"] in CHILD_ROLES: kids[s["parent"]].append(p)
+    attacks, glob = [], []
+    for p in skill_paths:
+        s = skill_of(p)
+        if not s or s["role"] in CHILD_ROLES or s["role"] in ("summon", "pet modifier"): continue
+        if s["role"] == "transform" and p != main: continue
+        recs = [r for _, r in chain(p)] + [rec(q) for q in kids[p]]
+        f = fx_of(recs)
+        if s["role"] in GLOBAL_ROLES:
+            glob.append(f); continue
+        wdp = max([top(r.get("weaponDamagePct")) for r in recs] + [0]) / 100
+        if not (f["flat"] or wdp): continue
+        cd = (s["cd"] or 0) + sum(top(rec(q).get("skillCooldownTime")) for q in kids[p])
+        w = (1.0 if p == main else (wps_weight(recs) if wps_on else 0) if s["role"] == "WPS" else
+             min(0.5, SWING / cd) if cd > 0 else 0.2)
+        if w: attacks.append((w, wdp, f, p))
+    if not any(a[0] == 1.0 for a in attacks) and not forms:
+        attacks.append((1.0, 1.0, FX_EMPTY, None))
+    star = fx_of([{x["field"]: x["value"]} for x in stars]) if stars else FX_EMPTY
+    return attacks, fx_add(*glob, star), wps_on
+
+def build_damage(attacks, g):
+    """Weighted damage of the build's attacks under global fx g (skills + devotions + gear)."""
+    total = 0.0
+    for w, wdp, f, _ in attacks:
+        pre = defaultdict(float, f["flat"])
+        for k, v in g["flat"].items(): pre[k] += v * wdp
+        post = convert(convert(pre, f["conv"]), g["conv"])
+        tot = (1 + (g["tot"] + f["tot"]) / 100)
+        total += w * tot * sum(v * (1 + (g["pct"].get(k, 0) + f["pct"].get(k, 0)) / 100) for k, v in post.items())
+    return total
+
+def wps_weight(recs, rank=None):
+    """A weapon pool skill fires on a default attack with its skillChanceWeight in % (Skill_WPAttack_*)."""
+    v = max([(at_rank(x.get("skillChanceWeight"), rank) if rank else top(x.get("skillChanceWeight"))) for x in recs] + [0])
+    return min(1.0, v / 100)
+
+def granted_attacks(r, wps_on=True):
+    """DAT-29: the damaging skills an item grants, as extra build attacks at the level it grants them, weighted SWING /
+    cooldown (a button), or 0.1 without one (a proc)."""
+    out = []
+    for g in r.get("skillGrants") or []:
+        if g.get("type") == "grantedSkill" and g.get("path"):
+            recs = [x for _, x in chain(g["path"])]
+            lv = g.get("level") or 1
+            if isinstance(lv, str):                    # itemLevel/4+1 (the only shape in the data, any case)
+                m = re.fullmatch(r"itemlevel/(\d+)\+(\d+)", lv.replace(" ", "").lower())
+                lv = top(r.get("itemLevel")) / int(m.group(1)) + int(m.group(2)) if m else 1
+            lv = max(1, int(lv))
+            f = fx_of(recs, lv)
+            wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
+            cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
+            if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
+                w = wps_weight(recs, lv) if wps_on else 0
+            else:
+                w = min(0.5, SWING / cd) if cd else 0.1
+            if w and (f["flat"] or wdp): out.append((w, wdp, f, None))
+    return out
+
+def item_attacks(attacks, r, wps_on=True):
+    """DAT-29: an item that modifies one of the build's attacks (modifierSkillName / modifiedSkillName) adds its
+    modifier record's damage and % weapon damage to that attack alone; the skills it grants join as 0.2 attacks."""
+    mods = {}
+    for i in range(1, 7):
+        a, m = r.get(f"modifiedSkillName{i}"), r.get(f"modifierSkillName{i}")
+        if a and m and rec(m): mods.setdefault(a, []).append(rec(m))
+    out = []
+    for w, wdp, f, p in attacks:
+        if p in mods:
+            f = fx_add(f, fx_of(mods[p]))
+            wdp += sum(top(x.get("weaponDamagePct")) for x in mods[p]) / 100
+        out.append((w, wdp, f, p))
+    return out + granted_attacks(r, wps_on)
+
+FX_CACHE = {}
+def fx_item(p, raw=None):
+    if p not in FX_CACHE: FX_CACHE[p] = fx_of([raw if raw is not None else ITEMS.get(p) or {}])
+    return FX_CACHE[p]
+
+def fx_words(p, r):
+    """Words for what the damage model sees that craft_value does not name: weapon base damage and conversions."""
+    out = []
+    for t in CONV_NAME:
+        lo, hi = top(r.get(f"offensiveBase{t}Min")), top(r.get(f"offensiveBase{t}Max"))
+        if lo: out.append(f"{lo:g}-{max(hi, lo):g} {CONV_NAME[t]} weapon damage")
+    for a, b, f in fx_item(p, r)["conv"]:
+        out.append(f"{f * 100:g}% {CONV_NAME.get(a, a)} converted to {CONV_NAME.get(b, b)}")
+    return out
+
+def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), main=None):
     """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take.
     UX-17: a requirement is checked against the live attribute (EquipmentCtrl::AreRequirementsMet, Game.dll 0x10215c10),
     so the mastery bars (`free`) and the flat attributes of the items picked before it count; an item never pays for
     itself (it attaches only once met). Picking in order gives an equip order the game accepts."""
     free = free or {k: 0 for k in ATTR_FIELD}
-    best = {}
-    mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
-    want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
-    want_pistols = not want_melee and bool(dual & 0x40) and (dual & 0xc4) not in (0xc4, 0x44) and (mains is None or "Ranged1h" in mains)
-    need_shield = GW is not None and all(k.endswith("+S") for k in GW)   # every loadout the skills accept has a shield
-    need_off = GW is not None and all(k.endswith("+O") for k in GW)      # ... or a caster off-hand
-    if need_shield or need_off: want_melee = want_pistols = False   # an off-hand the skills need outranks dual wielding
-    def main_ok(kind):                                 # a main hand that some accepted loadout pairs with what we pick
-        if GW is None: return True
-        return kind in GW or (need_shield and kind + "+S" in GW) or (need_off and kind + "+O" in GW)
-    skill_recs = {q for x in skill_paths for q, _ in chain(x)}
-    low = set()
-    for it in DATA["items"]:
-        p = GEAR_RAW.get(it["id"])
-        if not p: continue
-        if below_floor(it, skill_recs): low.add(it["id"])   # DAT-18: only when nothing at the floor fits (below)
-        kind = ITEM_KIND.get(it["cls"])
-        if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
-        # the build's dual-wield skills need two weapons of their kind: the main hand must be a one-hander of it
-        # (melee first when the route's weapons allow melee: Ranged Expertise's "any ranged" flag is not a need for two pistols)
-        if it["slot"] == "mainhand" and want_melee and kind not in ONE_KEYS - {"Ranged1h"}: continue
-        if it["slot"] == "mainhand" and want_pistols and kind != "Ranged1h": continue
-        if it["slot"] == "offhand" and need_shield and kind != "Shield": continue
-        if it["slot"] == "offhand" and need_off and kind != "Offhand": continue
-        if it["slot"] == "mainhand" and not main_ok(kind): continue
-        sc, why = item_value(ITEMS[p], set() if pets else goal, skill_paths, ids)
-        if sc <= 0:                                    # every slot gets an item (user 2026-12-18): with nothing for the
-            g, w = item_general(ITEMS[p])              # lanes, the best build-wide stats, then the highest level
-            sc, why = g / 100 + (it["levelReq"] or 0) / 100000, (["for " + _and(w)] if w else [])
-        best.setdefault(it["slot"], []).append((sc, it, why, p))
-        # dual wielding (UX-11): a one-hander of a kind the build's skills enable can also go in the off-hand
-        if it["slot"] == "mainhand" and (GW is None or kind in GW) and (
-                (dual & 1 and kind in ONE_KEYS - {"Ranged1h"}) or (dual & 0x40 and kind == "Ranged1h")):
-            best.setdefault("offhand", []).append((sc, it, why + ["dual wielded"], p))
-    for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
-    slots = [s for s in DATA["slots"]]
-    pts = lambda n: sum(attr_points(v - free[k]) for k, v in n.items() if v)
-    order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
-                                         -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
-    # every armour / jewelry slot gets an item (user 2026-12-18): a pick must leave each still-empty one an item whose
-    # requirements the attribute points can pay
-    AK = ("str", "dex", "int")
-    reqs = {t: {tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for x in v} for t, v in best.items()}
-    # +N to a skill is worth something only up to the skill's gear cap (ultimate level less full rank), counting the
-    # ranks the items already picked give it (user 2026-12-18: skill ranks are one factor, not the driver)
-    def ranks_of(p):
-        r = ITEMS[p]
-        return [(r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))) for i in range(1, 6)
-                if r.get(f"augmentSkillName{i}") in skill_paths and top(r.get(f"augmentSkillLevel{i}"))]
-    def run(cap):
-        """One loadout with every requirement held under `cap` ({attr: value}; None = the whole budget): per slot in
-        `order` the best-scoring item that fits, max-level ones first. Returns (pick, need, runner, score)."""
-        need, pick, used, runner, total = {k: 0 for k in AK}, {}, set(), {}, 0
-        bonus = {k: 0 for k in ATTR_FIELD}           # flat attributes of the items picked so far
-        got = defaultdict(int)
-        under = lambda r: cap is None or all((r[i] or 0) - bonus[k] <= cap[k] for i, k in enumerate(AK))
-        def leaves_room(trial, done):
+    def plan_once(val):
+        """One pass of the planner with item scorer val(path, record, slot type) -> (score, words)."""
+        best = {}
+        mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
+        want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
+        want_pistols = not want_melee and bool(dual & 0x40) and (dual & 0xc4) not in (0xc4, 0x44) and (mains is None or "Ranged1h" in mains)
+        need_shield = GW is not None and all(k.endswith("+S") for k in GW)   # every loadout the skills accept has a shield
+        need_off = GW is not None and all(k.endswith("+O") for k in GW)      # ... or a caster off-hand
+        if need_shield or need_off: want_melee = want_pistols = False   # an off-hand the skills need outranks dual wielding
+        def main_ok(kind):                                 # a main hand that some accepted loadout pairs with what we pick
+            if GW is None: return True
+            return kind in GW or (need_shield and kind + "+S" in GW) or (need_off and kind + "+O" in GW)
+        skill_recs = {q for x in skill_paths for q, _ in chain(x)}
+        low = set()
+        for it in DATA["items"]:
+            p = GEAR_RAW.get(it["id"])
+            if not p: continue
+            if (it["levelReq"] or 0) > CHAR_LEVEL: continue     # a level-100 character cannot wear it (Fewmets: 101)
+            if below_floor(it, skill_recs): low.add(it["id"])   # DAT-18: only when nothing at the floor fits (below)
+            kind = ITEM_KIND.get(it["cls"])
+            if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
+            # the build's dual-wield skills need two weapons of their kind: the main hand must be a one-hander of it
+            # (melee first when the route's weapons allow melee: Ranged Expertise's "any ranged" flag is not a need for two pistols)
+            if it["slot"] == "mainhand" and want_melee and kind not in ONE_KEYS - {"Ranged1h"}: continue
+            if it["slot"] == "mainhand" and want_pistols and kind != "Ranged1h": continue
+            if it["slot"] == "offhand" and need_shield and kind != "Shield": continue
+            if it["slot"] == "offhand" and need_off and kind != "Offhand": continue
+            if it["slot"] == "mainhand" and not main_ok(kind): continue
+            def scored(t):
+                sc, why = val(p, ITEMS[p], t)
+                if sc == 0:                                # every slot gets an item (user 2026-12-18): with nothing for the
+                    g, w = item_general(ITEMS[p])          # lanes, the best build-wide stats, then the highest level
+                    sc, why = g / 100 + (it["levelReq"] or 0) / 100000, (["for " + _and(w)] if w else [])
+                return sc, why
+            sc, why = scored(it["slot"])
+            best.setdefault(it["slot"], []).append((sc, it, why, p))
+            # dual wielding (UX-11): a one-hander of a kind the build's skills enable can also go in the off-hand
+            if it["slot"] == "mainhand" and (GW is None or kind in GW) and (
+                    (dual & 1 and kind in ONE_KEYS - {"Ranged1h"}) or (dual & 0x40 and kind == "Ranged1h")):
+                sc, why = scored("offhand")
+                best.setdefault("offhand", []).append((sc, it, why + ["dual wielded"], p))
+        for v in best.values(): v.sort(key=lambda x: (-x[0], -(x[1]["levelReq"] or 0)))
+        slots = [s for s in DATA["slots"]]
+        pts = lambda n: sum(attr_points(v - free[k]) for k, v in n.items() if v)
+        order = sorted(slots, key=lambda s: (not ((need_shield or need_off) and s["id"] == "offhand"), s["id"] != "mainhand",
+                                             -(best.get(s["type"], [(0,)])[0][0])))   # a needed shield, main hand, then by value
+        # every armour / jewelry slot gets an item (user 2026-12-18): a pick must leave each still-empty one an item whose
+        # requirements the attribute points can pay
+        AK = ("str", "dex", "int")
+        reqs = {t: {tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for x in v} for t, v in best.items()}
+        # +N to a skill is worth something only up to the skill's gear cap (ultimate level less full rank), counting the
+        # ranks the items already picked give it (user 2026-12-18: skill ranks are one factor, not the driver)
+        def ranks_of(p):
+            r = ITEMS[p]
+            return [(r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))) for i in range(1, 6)
+                    if r.get(f"augmentSkillName{i}") in skill_paths and top(r.get(f"augmentSkillLevel{i}"))]
+        def run(cap):
+            """One loadout with every requirement held under `cap` ({attr: value}; None = the whole budget): per slot in
+            `order` the best-scoring item that fits, max-level ones first. Returns (pick, need, runner, score)."""
+            need, pick, used, runner, total = {k: 0 for k in AK}, {}, set(), {}, 0
+            bonus = {k: 0 for k in ATTR_FIELD}           # flat attributes of the items picked so far
+            got = defaultdict(int)
+            under = lambda r: cap is None or all((r[i] or 0) - bonus[k] <= cap[k] for i, k in enumerate(AK))
+            def leaves_room(trial, done):
+                for o in slots:
+                    if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
+                    if not any(under(r) and pts({k: max(trial[k], r[i] - bonus[k]) for i, k in enumerate(AK)}) <= ATTR_POINTS
+                               for r in reqs.get(o["type"], ())):
+                        return False
+                return True
+            def waste(p):
+                w = 0
+                for x, lv in ranks_of(p):
+                    room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
+                    w += max(0, lv - room)
+                return (6 if pets else 1) * w
+            for s in order:
+                cand = cand2 = None
+                two_hander = False
+                for low_ok in (False, True):                  # DAT-18: max-level items first; a lower one only if none of them fits
+                    if cand or two_hander: break
+                    pool = best.get(s["type"], [])
+                    pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
+                    if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
+                    for sc, it, why, p in pool:
+                        if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
+                        if low_ok and cand and (it["levelReq"] or 0) < (cand[1]["levelReq"] or 0): break   # the highest level that fits
+                        if it["name"] in used: continue
+                        req = IR.get(p) or {}
+                        if not under(tuple(req.get(k) or 0 for k in AK)): continue
+                        trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
+                        if pts(trial) > ATTR_POINTS: continue
+                        if not leaves_room(trial, set(pick) | {s["id"]}): continue
+                        if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
+                            two_hander = True; break              # a two-hander leaves the off-hand empty
+                        if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
+                            continue
+                        mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
+                        if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
+                                and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
+                            continue                              # the route's dual-wield skills want a second weapon, not an off-hand
+                        if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
+                            mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
+                            if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
+                        eff = sc - waste(p)
+                        if not cand or eff > cand[0]: cand, cand2 = (eff, it, why, p, trial), (cand if cand and cand[1]["name"] != it["name"] else cand2)
+                        elif it["name"] != cand[1]["name"] and (not cand2 or eff > cand2[0]): cand2 = (eff, it, why, p, trial)
+                if cand:
+                    _, it, why, p, trial = cand
+                    pick[s["id"]] = (it, why); used.add(it["name"]); need = trial; total += cand[0]
+                    if cand2: runner[s["id"]] = (cand2[1], cand2[2])
+                    for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
+                    for x, lv in ranks_of(p): got[x] += lv
+            return pick, need, runner, total
+        # DAT-23: Masteries > Gear > attribute dump (user 2026-12-18). Picking by score alone let one strong item spend the
+        # points that three armour slots needed for their level-94 pieces. So the planner tries each way of splitting the
+        # attribute points (Physique / Cunning / Spirit held at a requirement some candidate asks, Spirit taking the rest; the
+        # others are dominated), and keeps the loadout that fills the most slots, then has a max-level main hand (the weapon
+        # sets every weapon attack's damage: a level-25 pistol is no trade for four armour pieces at 94), then the most slots
+        # at max level, the smallest level shortfall, the best score, and the most points left for the damage attribute.
+        lv = {k: sorted({attr_points((r[i] or 0) - free[k]) for t in reqs.values() for r in t} | {0}) for i, k in enumerate(AK)}
+        RQ = {x[3]: tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for v in best.values() for x in v}
+        BQ = {t: [(x[0], x[1]["name"], RQ[x[3]], x[1]["id"] in low) for x in v] for t, v in best.items()}
+        two_ok = any(ITEM_KIND.get(x[1]["cls"]) in TWO_KEYS for x in best.get("mainhand", []))
+        def bound(cap):
+            """run(cap)'s key estimated without running it: per slot, whether anything / a max-level item fits under the
+            cap and the best score that does (same-type slots, the rings, take different names)."""
+            f = m = mh = 0; sc = 0.0; taken = defaultdict(set)
             for o in slots:
-                if o["id"] in done or o["id"] in ("mainhand", "offhand"): continue
-                if not any(under(r) and pts({k: max(trial[k], r[i] - bonus[k]) for i, k in enumerate(AK)}) <= ATTR_POINTS
-                           for r in reqs.get(o["type"], ())):
-                    return False
-            return True
-        def waste(p):
-            w = 0
-            for x, lv in ranks_of(p):
-                room = max(0, (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] - got[x]) if x in NODE else lv
-                w += max(0, lv - room)
-            return 6 * w
-        for s in order:
-            cand = cand2 = None
-            two_hander = False
-            for low_ok in (False, True):                  # DAT-18: max-level items first; a lower one only if none of them fits
-                if cand or two_hander: break
-                pool = best.get(s["type"], [])
-                pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
-                if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
-                for sc, it, why, p in pool:
-                    if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
-                    if low_ok and cand and (it["levelReq"] or 0) < (cand[1]["levelReq"] or 0): break   # the highest level that fits
-                    if it["name"] in used: continue
-                    req = IR.get(p) or {}
-                    if not under(tuple(req.get(k) or 0 for k in AK)): continue
-                    trial = {k: max(need[k], (req.get(k) or 0) - bonus[k]) for k in need}
-                    if pts(trial) > ATTR_POINTS: continue
-                    if not leaves_room(trial, set(pick) | {s["id"]}): continue
-                    if s["id"] == "offhand" and pick.get("mainhand") and ITEM_KIND.get(pick["mainhand"][0]["cls"]) in TWO_KEYS:
-                        two_hander = True; break              # a two-hander leaves the off-hand empty
-                    if s["id"] == "mainhand" and pick.get("offhand") and ITEM_KIND.get(it["cls"]) in TWO_KEYS:
-                        continue
-                    mk0 = ITEM_KIND.get(pick["mainhand"][0]["cls"]) if pick.get("mainhand") else None
-                    if (s["id"] == "offhand" and it["slot"] != "mainhand" and mk0 and mk0 not in TWO_KEYS
-                            and ((want_pistols and mk0 == "Ranged1h") or (want_melee and mk0 != "Ranged1h"))):
-                        continue                              # the route's dual-wield skills want a second weapon, not an off-hand
-                    if s["id"] == "offhand" and it["slot"] == "mainhand":   # a second weapon: same kind as the main hand's
-                        mk = ITEM_KIND.get((pick.get("mainhand") or ({"cls": ""},))[0]["cls"])
-                        if not mk or (mk == "Ranged1h") != (ITEM_KIND.get(it["cls"]) == "Ranged1h") or mk in TWO_KEYS: continue
-                    eff = sc - waste(p)
-                    if not cand or eff > cand[0]: cand, cand2 = (eff, it, why, p, trial), (cand if cand and cand[1]["name"] != it["name"] else cand2)
-                    elif it["name"] != cand[1]["name"] and (not cand2 or eff > cand2[0]): cand2 = (eff, it, why, p, trial)
-            if cand:
-                _, it, why, p, trial = cand
-                pick[s["id"]] = (it, why); used.add(it["name"]); need = trial; total += cand[0]
-                if cand2: runner[s["id"]] = (cand2[1], cand2[2])
-                for k, f in ATTR_FIELD.items(): bonus[k] += top(ITEMS[p].get(f))
-                for x, lv in ranks_of(p): got[x] += lv
-        return pick, need, runner, total
-    # DAT-23: Masteries > Gear > attribute dump (user 2026-12-18). Picking by score alone let one strong item spend the
-    # points that three armour slots needed for their level-94 pieces. So the planner tries each way of splitting the
-    # attribute points (Physique / Cunning / Spirit held at a requirement some candidate asks, Spirit taking the rest; the
-    # others are dominated), and keeps the loadout that fills the most slots, then has a max-level main hand (the weapon
-    # sets every weapon attack's damage: a level-25 pistol is no trade for four armour pieces at 94), then the most slots
-    # at max level, the smallest level shortfall, the best score, and the most points left for the damage attribute.
-    lv = {k: sorted({attr_points((r[i] or 0) - free[k]) for t in reqs.values() for r in t} | {0}) for i, k in enumerate(AK)}
-    RQ = {x[3]: tuple((IR.get(x[3]) or {}).get(k) or 0 for k in AK) for v in best.values() for x in v}
-    BQ = {t: [(x[0], x[1]["name"], RQ[x[3]], x[1]["id"] in low) for x in v] for t, v in best.items()}
-    two_ok = any(ITEM_KIND.get(x[1]["cls"]) in TWO_KEYS for x in best.get("mainhand", []))
-    def bound(cap):
-        """run(cap)'s key estimated without running it: per slot, whether anything / a max-level item fits under the
-        cap and the best score that does (same-type slots, the rings, take different names)."""
-        f = m = mh = 0; sc = 0.0; taken = defaultdict(set)
-        for o in slots:
-            first, mx = None, False
-            for x in BQ.get(o["type"], ()):
-                if x[1] in taken[o["type"]] or x[2][0] > cap["str"] or x[2][1] > cap["dex"] or x[2][2] > cap["int"]: continue
-                if first is None: first = x
-                if not x[3]: mx = True; break
-            if first:
-                f += 1; m += mx; sc += first[0]; taken[o["type"]].add(first[1])
-                if o["id"] == "mainhand": mh = int(mx)
-            elif o["id"] == "offhand" and two_ok:
-                f += 1; m += 1
-        return (f, mh, m, 0, round(sc, 6), 0)
-    caps = []
-    for ps in lv["str"]:
-        for pd in lv["dex"]:
-            if ps + pd > ATTR_POINTS: break
-            cap = {k: ATTR_BASE + free[k] + ATTR_STEP * n for k, n in zip(AK, (ps, pd, ATTR_POINTS - ps - pd))}
-            caps.append((bound(cap), cap))
-    caps.sort(key=lambda c: c[0], reverse=True)
-    best_run, best_key = None, None
-    for b_, cap in caps[:60]:                        # the 60 most promising splits (a bound, not exact: items' own
-        if best_key is not None and b_ < best_key: break   # attributes and the skill-rank cap shift it a little)
-        res = run(cap)
-        two = ITEM_KIND.get(res[0]["mainhand"][0]["cls"]) in TWO_KEYS if "mainhand" in res[0] else False
-        short = [LEVEL_FLOOR.get(it["slot"], 94) - (it["levelReq"] or 0) for it, _ in res[0].values() if it["id"] in low]
-        key = (len(res[0]) + two, int("mainhand" in res[0] and res[0]["mainhand"][0]["id"] not in low),
-               len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
-        if best_key is None or key > best_key: best_run, best_key = res, key
-    pick, need, runner, _ = best_run
+                first, mx = None, False
+                for x in BQ.get(o["type"], ()):
+                    if x[1] in taken[o["type"]] or x[2][0] > cap["str"] or x[2][1] > cap["dex"] or x[2][2] > cap["int"]: continue
+                    if first is None: first = x
+                    if not x[3]: mx = True; break
+                if first:
+                    f += 1; m += mx; sc += first[0]; taken[o["type"]].add(first[1])
+                    if o["id"] == "mainhand": mh = int(mx)
+                elif o["id"] == "offhand" and two_ok:
+                    f += 1; m += 1
+            return (f, mh, m, 0, round(sc, 6), 0)
+        caps = []
+        for ps in lv["str"]:
+            for pd in lv["dex"]:
+                if ps + pd > ATTR_POINTS: break
+                cap = {k: ATTR_BASE + free[k] + ATTR_STEP * n for k, n in zip(AK, (ps, pd, ATTR_POINTS - ps - pd))}
+                caps.append((bound(cap), cap))
+        caps.sort(key=lambda c: c[0], reverse=True)
+        best_run, best_key = None, None
+        for b_, cap in caps[:60]:                        # the 60 most promising splits (a bound, not exact: items' own
+            if best_key is not None and b_ < best_key: break   # attributes and the skill-rank cap shift it a little)
+            res = run(cap)
+            two = ITEM_KIND.get(res[0]["mainhand"][0]["cls"]) in TWO_KEYS if "mainhand" in res[0] else False
+            short = [LEVEL_FLOOR.get(it["slot"], 94) - (it["levelReq"] or 0) for it, _ in res[0].values() if it["id"] in low]
+            key = (len(res[0]) + two, int("mainhand" in res[0] and res[0]["mainhand"][0]["id"] not in low),
+                   len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
+            if best_key is None or key > best_key: best_run, best_key = res, key
+        return best_run, best
+    if pets:                                           # pet routes: ranks and build-wide stats (the pets' damage is theirs)
+        (pick, need, runner, _), best = plan_once(lambda p, r, t: item_value(r, set(), skill_paths, ids))
+        final = None
+    else:
+        # DAT-29: two passes. Pass 1 scores against the skills and devotions with a reference weapon (the main hand that
+        # adds most on its own); pass 2 scores every item against the finished loadout of pass 1 less that slot's piece.
+        attacks, glob, wps_on = build_profile(skill_paths, stars, main)
+        def scorer(bases, norm):
+            Db = {t: build_damage(attacks, b) for t, b in bases.items()}
+            def val(p, r, t):
+                sc, why = item_value(r, goal, skill_paths, ids, model=True)
+                k = t if t in bases else None
+                gain = 100 * (build_damage(item_attacks(attacks, r, wps_on), fx_add(bases[k], fx_item(p, r))) - Db[k]) / norm if norm > 0 else 0
+                return sc + gain, why + fx_words(p, r)
+            return val
+        D0 = build_damage(attacks, glob)
+        mh = [GEAR_RAW[i["id"]] for i in DATA["items"] if i["slot"] == "mainhand" and GEAR_RAW.get(i["id"])
+              and CHAR_LEVEL >= (i["levelReq"] or 0) >= LEVEL_FLOOR.get("mainhand", 94) and hands_ok(ITEM_KIND.get(i["cls"]), GW)]
+        ref = max(mh, key=lambda q: build_damage(attacks, fx_add(glob, fx_item(q))), default=None)
+        S1 = fx_add(glob, fx_item(ref)) if ref else glob
+        (pick, need, runner, _), best = plan_once(scorer({None: S1, "mainhand": glob}, build_damage(attacks, S1) or D0))
+        fxs = {sid: fx_item(GEAR_RAW[it["id"]]) for sid, (it, _) in pick.items()}
+        S2 = fx_add(glob, *fxs.values())
+        bases = {None: S2}
+        for sl in DATA["slots"]:
+            if sl["type"] not in bases: bases[sl["type"]] = fx_add(glob, *[v for k, v in fxs.items() if k != sl["id"]])
+        (pick, need, runner, _), best = plan_once(scorer(bases, build_damage(attacks, S2)))
+        final = fx_add(glob, *[fx_item(GEAR_RAW[it["id"]]) for it, _ in pick.values()])
+        Df = build_damage(attacks, final)
     comp, aug = {}, {}
     for sid, (it, _) in pick.items():
         for table, out in ((DATA["components"], comp), (DATA["augments"], aug)):
@@ -2515,7 +2750,12 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None):
                 if it["cls"] not in (x.get("fits") or []): continue
                 raw = (COMPONENTS if table is DATA["components"] else AUGMENTS).get(CRAFT_RAW.get(x["id"]))
                 if not raw: continue
-                sc, why = craft_value(raw, goal)
+                if final is None:
+                    sc, why = craft_value(raw, goal)
+                else:                                  # DAT-29: its gain to the finished build, as for items
+                    sc, why = craft_value(raw, goal, model=True)
+                    q = CRAFT_RAW.get(x["id"])
+                    sc += 100 * (build_damage(item_attacks(attacks, raw, wps_on), fx_add(final, fx_item(("craft", q), raw))) - Df) / Df if Df > 0 else 0
                 if sc > 0: cands.append((sc, x["levelReq"] or 0, x, why))
             if cands:
                 sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
