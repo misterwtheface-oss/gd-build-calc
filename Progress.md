@@ -117,6 +117,12 @@ only (no data/pipeline change):
 - (none — P1 talent + devotion calculators complete; pick the top "Next up" item)
 
 ### Next up (P1)
+- [ ] **UX-16 set bonuses** (PRD row has the data map): ship sets.json, count equipped pieces, add tier +skill ranks to
+      `gearRanks()` and `gear_ranks()`, set stats to totals, show tiers in the item view.
+- [ ] **UX-17 gear attributes in requirement checks**: `attrValue()` uses base + points only; switch to the sheet's final
+      attribute; confirm in game whether an item's own +attribute counts for its own requirement.
+- [ ] **DAT-16 Chaos convert routes** (Evoker `0510`, Runekeeper `0710` in dossier_notes.json): text names two main
+      attacks, build keeps one; rewrite to one main attack or split into two routes, then regenerate.
 - [ ] **Deploy + browser-verify the 2026-09-19 UI polish** (mastery-selector rework, centered home,
       fixed-size preview, per-mastery backdrops, skill connectors) — currently local-only; look on
       desktop + phone width, then push to `main`. Easy dials if needed: backdrop `opacity:.32`, connector
