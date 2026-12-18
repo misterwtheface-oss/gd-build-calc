@@ -50,6 +50,10 @@ const devoRaw    = readJSON(path.join(TABLES, "devotion.json"));
 const progression = readJSON(path.join(TABLES, "progression.json"));
 // weapon and off-hand type names, the game's own (text_en: tagOneHandedSword ... tagShield, tagOffHand)
 const textEn = readJSON(path.join(EXTRACT, "data", "text_en.json"));
+// Physique / Cunning / Spirit each item needs, computed as Game.dll does (extract tools/item_requirements.py)
+const itemReqs = readJSON(path.join(EXTRACT, "data", "model", "item_requirements.json"));
+// armorClassification -> the game's armour class word (tagArmorClass01 "Caster", 03 "Heavy"; Light prints nothing in game)
+const ARMOR_CLASS = { Light: "Light", Heavy: (textEn.tagArmorClass03 || "Heavy").trim(), Caster: (textEn.tagArmorClass01 || "Caster").trim() };
 const WEAPON_TYPE = { WeaponMelee_Sword: "tagOneHandedSword", WeaponMelee_Axe: "tagOneHandedAxe", WeaponMelee_Mace: "tagOneHandedMace",
   WeaponMelee_Dagger: "tagOneHandedDagger", WeaponMelee_Scepter: "tagOneHandedScepter", WeaponHunting_Ranged1h: "tagOneHandedPistol",
   WeaponMelee_Sword2h: "tagTwoHandedSword", WeaponMelee_Axe2h: "tagTwoHandedAxe", WeaponMelee_Mace2h: "tagTwoHandedMace",
@@ -213,7 +217,9 @@ function buildItem(recPath, rec, slotId) {
     name: rec.name || rec.itemNameTag || slug(recPath),
     slot: slotId,
     rarity: rec.itemClassification || "Common",
-    levelReq: Number(rec.itemLevel || 0) || null,
+    levelReq: Number(rec.levelRequirement || rec.itemLevel || 0) || null,   // the record's levelRequirement, as the game shows it
+    req: itemReq(recPath),                                                  // { str, dex, int } over the base 50, or undefined
+    aclass: ARMOR_CLASS[rec.armorClassification] || undefined,
     icon: iconRel,
     traits: deriveTraits(rec),
     conflicts: [],                      // separate channel; unused in P0 (kept for the house model)
@@ -226,6 +232,13 @@ function buildItem(recPath, rec, slotId) {
     twoHand: TWO_HANDED.has(rec.Class) || undefined,                                // a two-hander empties the off-hand
     dual: weaponNeeds(skillsRaw[rec.itemSkillName]).hands,                          // UX-11: its granted skill enables dual wielding
   };
+}
+
+function itemReq(recPath) {
+  const r = itemReqs[recPath]; if (!r) return undefined;
+  const o = {};
+  for (const k of ["str", "dex", "int"]) if (r[k] > 0) o[k] = r[k];
+  return Object.keys(o).length ? o : undefined;
 }
 
 const items = [];

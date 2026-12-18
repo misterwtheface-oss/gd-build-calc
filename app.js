@@ -575,6 +575,25 @@
     const assoc = (item.traits || []).map((id) => traitById.get(id)).filter(Boolean);
     return assoc.length ? `<div class="primary-traits">${assoc.map(traitBanner).join("")}</div>` : "";
   }
+  // item requirements (user 2026-12-18): thresholds the character's level and attributes must reach, not points spent.
+  // The attribute compared is base + allocated points (gear bonuses to attributes are not counted here).
+  const REQ_KEY = { str: "strength", dex: "dexterity", int: "intelligence" };
+  const attrValue = (a) => (SH.base || {})[ATTR_FIELD[a]] + (state.attr[a] || 0) * SH.pointValue[a];
+  const attrName = (a) => metaOf.get(ATTR_FIELD[a])?.name || a;
+  function itemReqs(it) {                             // [{ label, value, met }] in the game's order: level, then attributes
+    const out = [];
+    if (it.levelReq) out.push({ label: "Player Level", value: it.levelReq, met: it.levelReq <= state.level });
+    for (const [k, v] of Object.entries(it.req || {})) out.push({ label: attrName(REQ_KEY[k]), value: v, met: attrValue(REQ_KEY[k]) >= v });
+    return out;
+  }
+  const itemUsable = (it) => itemReqs(it).every((r) => r.met);
+  // the game's MeetsRequirement line, "Required Physique: 636", red when the character falls short
+  function itemReqHTML(it) {
+    const r = itemReqs(it); if (!r.length) return "";
+    return `<ul class="item-reqs">${r.map((x) => `<li class="${x.met ? "" : "unmet"}">Required ${esc(x.label)}: ${x.value}</li>`).join("")}</ul>`;
+  }
+  // "Light / Heavy / Caster" armour, a weapon type, or nothing
+  const itemKind = (it) => it.wtype || (it.aclass ? `${it.aclass} armor` : "");
   function itemStatsHTML(item) {
     if (item.lines && item.lines.length) return `<ul class="tip-stats">${item.lines.map((l) => `<li>${tipLineHTML(l)}</li>`).join("")}</ul>`;
     let rows = "";
@@ -880,13 +899,16 @@
     if (!types.some((t) => t.id === pickerFilter.trait)) pickerFilter.trait = "";
     const wtypes = [...new Set(pool.map((it) => it.wtype).filter(Boolean))].sort();   // UX-10: the game's weapon type names
     if (!wtypes.includes(pickerFilter.wtype)) pickerFilter.wtype = "";
+    const aclasses = ["Light", "Heavy", "Caster"].map((c) => pool.find((it) => it.aclass && it.aclass.startsWith(c))?.aclass).filter(Boolean);
+    if (!aclasses.includes(pickerFilter.aclass)) pickerFilter.aclass = "";
     body.innerHTML = `
       <div class="ovl-center">
         <div class="ovl-center-search">
           <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" value="${esc(state.ovl.search)}" />
           <div class="ovl-filters">
             <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
-            <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}</select>
+            <select data-filter="level" aria-label="Level">${opt("", "Any level", pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}${opt("usable", "Usable by this character", pickerFilter.level)}</select>
+            ${aclasses.length > 1 ? `<select data-filter="aclass" aria-label="Armor class">${opt("", "All armor classes", pickerFilter.aclass)}${aclasses.map((c) => opt(c, `${c} armor`, pickerFilter.aclass)).join("")}</select>` : ""}
             ${wtypes.length > 1 ? `<select data-filter="wtype" aria-label="Weapon type">${opt("", "All weapon types", pickerFilter.wtype)}${wtypes.map((w) => opt(w, w, pickerFilter.wtype)).join("")}</select>` : ""}
             ${types.length ? `<select data-filter="trait" aria-label="Damage type">${opt("", "All damage types", pickerFilter.trait)}${types.map((t) => opt(t.id, t.name, pickerFilter.trait)).join("")}</select>` : ""}
           </div>
@@ -900,7 +922,7 @@
     if (input && !isTouch) input.focus();
   }
   // picker filters persist across slots for the session (rarity, "mine" = usable at the character level, trait id)
-  const pickerFilter = { rarity: "", level: "", trait: "", wtype: "" };
+  const pickerFilter = { rarity: "", level: "", trait: "", wtype: "", aclass: "" };
   // the items a slot can take; the off-hand adds one-handed weapons of the kinds the build can dual wield (UX-11)
   function slotPool(slot) {
     const pool = itemsBySlotType.get(slot.type) || [];
@@ -912,7 +934,7 @@
   const SCROLLERS = [".ovl-center-scroll", ".ovl-equipped"];
   // one item's panel, shared by an expanded row and the equipped view: component + augment, then the item's stats
   function itemPanelHTML(it) {
-    return `${craftPickHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}`;
+    return `${craftPickHTML(it)}${itemReqHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}`;
   }
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -923,7 +945,7 @@
     if (cur && eq) {
       eq.innerHTML = `<div class="ovl-eq-head"><span class="ovl-row-icon">${cur.icon ? `<img src="assets/${esc(cur.icon)}" alt="">` : ""}</span>
           <div><h3 class="${raritySlug(cur.rarity)}">${esc(cur.name)}</h3>
-          <div class="ovl-sub muted">${esc(cur.rarity)}${cur.wtype ? " · " + esc(cur.wtype) : ""}${cur.levelReq ? " · Level " + cur.levelReq : ""}</div></div></div>
+          <div class="ovl-sub muted">${esc(cur.rarity)}${itemKind(cur) ? " · " + esc(itemKind(cur)) : ""}</div></div></div>
         ${itemPanelHTML(cur)}`;
     }
     const list = panel.querySelector(".ovl-list");
@@ -933,6 +955,8 @@
       const items = slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
         && (!f.rarity || it.rarity === f.rarity)
         && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
+        && (f.level !== "usable" || itemUsable(it))
+        && (!f.aclass || it.aclass === f.aclass)
         && (!f.trait || (it.traits || []).includes(f.trait))
         && (!f.wtype || it.wtype === f.wtype));
       list.innerHTML = items.length
@@ -940,8 +964,8 @@
             return `<div class="ovl-item${open ? " open" : ""}"><button class="ovl-row ${open ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}" aria-expanded="${open}">
               <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
               <span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
-              ${it.wtype ? `<span class="ovl-row-type muted">${esc(it.wtype)}</span>` : ""}
-              <span class="ovl-row-lvl">${it.levelReq ? esc(it.levelReq) : ""}</span></button>
+              ${itemKind(it) ? `<span class="ovl-row-type muted">${esc(itemKind(it))}</span>` : ""}
+              <span class="ovl-row-req">${itemReqs(it).map((x) => `<span class="${x.met ? "" : "unmet"}" title="Required ${esc(x.label)}">${x.label === "Player Level" ? "Lv" : esc(x.label.slice(0, 3))} ${x.value}</span>`).join("")}</span></button>
               ${open ? `<div class="ovl-expand">${itemPanelHTML(it)}<div class="ovl-expand-actions"><button data-action="confirm" data-id="${esc(it.id)}">Equip</button></div></div>` : ""}</div>`; }).join("")
         : `<p class="muted">No matching items.</p>`;
     }
@@ -1445,7 +1469,7 @@
 
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
   function itemBodyHTML(it) {
-    return `<div class="detail-sub muted">${esc(it.rarity)}${it.wtype ? " · " + esc(it.wtype) : ""}${it.levelReq ? " · Level " + it.levelReq : ""}</div>
+    return `<div class="detail-sub muted">${esc(it.rarity)}${itemKind(it) ? " · " + esc(itemKind(it)) : ""}</div>${itemReqHTML(it)}
       ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}`;
   }
   function openDetail(id) {
