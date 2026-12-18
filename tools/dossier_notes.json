@@ -189,7 +189,7 @@
      "Ring of Steel",
      "Menhir's Bulwark"
     ],
-    "text": "A two-hander or a shield keeps Soldier's full kit: **Forcewave** with **Internal Trauma**, **Blitz** with **Blindside**, and **Cadence**, with **Break Morale** lowering Physical resistance. Nightblade adds **Belgothian's Shears** on default attacks, plus **Ring of Steel** and **Blade Barrier** for crowd control and safety. Run **Menhir's Bulwark** or **Oleron's Rage**. Nightblade's other attacks mostly deal Pierce or Cold, so this route uses less of it."
+    "text": "A two-hander keeps Soldier's full kit: **Forcewave** with **Internal Trauma**, **Blitz** with **Blindside**, and **Cadence**, with **Break Morale** lowering Physical resistance. Nightblade adds **Shadow Strike** to close in, plus **Ring of Steel** and **Blade Barrier** for crowd control and safety. Its weapon pool skills need two weapons, so they stay out of a two-hander build. Run **Menhir's Bulwark** or **Oleron's Rage**. Nightblade's other attacks mostly deal Pierce or Cold, so this route uses less of it."
    }
   ],
   "watch": [
@@ -227,7 +227,7 @@
      "Olexra's Flash Freeze",
      "Nullification"
     ],
-    "text": "Channel **Albrecht's Aether Ray**, or use **Callidor's Tempest**, with **Devastation** as the big cooldown and **Reckless Power** as the Exclusive. **Olexra's Flash Freeze** lowers Fire resistance, and **Nullification** strips elemental resistance. This needs a caster off-hand. Soldier gives up its shield skills and adds passives, **Menhir's Will** and **War Cry**. **Terrify** lowers all resistances, which also helps Aether."
+    "text": "Channel **Albrecht's Aether Ray**, or use **Callidor's Tempest**, with **Devastation** as the big cooldown and **Reckless Power** as the Exclusive. **Olexra's Flash Freeze** lowers Fire resistance, and **Nullification** strips elemental resistance. This needs a caster off-hand. Soldier gives up its shield and two-hander skills and adds passives that work with any weapon: **Military Conditioning**, **Veterancy** and **Fighting Spirit**, plus **War Cry**. **Terrify** lowers all resistances, which also helps Aether."
    },
    {
     "name": "Cold and Lightning shield caster",
@@ -848,7 +848,7 @@
  },
  "0209": {
   "overview": [
-   "Shieldbreaker meets strongly in Physical and Fire, and both trees deal real damage there. Oathkeeper brings **Righteous Fervor**, **Vire's Might**, **Judgment**, **Eye of Reckoning** and the weapon pool skills **Smite** and **Shattering Smash**; Demolitionist adds **Fire Strike**, the bombs and **Vindictive Flame**. **Divine Mandate**, **Presence of Virtue**, **Temper** and **Flame Touched** stack boosts. Resistance reduction comes from **Agonizing Flames** and **Shattering Smash**. Oathkeeper also brings shield skills, taunts and **Summon Guardian of Empyrion**.",
+   "Shieldbreaker meets strongly in Physical and Fire, and both trees deal real damage there. Oathkeeper brings **Righteous Fervor**, **Vire's Might**, **Judgment**, **Eye of Reckoning** and the weapon pool skills **Smite** and **Shattering Smash**; Demolitionist adds **Fire Strike**, the bombs and **Vindictive Flame**. **Divine Mandate**, **Presence of Virtue**, **Temper** and **Flame Touched** stack boosts. Resistance reduction comes from **Agonizing Flames** and **Shattering Smash**, which needs a melee weapon and a shield. Oathkeeper also brings shield skills, taunts and **Summon Guardian of Empyrion**.",
    "Weapon setup comes first. **Aegis of Menhir** and **Safeguard** need a shield; **Eye of Reckoning** needs a melee weapon; **Volcanic Might** works with a two-hander or a shield. Both trees offer a default attack replacement, **Fire Strike** and **Righteous Fervor**, so pick one. Then pick the Exclusive: **Divine Mandate** boosts Physical and Fire, while **Path of the Three** converts Fire and Physical to Acid, a lane Demolitionist does not boost."
   ],
   "routes": [
@@ -870,11 +870,11 @@
     "core": [
      "Fire Strike",
      "Searing Might",
-     "Shattering Smash",
+     "Smite",
      "Vire's Might",
      "Divine Mandate"
     ],
-    "text": "With a two-handed weapon, **Fire Strike** with **Searing Might** drives **Shattering Smash**, which lowers Physical resistance. **Vire's Might** with **Tectonic Shift** and **Judgment** with **Crushing Verdict** are the cooldown hits. **Temper**, **Presence of Virtue**, **Rebuke** and **Divine Mandate** stack Physical. Skip **Volcanic Might**, **Concussive Bomb** and **Skyfire Grenado**, which move Physical elsewhere. **Assassin's Blade** adds Physical RR."
+    "text": "With a two-handed weapon, **Fire Strike** with **Searing Might** drives **Smite** on every default attack. Leave out **Shattering Smash**, which needs a melee weapon and a shield. **Vire's Might** with **Tectonic Shift** and **Judgment** with **Crushing Verdict** are the cooldown hits. **Temper**, **Presence of Virtue**, **Rebuke** and **Divine Mandate** stack Physical. Skip **Volcanic Might**, **Concussive Bomb** and **Skyfire Grenado**, which move Physical elsewhere. **Assassin's Blade** brings the Physical resistance reduction this route lacks."
    },
    {
     "name": "Acid conversion",
@@ -1445,7 +1445,7 @@
      "Primal Bond",
      "Devouring Swarm"
     ],
-    "text": "Hit with **Savagery** using a two-handed weapon, with **Primal Strike** for stuns. **Feral Hunger**, **Upheaval** and Nightblade's **Whirling Death** fire on default attacks for more Bleeding. **Primal Bond** and **Anatomy of Murder** boost Bleeding, and **Devouring Swarm** lowers its resistance. **Ring of Steel** with **Circle of Slaughter** adds a Bleeding burst around you. **Scales of Ulcama** adds more resistance reduction in devotions."
+    "text": "Hit with **Savagery** using a two-handed weapon, with **Primal Strike** for stuns. **Feral Hunger** and **Upheaval** fire on default attacks for more Bleeding; Nightblade's weapon pool skills need two weapons, so they stay out. **Primal Bond** and **Anatomy of Murder** boost Bleeding, and **Devouring Swarm** lowers its resistance. **Ring of Steel** with **Circle of Slaughter** adds a Bleeding burst around you. **Scales of Ulcama** adds more resistance reduction in devotions."
    },
    {
     "name": "Trap and vine caster",
@@ -1594,7 +1594,7 @@
      "Dreeg's Reproach",
      "Path of the Three"
     ],
-    "text": "Throw **Aegis of Menhir** with **Aegis of Thorns** for Acid, and use **Righteous Fervor** with **Dreeg's Reproach** as your default attack. **Path of the Three** is the Exclusive. Nightblade adds **Shadow Strike** with **Nidalla's Justifiable Ends**, **Belgothian's Shears** with **Nidalla's Hidden Hand**, and **Merciless Repertoire** for Poison. Neither tree lowers Acid resistance, so take **Murmur, Mistress of Rumors** or **Manticore**. Use a one-handed melee weapon and a shield."
+    "text": "Throw **Aegis of Menhir** with **Aegis of Thorns** for Acid, and use **Righteous Fervor** with **Dreeg's Reproach** as your default attack. **Path of the Three** is the Exclusive. Nightblade adds **Shadow Strike** with **Nidalla's Justifiable Ends** and **Merciless Repertoire** for Poison; its weapon pool skills need two weapons, which the shield rules out. Neither tree lowers Acid resistance, so take **Murmur, Mistress of Rumors** or **Manticore**. Use a one-handed melee weapon and a shield."
    },
    {
     "name": "Physical and Fire crusader",
@@ -1606,7 +1606,7 @@
      "Shattering Smash",
      "Divine Mandate"
     ],
-    "text": "Oathkeeper deals the damage here. Charge in with **Vire's Might**, keep **Eye of Reckoning** spinning, and let **Smite** and **Shattering Smash** fire from your default attack. **Shattering Smash** lowers Physical resistance. **Divine Mandate** is the Exclusive. Nightblade mostly brings defence and control, such as **Blade Barrier**, **Ring of Steel** stuns and **Veil of Shadow**. **Belgothian's Shears** is its only Physical hit."
+    "text": "Oathkeeper deals the damage here, with a one-handed melee weapon and a shield. Charge in with **Vire's Might**, keep **Eye of Reckoning** spinning, and let **Smite** and **Shattering Smash** fire from your default attack; **Shattering Smash** needs the shield, and it lowers Physical resistance. **Divine Mandate** is the Exclusive. Nightblade brings defence and control, such as **Blade Barrier**, **Ring of Steel** stuns and **Veil of Shadow**; its weapon pool skills need two weapons, which the shield rules out."
    },
    {
     "name": "Bleeding blades",
@@ -2093,7 +2093,7 @@
  },
  "0609": {
   "overview": [
-   "Archon is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, and Shaman carries Bleeding with its two-handed skills. Both trees bring Physical boosts, and **Presence of Virtue** boosts Physical and Bleeding at once, so the overlap is real. Resistance reduction is modest: **Shattering Smash** for Physical, **Devouring Swarm** for Bleeding, plus **Summon Guardian of Empyrion**, which lowers both.",
+   "Archon is a Physical and Bleeding melee pairing. Oathkeeper carries Physical with many attacks, and Shaman carries Bleeding with its two-handed skills. Both trees bring Physical boosts, and **Presence of Virtue** boosts Physical and Bleeding at once, so the overlap is real. Resistance reduction is modest: **Shattering Smash** for Physical (with a shield), **Devouring Swarm** for Bleeding, plus **Summon Guardian of Empyrion**, which lowers both.",
    "The defining choice is the weapon. Shaman's best weapon skills need a two-hander, while Oathkeeper's **Aegis of Menhir** and **Safeguard** need a shield, and those cannot share a loadout. A two-hander keeps both trees dealing damage; a shield turns Shaman into a support tree. **Savagery** and **Righteous Fervor** both replace the default attack, so pick one. **Divine Mandate** or **Primal Bond** is the Exclusive, depending on whether Physical or Bleeding leads."
   ],
   "routes": [
@@ -2104,10 +2104,10 @@
      "Righteous Fervor",
      "Primal Strike",
      "Judgment",
-     "Shattering Smash",
+     "Smite",
      "Divine Mandate"
     ],
-    "text": "Use **Righteous Fervor** as the default attack with a melee two-hander so **Smite** and **Shattering Smash** proc, the latter lowering Physical resistance. **Judgment** and **Primal Strike** are the cooldown hits. Shaman adds **Brute Force** and **Mogdrogen's Pact** as Physical boosts. **Divine Mandate** is the Exclusive."
+    "text": "Use **Righteous Fervor** as the default attack with a melee two-hander so **Smite** procs. Leave out **Shattering Smash**, which needs a melee weapon and a shield. **Judgment** and **Primal Strike** are the cooldown hits. Shaman adds **Brute Force** and **Mogdrogen's Pact** as Physical boosts. **Divine Mandate** is the Exclusive. Physical resistance reduction comes from devotions such as **Assassin's Blade**."
    },
    {
     "name": "Bleeding melee",
@@ -2138,7 +2138,7 @@
    "Shaman's two-hander skills and Oathkeeper's shield skills cannot run together, so the weapon choice decides which half of each tree you keep.",
    "**Volcanic Might**, **Dreeg's Reproach**, **Path of the Three** and **Stormcaller's Pact** all move damage out of Physical, so take them only if you leave that lane.",
    "Shaman deals real Lightning, but nothing in either tree lowers Lightning resistance.",
-   "**Shattering Smash** only fires on the default attack, so a build that rarely uses it loses its only Physical reduction."
+   "**Shattering Smash** only fires on the default attack and needs a melee weapon and a shield, so a two-hander build loses its only Physical reduction."
   ]
  },
  "0610": {
@@ -2293,7 +2293,7 @@
  },
  "0709": {
   "overview": [
-   "Paladin has the widest overlap of this group: Fire, Physical and Lightning. Fire is evenly shared, with **Flames of Ignaffar** and **Word of Pain** from Inquisitor and **Righteous Fervor**, **Aegis of Menhir** and **Eye of Reckoning** from Oathkeeper. Oathkeeper carries Physical and Inquisitor carries Lightning. The gap is resistance reduction: only **Shattering Smash** lowers Physical, and nothing in either tree lowers Fire or Lightning resistance.",
+   "Paladin has the widest overlap of this group: Fire, Physical and Lightning. Fire is evenly shared, with **Flames of Ignaffar** and **Word of Pain** from Inquisitor and **Righteous Fervor**, **Aegis of Menhir** and **Eye of Reckoning** from Oathkeeper. Oathkeeper carries Physical and Inquisitor carries Lightning. The gap is resistance reduction: only **Shattering Smash** lowers Physical, and it needs a melee weapon and a shield; and nothing in either tree lowers Fire or Lightning resistance.",
    "Plan elemental reduction from gear or devotions such as **Rhowan's Crown** from the start. Then pick a weapon side: Inquisitor's weapon pool skills need a gun, **Eye of Reckoning** needs a melee weapon, and **Aegis of Menhir** and **Safeguard** need a shield. Four Exclusives compete: **Aura of Censure** for Fire with enemy debuffs, **Divine Mandate** for Fire and Physical, **Aura of Conviction** for Physical and Pierce."
   ],
   "routes": [
@@ -2327,11 +2327,11 @@
     "core": [
      "Bursting Round",
      "Smite",
-     "Shattering Smash",
      "Ranged Expertise",
+     "Judgment",
      "Divine Mandate"
     ],
-    "text": "A gun turns every default attack into a three-way proc: **Bursting Round** from Inquisitor plus **Smite** and **Shattering Smash** from Oathkeeper, which have no weapon lock. **Ranged Expertise** boosts Fire, **Divine Mandate** boosts both lanes, and **Shattering Smash** lowers Physical resistance."
+    "text": "A gun turns every default attack into a double proc: **Bursting Round** from Inquisitor plus **Smite** from Oathkeeper, which works with any weapon. Leave out **Shattering Smash**, which needs a melee weapon and a shield. **Ranged Expertise** boosts Fire, **Divine Mandate** boosts both lanes, and **Judgment** is the cooldown hit."
    }
   ],
   "watch": [
