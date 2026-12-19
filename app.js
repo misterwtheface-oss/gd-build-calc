@@ -1055,7 +1055,8 @@
     const a = Object.assign(document.createElement("a"), { href: url, download: HL.codes?.file || "tags_highlights.txt" });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`Put ${a.download} in Documents\\My Games\\Grim Dawn\\Settings\\text_en, then start the game`);
+    // the game reads settings\text_en under its install folder; Documents\My Games\...\Settings is ignored (user test 2026-12-18)
+    toast(`Put ${a.download} in the Grim Dawn install folder under settings\\text_en, then restart the game`);
   }
   // in-app colours for a tooltip line keyed by its record field (HL-4): CSS variables read by .hl
   function hlStyle(field) {
