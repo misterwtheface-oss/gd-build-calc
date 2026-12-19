@@ -85,7 +85,12 @@ else {
   for (const h of used) if (!(codes.pairs || {})[h]) fail(`route hue "${h}" has no colour pair in text_colors.json`);
 }
 
+// the Windows script that puts the list into the game's newest Text_EN.arc (loose text files are ignored since 1.3),
+// served with a content-hash ?v= (A-cache-bust)
+const SCRIPT = "apply_highlights.cmd";
+const scriptV = (await import("node:crypto")).createHash("md5").update(fs.readFileSync(SCRIPT)).digest("hex").slice(0, 8);
 const out = {
+  script: `${SCRIPT}?v=${scriptV}`,
   stats: HS.map((s) => ({ l: s.label, k: s.keys, t: s.tags, ...(s.nameOnly ? { n: 1 } : {}) })),
   codes, routes,
 };

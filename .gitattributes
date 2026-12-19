@@ -1,0 +1,2 @@
+# Windows batch file served as is: cmd needs CRLF (apply_highlights.cmd)
+*.cmd -text

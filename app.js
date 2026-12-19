@@ -1054,13 +1054,18 @@
     }
     return "﻿" + lines.join("\r\n") + "\r\n";
   }
+  const hlSave = (href, download) => {
+    const a = Object.assign(document.createElement("a"), { href, download });
+    document.body.appendChild(a); a.click(); a.remove();
+    return a;
+  };
   function hlDownload() {
     const url = URL.createObjectURL(new Blob([hlFileText()], { type: "text/plain;charset=utf-8" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: HL.codes?.file || "tags_highlights.txt" });
-    document.body.appendChild(a); a.click(); a.remove();
+    const a = hlSave(url, HL.codes?.file || "tags_highlights.txt");
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    // the game reads settings\text_en under its install folder; Documents\My Games\...\Settings is ignored (user test 2026-12-18)
-    toast(`Put ${a.download} in the Grim Dawn install folder under settings\\text_en, then restart the game`);
+    // Grim Dawn 1.3 reads no loose text files (log-verified 2026-12-18); apply_highlights.cmd puts the list into the
+    // newest expansion's Text_EN.arc, whose text is read first (the first copy of a tag wins)
+    toast(`Saved ${a.download}: run Apply highlights with Grim Dawn closed`);
   }
   // in-app colours for a tooltip line keyed by its record field (HL-4): CSS variables read by .hl
   function hlStyle(field) {
@@ -1086,9 +1091,10 @@
     renderDetail("Manage highlights", `<div class="sb-save">
         <input class="sb-input" list="hl-stats" data-role="hl-pick" placeholder="Find a stat" aria-label="Find a stat">
         <datalist id="hl-stats">${opts}</datalist><button data-action="hl-add">Add stat</button></div>
+      <div class="sb-save hl-get"><button data-action="hl-file"${n && hues.length ? "" : " disabled"}>Download file</button>
+        ${HL.script ? `<button class="ghost" data-action="hl-script">Download installer</button>` : ""}</div>
       ${rows || `<p class="muted">No highlighted stats.</p>`}`,
-      `${n ? `<button class="ghost" data-action="hl-clear">Clear list</button>` : ""}
-       <button data-action="hl-file"${n && hues.length ? "" : " disabled"}>Download file</button>`);
+      `${n ? `<button class="ghost" data-action="hl-clear">Clear list</button>` : ""}`);
     const s2 = document.querySelector("#detail-overlay-root .detail-main"); if (s2) s2.scrollTop = top;
   }
   function hlAdd(label) {
@@ -1109,6 +1115,7 @@
           else { el.dataset.armed = "1"; el.textContent = "Confirm clear"; }
           break;
         case "hl-file": hlDownload(); break;
+        case "hl-script": hlSave(HL.script, "apply_highlights.cmd"); toast("Run it with Grim Dawn closed: it applies the newest downloaded list"); break;
       }
     });
     root.addEventListener("change", (e) => {

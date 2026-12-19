@@ -845,3 +845,4 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .hl, .tip-stats .hl, .tip-mech .hl { color: var(--hl-t); }
 .hl b, .tip-stats .hl b, .tip-mech .hl b { color: var(--hl-n); }
 .tip-stats .hl-name b, .tip-mech .hl-name b { color: var(--gd-text); }
+.hl-get button { flex: 1 1 0; min-width: 0; }
