@@ -2420,6 +2420,23 @@ for _i in DATA["items"]:
     SLOT_TOP[_i["slot"]] = max(SLOT_TOP.get(_i["slot"], 0), _i["levelReq"] or 0)
     NAME_TOP[_i["name"]] = max(NAME_TOP.get(_i["name"], 0), _i["levelReq"] or 0)
 LEVEL_FLOOR = {k: min(94, v) for k, v in SLOT_TOP.items()}
+# UX-25: Fewmet Grips' characterLevelReqReduction lowers item level requirements by a rounded percent
+# (Item::AreRequirementsMet, Game.dll 0x1029ba10), so a level-100 character wears the level-101 Dung Divider and Fewmets of
+# the Questing Beast only with the Grips on. Guides try them only as a bundle (Grips + one or both, same rarity: the
+# Legendary ones make up Armorum Excrementis), each scored against the best loadout without it (user 2026-12-18).
+def _lvl_bundles():
+    red = {i["id"]: top((GEAR_RAW.get(i["id"]) and ITEMS.get(GEAR_RAW[i["id"]]) or {}).get("characterLevelReqReduction"))
+           for i in DATA["items"]}
+    out = []
+    for g in [i for i in DATA["items"] if red.get(i["id"])]:
+        ok = [i for i in DATA["items"] if i["rarity"] == g["rarity"] and (i["levelReq"] or 0) > CHAR_LEVEL
+              and int((i["levelReq"] or 0) * (1 - red[g["id"]] * 0.01) + 0.5) <= CHAR_LEVEL]
+        for n in range(1, len(ok) + 1):
+            for c in itertools.combinations(ok, n):
+                out.append({g["slot"]: g["id"], **{i["slot"]: i["id"] for i in c}})
+    return [b for b in out if len(set(b)) == len(b)]
+LVL_BUNDLES = _lvl_bundles()
+LVL_PINNED = {i for b in LVL_BUNDLES for i in b.values()}
 
 def modifies_skill(p, skill_recs):
     r = ITEMS.get(p) or {}
@@ -2837,8 +2854,9 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
     so the mastery bars (`free`) and the flat attributes of the items picked before it count; an item never pays for
     itself (it attaches only once met). Picking in order gives an equip order the game accepts."""
     free = free or {k: 0 for k in ATTR_FIELD}
-    def plan_once(val):
-        """One pass of the planner with item scorer val(path, record, slot type) -> (score, words)."""
+    def plan_once(val, bundles=()):
+        """One pass of the planner with item scorer val(path, record, slot type) -> (score, words). `bundles`: UX-25 pins
+        ({slot: item id}) tried against the loadout without them; the best key wins."""
         best = {}
         mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
         want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
@@ -2854,7 +2872,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
         for it in DATA["items"]:
             p = GEAR_RAW.get(it["id"])
             if not p: continue
-            if (it["levelReq"] or 0) > CHAR_LEVEL: continue     # a level-100 character cannot wear it (Fewmets: 101)
+            if (it["levelReq"] or 0) > CHAR_LEVEL and it["id"] not in LVL_PINNED: continue   # only through a UX-25 bundle
             if below_floor(it, skill_recs): low.add(it["id"])   # DAT-18: only when nothing at the floor fits (below)
             kind = ITEM_KIND.get(it["cls"])
             if it["slot"] in ("mainhand", "offhand") and not hands_ok(kind, GW): continue
@@ -2893,9 +2911,10 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
             r = ITEMS[p]
             return [(r.get(f"augmentSkillName{i}"), top(r.get(f"augmentSkillLevel{i}"))) for i in range(1, 6)
                     if r.get(f"augmentSkillName{i}") in skill_paths and top(r.get(f"augmentSkillLevel{i}"))]
-        def run(cap):
+        def run(cap, pin={}):
             """One loadout with every requirement held under `cap` ({attr: value}; None = the whole budget): per slot in
-            `order` the best-scoring item that fits, max-level ones first. Returns (pick, need, runner, score)."""
+            `order` the best-scoring item that fits, max-level ones first; a slot in `pin` takes only its pinned item, and
+            an item above the character's level only goes in through a pin. Returns (pick, need, runner, score)."""
             need, pick, used, runner, total = {k: 0 for k in AK}, {}, set(), {}, 0
             bonus = {k: 0 for k in ATTR_FIELD}           # flat attributes of the items picked so far
             got = defaultdict(int)
@@ -2920,6 +2939,8 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
                     if cand or two_hander: break
                     pool = best.get(s["type"], [])
                     pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
+                    pool = ([x for x in pool if x[1]["id"] == pin[s["id"]] and x[1]["slot"] == s["id"]] if s["id"] in pin
+                            else [x for x in pool if (x[1]["levelReq"] or 0) <= CHAR_LEVEL])
                     if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
                     for sc, it, why, p in pool:
                         if not low_ok and cand2 and sc <= cand2[0]: break         # sorted by score; a later one cannot beat the best two so far
@@ -2984,18 +3005,35 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
                 cap = {k: ATTR_BASE + free[k] + ATTR_STEP * n for k, n in zip(AK, (ps, pd, ATTR_POINTS - ps - pd))}
                 caps.append((bound(cap), cap))
         caps.sort(key=lambda c: c[0], reverse=True)
-        best_run, best_key = None, None
-        for b_, cap in caps[:60]:                        # the 60 most promising splits (a bound, not exact: items' own
-            if best_key is not None and b_ < best_key: break   # attributes and the skill-rank cap shift it a little)
-            res = run(cap)
-            two = ITEM_KIND.get(res[0]["mainhand"][0]["cls"]) in TWO_KEYS if "mainhand" in res[0] else False
-            short = [LEVEL_FLOOR.get(it["slot"], 94) - (it["levelReq"] or 0) for it, _ in res[0].values() if it["id"] in low]
-            key = (len(res[0]) + two, int("mainhand" in res[0] and res[0]["mainhand"][0]["id"] not in low),
-                   len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
-            if best_key is None or key > best_key: best_run, best_key = res, key
+        def solve(pin, floor=None):                      # floor: a key the result must beat (a bundle vs the plain loadout)
+            best_run, best_key = None, None
+            for b_, cap in caps[:60]:
+                if floor is not None and b_ < floor: break                        # the 60 most promising splits (a bound, not exact: items' own
+                if best_key is not None and b_ < best_key: break   # attributes and the skill-rank cap shift it a little)
+                res = run(cap, pin)
+                if any(res[0].get(k, ({"id": None},))[0]["id"] != v for k, v in pin.items()): continue   # the bundle must fit whole
+                two = ITEM_KIND.get(res[0]["mainhand"][0]["cls"]) in TWO_KEYS if "mainhand" in res[0] else False
+                short = [LEVEL_FLOOR.get(it["slot"], 94) - (it["levelReq"] or 0) for it, _ in res[0].values() if it["id"] in low]
+                key = (len(res[0]) + two, int("mainhand" in res[0] and res[0]["mainhand"][0]["id"] not in low),
+                       len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
+                if best_key is None or key > best_key: best_run, best_key = res, key
+            return best_run, best_key
+        best_run, best_key = solve({})
+        for pin in bundles:                              # UX-25: a bundle whose items the route's weapons all admit
+            if not all(any(x[1]["id"] == v and x[1]["slot"] == k for x in best.get(k if k in ("mainhand", "offhand") else
+                       next(sl["type"] for sl in slots if sl["id"] == k), ())) for k, v in pin.items()): continue
+            res, key = solve(pin, best_key)
+            if res and key > best_key:
+                names = _and([res[0][k][0]["name"] for k in pin if (res[0][k][0]["levelReq"] or 0) > CHAR_LEVEL])
+                for k in pin:
+                    it, why = res[0][k]
+                    w = ("lowers item level requirements, so a level-100 character wears " + names
+                         if (it["levelReq"] or 0) <= CHAR_LEVEL else "level 101, worn through Fewmet Grips")
+                    res[0][k] = (it, why + [w])
+                best_run, best_key = res, key
         return best_run, best
     if pets:                                           # pet routes: ranks and build-wide stats (the pets' damage is theirs)
-        (pick, need, runner, _), best = plan_once(lambda p, r, t: item_value(r, set(), skill_paths, ids))
+        (pick, need, runner, _), best = plan_once(lambda p, r, t: item_value(r, set(), skill_paths, ids), LVL_BUNDLES)
         final = None
     else:
         # DAT-29: two passes. Pass 1 scores against the skills and devotions with a reference weapon (the main hand that
@@ -3020,7 +3058,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
         bases = {None: S2}
         for sl in DATA["slots"]:
             if sl["type"] not in bases: bases[sl["type"]] = fx_add(glob, *[v for k, v in fxs.items() if k != sl["id"]])
-        (pick, need, runner, _), best = plan_once(scorer(bases, build_damage(attacks, S2)))
+        (pick, need, runner, _), best = plan_once(scorer(bases, build_damage(attacks, S2)), LVL_BUNDLES)
         final = fx_add(glob, *[fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items()])
         Df = build_damage(attacks, final)
     comp, aug = {}, {}

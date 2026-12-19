@@ -514,7 +514,11 @@
     for (const { tier } of setTiers(setCounts(sids))) add(tier.stats);
     return f;
   }
-  const reqsMetAt = (it, at) => (it.levelReq || 1) <= state.level
+  // UX-25: Item::AreRequirementsMet (0x1029ba10) lowers the level requirement by R percent of itself, rounded, where R
+  // is the character's characterLevelReqReduction (Fewmet Grips, 1): 101 -> 100. The character stays at level 100.
+  const effLevelReq = (it, R) => Math.floor((it.levelReq || 1) * (1 - (R || 0) * 0.01) + 0.5);
+  const levelRed = (flat) => Number(flat.characterLevelReqReduction || 0);
+  const reqsMetAt = (it, at, R) => effLevelReq(it, R) <= state.level
     && Object.entries(it.req || {}).every(([k, v]) => at[REQ_KEY[k]] >= v);
   const gearStateKey = () => JSON.stringify([state.build, state.comp, state.aug, state.masteries, state.bar, state.skills,
                                              state.devotion, state.attr, state.level]);
@@ -527,8 +531,8 @@
     const active = new Set();
     for (let grew = true; grew;) {
       grew = false;
-      const at = attrTotals(flatOf(tal, active));
-      for (const sid of worn) if (!active.has(sid) && reqsMetAt(byId.get(state.build[sid]), at)) { active.add(sid); grew = true; }
+      const f = flatOf(tal, active), at = attrTotals(f);
+      for (const sid of worn) if (!active.has(sid) && reqsMetAt(byId.get(state.build[sid]), at, levelRed(f))) { active.add(sid); grew = true; }
     }
     gsKey = k;
     gsCache = { tal, active, counts: setCounts(active) };
@@ -537,8 +541,8 @@
   // the attributes an item is checked against: everything that counts now, less whatever sits in `sid` (the slot it
   // would go in, or its own slot)
   function attrsWithout(sid) {
-    const g = gearState();
-    return attrTotals(flatOf(g.tal, [...g.active].filter((x) => x !== sid)));
+    const g = gearState(), f = flatOf(g.tal, [...g.active].filter((x) => x !== sid));
+    return { ...attrTotals(f), levelRed: levelRed(f) };
   }
   // gear: flat sums per field over the items that count, plus set bonuses; armour on an armour piece is kept per body
   // region (it only protects that region)
@@ -684,7 +688,7 @@
   const wornSlot = (it) => (DATA.slots || []).map((x) => x.id).find((sid) => state.build[sid] === it.id) || null;
   function itemReqs(it, sid = state.ovl ? state.ovl.slotId : wornSlot(it)) {   // [{ label, value, met }]: level, then attributes
     const out = [], at = attrsWithout(sid);
-    if (it.levelReq) out.push({ label: "Player Level", value: it.levelReq, met: it.levelReq <= state.level });
+    if (it.levelReq) { const lv = effLevelReq(it, at.levelRed); out.push({ label: "Player Level", value: lv, met: lv <= state.level }); }
     for (const [k, v] of Object.entries(it.req || {})) out.push({ label: attrName(REQ_KEY[k]), value: v, met: at[REQ_KEY[k]] >= v });
     return out;
   }
@@ -1217,6 +1221,7 @@
   // trait id)
   const pickerFilter = { rarity: "", level: "near", trait: "", wtype: "", aclass: "" };
   const nearLevel = () => Math.max(1, state.level - 6);
+  const pickLv = (it) => effLevelReq(it, attrsWithout(state.ovl && state.ovl.slotId).levelRed);   // UX-25: with the Grips' cut
   // sortable columns (user 2026-12-18): tap a heading to sort by it, again to reverse; level, highest first, by default
   const PICK_COLS = [{ k: "name", label: "Name" }, { k: "lv", label: "Level" }, { k: "str", label: "Phy" },
                      { k: "dex", label: "Cun" }, { k: "int", label: "Spi" }];
@@ -1266,8 +1271,8 @@
       const f = pickerFilter;
       const items = sortPicker(slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
         && (!f.rarity || it.rarity === f.rarity)
-        && (f.level !== "near" || ((it.levelReq || 1) <= state.level && (it.levelReq || 1) >= nearLevel()))
-        && (f.level !== "mine" || (it.levelReq || 1) <= state.level)
+        && (f.level !== "near" || (pickLv(it) <= state.level && pickLv(it) >= nearLevel()))
+        && (f.level !== "mine" || pickLv(it) <= state.level)
         && (f.level !== "usable" || itemUsable(it))
         && (!f.aclass || it.aclass === f.aclass)
         && (!f.trait || (it.traits || []).includes(f.trait))
@@ -2303,12 +2308,17 @@
     const nm = (c) => esc(ST.classes[c]?.name || c);
     const opt = (v, label, on) => `<option value="${v}"${on ? " selected" : ""}>${label}</option>`;
     return `<div class="dz-pick">
-      <select class="devo-jump" data-role="dz-a" aria-label="Mastery">${ids.map((c) => opt(c, nm(c), c === a)).join("")}</select>
-      <select class="devo-jump" data-role="dz-b" aria-label="Second mastery">${opt("", "Single", !b)}${ids.filter((c) => c !== a)
-        .map((c) => opt(c, `${nm(c)} · ${esc(guideKey(a, c)?.name || "")}`, c === b)).join("")}</select></div>`;
+      <select class="devo-jump" data-role="dz-a" aria-label="Mastery">${a ? "" : opt("", "Mastery", true)}${ids.map((c) => opt(c, nm(c), c === a)).join("")}</select>
+      <select class="devo-jump" data-role="dz-b" aria-label="Second mastery"${a ? "" : " disabled"}>${opt("", "Single", !b)}${a ? ids.filter((c) => c !== a)
+        .map((c) => opt(c, `${nm(c)} · ${esc(guideKey(a, c)?.name || "")}`, c === b)).join("") : ""}</select></div>`;
   }
+  // UX-20: a build with no mastery opens a blank guide (the sections, empty) until a mastery is chosen in the footer
+  const BLANK_GUIDE = ["Strategy", "Shared damage lanes", "Hotbar", "Always-on", "Enemy debuffs", "Conversions"];
+  const blankGuideHTML = () => BLANK_GUIDE.map((h) => `<h3>${h}</h3><p class="muted">—</p>`).join("");
   function openDossier(a, b) {
-    if (!a) [a, b] = state.masteries.length ? state.masteries : [Object.keys(DOSS.single || {}).sort()[0]];
+    if (!a && !state.masteries.length && a !== "") a = "";
+    if (a === "") { curGuide = null; renderDetail("Guide", blankGuideHTML(), guidePickHTML(null, null)); return; }
+    if (!a) [a, b] = state.masteries;
     const D = guideKey(a, b || null);
     if (!D) return;
     curGuide = D;
@@ -2334,7 +2344,7 @@
       case "open-slot": openOverlay(el.dataset.slot); break;
       case "skills": openSkillTree(); break;
       case "devotion": openDevotion(); break;
-      case "dossier": openDossier(); break;   // the build's class, or the first mastery; the footer switches
+      case "dossier": openDossier(); break;   // the build's class, or a blank guide (UX-20); the footer switches
       case "share": shareBuild(); break;
       case "builds": openBuilds(); break;
       case "preview-guide": {   // the previewed route's own guide; Back leads to its class guide

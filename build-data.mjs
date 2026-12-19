@@ -169,6 +169,7 @@ const STAT_META = [
   ["defensiveElementalResistance", "elemental", null],
   ...RESISTS.map((r) => [`defensive${r}MaxResist`, "maxres", null]),
   ["defensiveAllMaxResist", "maxres", null],
+  ["characterLevelReqReduction", "misc", null],   // UX-25: Fewmet Grips, a % off item level requirements
 ];
 const STAT_FIELDS = STAT_META.map(([f]) => f);
 const statMeta = STAT_META.map(([field, group, cap]) => ({ field, name: labelName(field), group, cap }));
