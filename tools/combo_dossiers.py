@@ -2380,6 +2380,12 @@ ELEM3 = ("Fire", "Cold", "Lightning")
 # tools/attack_anims.py); Character::GetAttackSpeed @ 0x10054ba0 then applies the +% attack speed. Spell casts use the
 # spell animation and +% cast speed (GetSpellCastSpeed @ 0x10054d30). Verified: Tarnished Howdah 0.95 x 1.25 x 30/21 =
 # 1.70, as the game shows.
+# D-016 (DAT-35 / DAT-36, ../_gd_extract/code/PROCEDURAL_MAP.md section 10): speed S = 1.25 x (1 + %speed) x (1 + B),
+# B = the weapons' base speeds summed (x dwWeaponSpeedFactor 0.5 for dual melee), the whole S capped at
+# playerAttackSpeedCapMax (Player::CapAttackSpeed @ 0x1032d3b0; cast speed has the twin cap); a dual-wield hand state
+# plays its own animation set (dHanded / dualRanged), each RightHandHit / LeftHandHit landing that hand's weapon only.
+# DAT-37: a skill plays its own animation (skillSpecialAnimationName -> the set's SpecialAnimRef), so a cooldown skill
+# takes that time away from the main attack.
 _AA = jload(os.path.join(EXT, "data", "model", "attack_anims.json"))
 _AS = _AA["sets"]["anm_malepc"]
 PLAYER_ASPD = _AA["playerBase"]["malepc01"]["characterAttackSpeed"]
@@ -2390,7 +2396,34 @@ ANIM_SET = {"WeaponMelee_Sword": "sHanded", "WeaponMelee_Axe": "sHanded", "Weapo
             "WeaponMelee_Dagger": "sHanded", "WeaponMelee_Scepter": "sHanded", "WeaponHunting_Ranged1h": "ranged1h",
             "WeaponHunting_Ranged2h": "ranged2h", "WeaponMelee_Sword2h": "sword2h", "WeaponMelee_Axe2h": "axe2h",
             "WeaponMelee_Mace2h": "mace2h", "WeaponHunting_Spear": "spear2h", "WeaponMelee_Spear2h": "spear2h"}
-CD_CAP = 0.5   # a cooldown skill is used at most this often per second (it costs main-attack time too)
+DUAL_SET = {"sHanded": "dHanded", "ranged1h": "dualRanged"}
+DW_SPEED = 0.5                                     # gameengine.dbr dwWeaponSpeedFactor (GetDualWieldSpeedFactor @ 0x1026b690)
+
+def _engine(f):
+    for line in open(os.path.join(EXT, "data", "raw", "base", "records", "game", "gameengine.dbr"), encoding="utf-8"):
+        k, _, v = line.partition(",")
+        if k == f: return float(v.split(",")[0].split(";")[0])
+SPEED_CAP = _engine("playerAttackSpeedCapMax") / 100      # 200% -> S <= 1.25 x 2
+CAST_CAP = _engine("playerSpellCastSpeedCapMax") / 100
+
+ANIM_NAME = {}
+def anim_name(p):
+    """The skill's own animation (skillSpecialAnimationName in its raw record or one it chains to, newest pack
+    first), or None."""
+    if not p: return None
+    if p not in ANIM_NAME:
+        ANIM_NAME[p] = None
+        for q in [p] + [x for x, _ in chain(p)[1:]]:
+            for pack in ("gdx3", "gdx2", "gdx1", "base"):
+                f = os.path.join(EXT, "data", "raw", pack, q)
+                if not os.path.exists(f): continue
+                for line in open(f, encoding="utf-8", errors="replace"):
+                    k, _, v = line.partition(",")
+                    if k == "skillSpecialAnimationName" and v.strip().rstrip(","):
+                        ANIM_NAME[p] = v.strip().rstrip(","); break
+                break
+            if ANIM_NAME[p]: break
+    return ANIM_NAME[p]
 
 def weapon_aps(r):
     """Attacks per second the game shows for a weapon record (no +% attack speed), or None for a non-weapon."""
@@ -2398,17 +2431,21 @@ def weapon_aps(r):
     if not st: return None
     return (1 + top(r.get("characterBaseAttackSpeed"))) * PLAYER_ASPD * _AS[st]["meanRate"]
 
+def as_off(fx):
+    """fx of an item worn in the off-hand: its weapon (if any) is the left hand's."""
+    return {**fx, "wpn": [{**w, "hand": "L"} for w in fx.get("wpn", [])]}
+
 def fx_of(recs, rank=None):
     """Damage effects of records (summed): flat {(type, 'hit'/'dot'): avg}, pct {(type, kind): %}, total %, conversions
     [(in, out, fraction)]. A DoT's flat is per second x its duration; flat Elemental splits a third to each element
     (DamageAttributeAbs_ElementalDamage @ 0x1014e110); a weapon's Pierce Ratio moves that share of its Physical to Pierce."""
     top_ = (lambda v: at_rank(v, rank)) if rank else top        # an item's granted skill: at the level it grants
     flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
-    aspd = cspd = 0.0; wrate = []
+    aspd = cspd = 0.0; wpn = []
     for r in recs:
         aspd += top_(r.get("characterAttackSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
         cspd += top_(r.get("characterSpellCastSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
-        if weapon_aps(r): wrate.append(weapon_aps(r))
+        flat0 = dict(flat)
         mm = defaultdict(dict)
         for f, v in r.items():
             m = RE_FX.match(f)
@@ -2433,23 +2470,26 @@ def fx_of(recs, rank=None):
         if pr and flat.get(("Physical", "hit")):
             mv = flat[("Physical", "hit")] * min(pr, 100) / 100
             flat[("Physical", "hit")] -= mv; flat[("Pierce", "hit")] += mv
+        if weapon_aps(r):                     # a weapon: its set, base speed and own damage (for per-hand hits)
+            wpn.append({"set": ANIM_SET[r.get("Class")], "b": top_(r.get("characterBaseAttackSpeed")), "hand": None,
+                        "flat": {k: v - flat0.get(k, 0) for k, v in flat.items() if v - flat0.get(k, 0)}})
         for k in range(3):
             sfx = "" if k == 0 else str(k + 1)
             a, b, pc = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx), top_(r.get("conversionPercentage" + sfx))
             if a and b and pc: conv.append((a, b, pc / 100))
-    return dict(flat=dict(flat), pct=dict(pct), tot=tot, conv=conv, aspd=aspd, cspd=cspd, wrate=wrate)
+    return dict(flat=dict(flat), pct=dict(pct), tot=tot, conv=conv, aspd=aspd, cspd=cspd, wpn=wpn)
 
-FX_EMPTY = dict(flat={}, pct={}, tot=0.0, conv=[], aspd=0.0, cspd=0.0, wrate=[])
+FX_EMPTY = dict(flat={}, pct={}, tot=0.0, conv=[], aspd=0.0, cspd=0.0, wpn=[])
 
 def fx_add(*xs):
     flat, pct, conv, tot = defaultdict(float), defaultdict(float), [], 0.0
-    aspd = cspd = 0.0; wrate = []
+    aspd = cspd = 0.0; wpn = []
     for x in xs:
         for k, v in x["flat"].items(): flat[k] += v
         for k, v in x["pct"].items(): pct[k] += v
         conv += x["conv"]; tot += x["tot"]
-        aspd += x.get("aspd", 0); cspd += x.get("cspd", 0); wrate += x.get("wrate", [])
-    return dict(flat=flat, pct=pct, tot=tot, conv=conv, aspd=aspd, cspd=cspd, wrate=wrate)
+        aspd += x.get("aspd", 0); cspd += x.get("cspd", 0); wpn += x.get("wpn", [])
+    return dict(flat=flat, pct=pct, tot=tot, conv=conv, aspd=aspd, cspd=cspd, wpn=wpn)
 
 def convert(amt, conv):
     """ConversionAttributeAccumulator::Apply: per input type the pairs sum, scaled down past 100%; each component moves
@@ -2512,28 +2552,81 @@ def build_profile(skill_paths, stars=(), main=None):
     star = fx_of([{x["field"]: x["value"]} for x in stars]) if stars else FX_EMPTY
     return attacks, fx_add(*glob, star), wps_on
 
+def hand_state(g):
+    """(animation set, right weapon, left weapon or None, base speed B) of the gear in g (D-016)."""
+    ws = g.get("wpn") or []
+    if not ws: return "unarmed", None, None, 0.0
+    right = next((w for w in ws if w["hand"] != "L"), ws[0])
+    left = next((w for w in ws if w is not right), None)
+    if left and right["set"] in DUAL_SET and left["set"] == right["set"]:
+        b = right["b"] + left["b"]
+        return DUAL_SET[right["set"]], right, left, b * DW_SPEED if right["set"] == "sHanded" else b
+    return right["set"], right, None, right["b"]
+
 def build_damage(attacks, g):
-    """Damage per second of the build's attacks under global fx g (skills + devotions + gear): each attack's damage per
-    use x its uses per second (the main attack at the weapon's attacks per second with +% attack speed, or casts per
-    second with +% cast speed; weapon pool skills at their chance per default attack; cooldown skills once per
-    cooldown, at most CD_CAP)."""
-    wr = g.get("wrate") or [PLAYER_ASPD * UNARMED_RATE]
-    atk = sum(wr) / len(wr) * (1 + g.get("aspd", 0) / 100)
-    cast = PLAYER_CSPD * SPELL_RATE * (1 + g.get("cspd", 0) / 100)
-    main_rate = next((cast if u[1] else atk for u, *_ in attacks if u[0] == "main"), atk)
+    """Damage per second of the build's attacks under global fx g (skills + devotions + gear), D-016 / DAT-37.
+    Speed S = 1.25 x (1 + %attack speed) x (1 + B), capped (cast speed likewise); each attack lasts its own animation
+    (the skill's special animation in the hand state's set, else the set's attack or spell animation) at that speed.
+    Cooldown skills fire once per cooldown and take their animation time from the main attack, which fills the rest.
+    Weapon pool skills share one roll per default attack, c_i / max(100, sum c); the default attack keeps the remainder.
+    Dual wield: each RightHandHit / LeftHandHit carries that hand's weapon only, gear and skill flat damage ride every
+    hit (counted per use against the one-weapon animation's hits, so a plain swing is 0.75 + 0.75)."""
+    st, right, left, B = hand_state(g)
+    A = _AS[st]
+    S_atk = PLAYER_ASPD * max(0.2, min(SPEED_CAP, (1 + g.get("aspd", 0) / 100) * (1 + B)))
+    S_cast = PLAYER_CSPD * max(0.2, min(CAST_CAP, 1 + g.get("cspd", 0) / 100))
+    single = _AS[right["set"]] if right else A
+
+    def anim(p, spell):
+        """(seconds per use, hits factor k, right-hand share r) of attack p."""
+        sp = A["special"].get(anim_name(p) or "")
+        rate = sp["rate"] if sp else (A["spellRate"] if spell else A["meanRate"])
+        d = 1 / ((S_cast if spell else S_atk) * rate)
+        if not left or spell: return d, 1.0, 1.0
+        h = sp["hits"] if sp else A["hits"]
+        n = h["R"] + h["L"] + h["O"]
+        if not n: return d, 1.0, 1.0
+        s1 = single["special"].get(anim_name(p) or "")
+        h1 = s1["hits"] if s1 else single["hits"]
+        n1 = max(1, h1["R"] + h1["L"] + h1["O"])
+        return d, n / n1, (h["R"] + h["O"] / 2) / n
+
+    main = next((a for a in attacks if a[0][0] == "main"), None)
+    d_main, k_main, r_main = anim(main[3], main[0][1]) if main else anim(None, False)
+    busy, uses = 0.0, {}
+    for i, (u, wdp, f, p) in enumerate(attacks):
+        if u[0] == "cd":
+            d, k, r = anim(p, not wdp)
+            uses[i] = (1 / u[1], k, r); busy += d / u[1]
+    if busy > 1:                                   # more cooldown time than a second holds: each fires as often as fits
+        uses = {i: (n / busy, k, r) for i, (n, k, r) in uses.items()}
+    main_uses = max(0.0, 1 - busy) / d_main
+    csum = sum(u[1] for u, *_ in attacks if u[0] == "wps")
+    wsc = 1 / max(1.0, csum)
+    Wflat = defaultdict(float)
+    for w in (right, left):
+        for k, v in (w or {}).get("flat", {}).items(): Wflat[k] += v
     total = 0.0
-    for u, wdp, f, _ in attacks:
-        w = (main_rate if u[0] == "main" else atk * u[1] if u[0] == "wps" else min(CD_CAP, 1 / u[1]) if u[0] == "cd"
-             else main_rate * u[1])
-        pre = defaultdict(float, f["flat"])
-        for k, v in g["flat"].items(): pre[k] += v * wdp
+    for i, (u, wdp, f, p) in enumerate(attacks):
+        if u[0] == "main": n, k, r = main_uses * (1 - min(1.0, csum)), k_main, r_main
+        elif u[0] == "wps": n, k, r = main_uses * u[1] * wsc, k_main, r_main
+        elif u[0] == "cd": n, k, r = uses[i]
+        else: n, k, r = main_uses * u[1], 1.0, 1.0
+        pre = defaultdict(float)
+        for key, v in f["flat"].items(): pre[key] += v * k
+        if left and wdp:                           # dual: each hit its own hand's weapon
+            for key, v in g["flat"].items(): pre[key] += (v - Wflat.get(key, 0)) * wdp * k
+            for key, v in right["flat"].items(): pre[key] += v * wdp * k * r
+            for key, v in left["flat"].items(): pre[key] += v * wdp * k * (1 - r)
+        else:
+            for key, v in g["flat"].items(): pre[key] += v * wdp
         post = convert(convert(pre, f["conv"]), g["conv"])
         tot = (1 + (g["tot"] + f["tot"]) / 100)
-        total += w * tot * sum(v * (1 + (g["pct"].get(k, 0) + f["pct"].get(k, 0)) / 100) for k, v in post.items())
+        total += n * tot * sum(v * (1 + (g["pct"].get(key, 0) + f["pct"].get(key, 0)) / 100) for key, v in post.items())
     return total
 
 def wps_weight(recs, rank=None):
-    """A weapon pool skill fires on a default attack with its skillChanceWeight in % (Skill_WPAttack_*)."""
+    """A weapon pool skill's skillChanceWeight in % (Skill_WPAttack_*); build_damage shares one roll among them all."""
     v = max([(at_rank(x.get("skillChanceWeight"), rank) if rank else top(x.get("skillChanceWeight"))) for x in recs] + [0])
     return min(1.0, v / 100)
 
@@ -2578,6 +2671,11 @@ FX_CACHE = {}
 def fx_item(p, raw=None):
     if p not in FX_CACHE: FX_CACHE[p] = fx_of([raw if raw is not None else ITEMS.get(p) or {}])
     return FX_CACHE[p]
+
+def fx_hand(p, raw, slot):
+    """fx_item for an item in a slot: a weapon in the off-hand is the left hand's (D-016)."""
+    fx = fx_item(p, raw)
+    return as_off(fx) if slot == "offhand" else fx
 
 def fx_words(p, r):
     """Words for what the damage model sees that craft_value does not name: weapon base damage and conversions."""
@@ -2764,7 +2862,7 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
             def val(p, r, t):
                 sc, why = item_value(r, goal, skill_paths, ids, model=True)
                 k = t if t in bases else None
-                gain = 100 * (build_damage(item_attacks(attacks, r, wps_on), fx_add(bases[k], fx_item(p, r))) - Db[k]) / norm if norm > 0 else 0
+                gain = 100 * (build_damage(item_attacks(attacks, r, wps_on), fx_add(bases[k], fx_hand(p, r, t))) - Db[k]) / norm if norm > 0 else 0
                 return sc + gain, why + fx_words(p, r)
             return val
         D0 = build_damage(attacks, glob)
@@ -2773,13 +2871,13 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
         ref = max(mh, key=lambda q: build_damage(attacks, fx_add(glob, fx_item(q))), default=None)
         S1 = fx_add(glob, fx_item(ref)) if ref else glob
         (pick, need, runner, _), best = plan_once(scorer({None: S1, "mainhand": glob}, build_damage(attacks, S1) or D0))
-        fxs = {sid: fx_item(GEAR_RAW[it["id"]]) for sid, (it, _) in pick.items()}
+        fxs = {sid: fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items()}
         S2 = fx_add(glob, *fxs.values())
         bases = {None: S2}
         for sl in DATA["slots"]:
             if sl["type"] not in bases: bases[sl["type"]] = fx_add(glob, *[v for k, v in fxs.items() if k != sl["id"]])
         (pick, need, runner, _), best = plan_once(scorer(bases, build_damage(attacks, S2)))
-        final = fx_add(glob, *[fx_item(GEAR_RAW[it["id"]]) for it, _ in pick.values()])
+        final = fx_add(glob, *[fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items()])
         Df = build_damage(attacks, final)
     comp, aug = {}, {}
     for sid, (it, _) in pick.items():

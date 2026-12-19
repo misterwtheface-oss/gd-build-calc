@@ -55,6 +55,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   no copy reaches it and it modifies a build skill, or as a fallback when nothing at the floor fits the attribute points.
 - **Gear floor check (DAT-23):** `python tools/check_gear_floor.py [--list] [--max N] [--only <combo>]` counts guide loadout
   items below max level (94, relics 90): kept on purpose (no higher copy, changes a route skill) vs fallbacks, by slot.
+- **Hand census (DAT-32 / DAT-35):** `python tools/check_hand_census.py [--ref <git rev>] [--list]` counts the guide
+  loadouts' hand setups (two-hander, + shield, + caster off-hand, dual melee, dual pistols) and, with `--ref`, lists every
+  route whose setup or weapons changed against dossiers.js at that revision.
+- **Slot scorer:** `python tools/score_slot.py <combo> <route #> <slot> "<item|item>"` plans one combo live and prints
+  each candidate's damage gain on that route's finished loadout (with and without its speed) and its non-damage score.
 - **Route point check (DAT-26):** `python tools/check_route_points.py` sums every route's point split (bars + skill ranks,
   as Preview build spends them) against the level-100 Ultimate budget (248); lists any route off it, exit 1.
 - **Gear pick comparison (DAT-29 / DAT-31):** `python tools/compare_gear_picks.py <old dossiers.js> [<new>]` lists every route whose main hand / off-hand changed, with rarity, one- vs two-hander counts and mean attacks per second (old copy: `git show HEAD~1:dossiers.js > old.js`).
