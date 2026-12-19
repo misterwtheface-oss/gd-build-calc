@@ -666,6 +666,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         icon, x: n.x, y: n.y, circular: !!n.circular, masteryBar: !!n.masteryBar,
         tier: N(sRec.skillTier) || 1,
         kind,
+        cls: n.masteryBar ? undefined : rec.Class || undefined,   // the record class a celestial power binds by (UX-26)
         exclusive: N(sRec.exclusiveSkill) === 1 || undefined,
         maxLevel: N(sRec.skillMaxLevel) || (n.masteryBar ? barMax : 1),
         ultimateLevel: N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1,
@@ -715,11 +716,33 @@ const AFFINITIES = Object.entries(readJSON(path.join("data", "affinities.json"))
   copied.add(icon);
   return { name, color: a.color, icon };
 });
+// UX-26 (D-022): a celestial power is the star's skill, or the buff it wraps (buffSkillName), when it carries a
+// templateAutoCast controller (63 stars). It binds to a skill whose record class is exactly one of its skillTemplates'
+// classes (Game.dll Skill::IsSkillA @ 0x103caef0 compares RTTI classes) and not on skillBlackList (IsSkillBlackListed
+// @ 0x103caf30); it levels with devotion experience up to skillExperienceLevels' length. Its card ships in `grants`.
+const powerGrants = {};
+function powerOf(starSkill) {
+  const top = starSkill && skillsRaw[starSkill];
+  if (!top) return null;
+  const p = top.templateAutoCast ? starSkill : top.buffSkillName && skillsRaw[top.buffSkillName]?.templateAutoCast ? top.buffSkillName : null;
+  if (!p) return null;
+  const r = skillsRaw[p], ctl = controllerOf(r.templateAutoCast);
+  const binds = [...new Set((r.skillTemplates || []).map((t) => {
+    const c = rawRecord(t)?.Class;
+    if (!c) errors.push(`celestial power ${p}: skill template missing from the raw extract: ${t}`);
+    return c;
+  }).filter(Boolean))].sort();
+  const lv = (r.skillExperienceLevels || []).length || Number(r.skillUltimateLevel || r.skillMaxLevel) || 1;
+  const s = effectiveSkillRec(p);
+  powerGrants[shortSkill(p)] = { name: r.name || top.name || null, desc: r.desc || top.desc || null, kind: grantKind(r.Class, s.Class),
+    lines: tooltipLines(s, { ranks: lv, skillClass: s.Class }) };
+  return { path: shortSkill(p), lv, ...(ctl || {}), cd: N(r.skillCooldownTime) || 0, binds,
+    ...(r.skillBlackList ? { black: [].concat(r.skillBlackList).map(shortSkill) } : {}) };
+}
 function starGrants(grants) {
   const stats = [];
-  let power = false;
   for (const [field, val] of Object.entries(grants || {})) {
-    if (/SkillName$/i.test(field)) { power = true; continue; }   // buffSkillName/petSkillName = celestial power/proc
+    if (/SkillName$/i.test(field)) continue;                     // buffSkillName/petSkillName: the power's wrapper
     if (field === "skillMaxLevel") continue;                     // "+1 rank to a celestial power" (structural, not a display stat)
     const lbl = labelOf(field);
     if (!lbl) continue;
@@ -727,18 +750,21 @@ function starGrants(grants) {
     if (Array.isArray(v) ? v.every((x) => x === 0) : v === 0) continue;
     stats.push({ field, name: lbl.name, conv: lbl.valueConvention || "flat", value: v });
   }
-  return { stats, power };
+  return { stats };
 }
-let dvStars = 0, dvPixels = 0;
+let dvStars = 0, dvPixels = 0, powers = 0;
 const constellations = Object.entries(devoRaw).map(([recPath, c]) => {
   const id = (recPath.match(/constellation(\d+)\.dbr$/) || [, recPath])[1];
   const stars = (c.stars || []).map((s, i) => {
     dvStars++;
     const px = starPos[(s.button || "").toLowerCase()];
     if (px) dvPixels++;
-    const g = starGrants(s.grants);
+    const power = powerOf(s.skill);                  // a power's stats are its proc's, never the character's (UX-26)
+    const g = power ? { stats: [] } : starGrants(s.grants);
+    if (power) powers++;
     return { i: i + 1, px: px ? px[0] : null, py: px ? px[1] : null,
-             name: s.name || c.name, desc: s.desc || "", stats: g.stats, lines: tooltipLines(s.grants || {}), power: g.power };
+             name: s.name || c.name, desc: s.desc || "", stats: g.stats, lines: power ? [] : tooltipLines(s.grants || {}),
+             ...(power ? { power } : {}) };
   });
   const placed = stars.filter((s) => s.px != null);
   const cx = placed.length ? Math.round(placed.reduce((a, s) => a + s.px, 0) / placed.length) : 0;
@@ -804,7 +830,8 @@ console.log(`✓ ${items.length} items, ${masteries.length} masteries, ${traits.
 const byRarity = items.reduce((a, i) => ((a[i.rarity] = (a[i.rarity] || 0) + 1), a), {});
 console.log(`  rarity: ${Object.entries(byRarity).map(([k, v]) => `${k}=${v}`).join(", ")}`);
 console.log(`  paperdoll: ${paperdoll.slots.length} slots · skilltree: ${Object.keys(skilltree.classes).length} classes, ${stIcons}/${stNodes} nodes iconed, ${stModRes}/${stMods} modifier prereqs resolved, ${stDeps} game prerequisites (skillDependancy)`);
-console.log(`  devotion: ${constellations.length} constellations, ${dvPixels}/${dvStars} stars placed · budgets: L${progression.maxPlayerLevel}, ${progression.maxDevotionPoints} devo, mastery bar ${progression.masteryBarMax}`);
+if (powers < 60) errors.push(`celestial powers: ${powers} found, 63 expected (templateAutoCast on the star skill or its buff)`);
+console.log(`  devotion: ${constellations.length} constellations, ${dvPixels}/${dvStars} stars placed, ${powers} celestial powers · budgets: L${progression.maxPlayerLevel}, ${progression.maxDevotionPoints} devo, mastery bar ${progression.masteryBarMax}`);
 if (errors.length) { console.log(`✗ ${errors.length} error(s):`); errors.slice(0, 40).forEach((e) => console.log(`    ${e}`)); if (errors.length > 40) console.log(`    …and ${errors.length - 40} more`); }
 if (warnings.length) { console.log(`⚠ ${warnings.length} warning(s):`); warnings.forEach((w) => console.log(`    ${w}`)); }
 console.log("─".repeat(52));
@@ -832,6 +859,7 @@ for (const [p, lv] of [...grantLevels].sort((a, b) => a[0].localeCompare(b[0])))
   grants[shortSkill(p)] = { name: raw.name || s.name || null, desc: s.desc || raw.desc || null, kind: grantKind(raw.Class, s.Class),
     lines: tooltipLines(s, { ranks: lv, skillClass: s.Class }) };
 }
+Object.assign(grants, powerGrants);                    // UX-26: celestial power cards, keyed like item grants
 { // a +N line must land on a tree node by record (the app and the guides match by path)
   const nodes = new Set(Object.values(skilltree.classes).flatMap((c) => c.nodes.map((n) => n.skill)));
   const miss = new Set([...items, ...components, ...augments, ...refItems].flatMap((i) => i.skills || [])

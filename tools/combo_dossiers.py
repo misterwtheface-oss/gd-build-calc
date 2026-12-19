@@ -2070,19 +2070,29 @@ def route_guide(D, M, ids, r, R, gear):
     # UX-17 / DAT-18: requirements meet the live attribute, so the bars Preview build buys, the devotion path's flat and %
     # attributes and the build's always-on skills' ones (at the rank taken; points in a node give none themselves) count
     # too (the app's character sheet does the same)
-    free = bar_attrs({x["t"]: x["bar"] for x in split})
-    pct = {k: 0 for k in ATTR_FIELD}
-    stars = [x for d in devo for c_ in CONS if c_["id"] == d["id"] for st in c_["stars"] for x in st["stats"]]
     sk_recs = [(r_, taken.get(s_["path"], 0)) for c_ in ids for s_ in M[c_].values()
                if s_["path"] in paths and s_["global"] for _, r_ in chain(s_["path"])]
-    for k, f in ATTR_FIELD.items():
-        free[k] += sum(x["value"] for x in stars if x["field"] == f) + sum(at_rank(r_.get(f), n) for r_, n in sk_recs)
-        pct[k] = (sum(x["value"] for x in stars if x["field"] == f + "Modifier")
-                  + sum(at_rank(r_.get(f + "Modifier"), n) for r_, n in sk_recs))
-        free[k] += int(pct[k] / 100 * (ATTR_BASE + free[k]))
+    def attrs_for(devo):
+        """(free attributes, devotion star stats) for a devotion path."""
+        free = bar_attrs({x["t"]: x["bar"] for x in split})
+        stars = [x for d in devo for c_ in CONS if c_["id"] == d["id"] for st in c_["stars"] for x in st["stats"]]
+        for k, f in ATTR_FIELD.items():
+            free[k] += sum(x["value"] for x in stars if x["field"] == f) + sum(at_rank(r_.get(f), n) for r_, n in sk_recs)
+            pct = (sum(x["value"] for x in stars if x["field"] == f + "Modifier")
+                   + sum(at_rank(r_.get(f + "Modifier"), n) for r_, n in sk_recs))
+            free[k] += int(pct / 100 * (ATTR_BASE + free[k]))
+        return free, stars
     # DAT-29: the main attack the gear is scored for: a default-attack replacer, else the pressed attack
     main_p = next((x for x in sorted(paths) if x in NODE and (skill_of(x) or {}).get("role") == "default attack"
                    and (skill_of(x) or {}).get("parent") not in paths), None) or by_nm.get(main_atk)
+    # DAT-24 (D-022): the tag path above is pass 1, so gear can be picked; pass 2 re-chooses the devotions on the damage
+    # model against that gear (powers bound to build skills, resistance gaps); the final gear is planned with the pass-2
+    # path, and crafts close the resistance it leaves
+    free, stars = attrs_for(devo)
+    g1, c1, a1, _, _ = PLAN_GEAR_RAW(goal, GW, ids, paths, pet_route, dual, free, stars, main_p, crafts=False)
+    devo = plan_devotions_model(devo_ctx(paths, main_p, pet_route, goal_l, sup, g1, c1, a1), devo)
+    R["devo"] = [d["id"] for d in devo]
+    free, stars = attrs_for(devo)
     gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free, stars, main_p)
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
@@ -2096,8 +2106,14 @@ def route_guide(D, M, ids, r, R, gear):
     S_ = {x["k"]: x for x in secs}
     used_d = sum(d["stars"] for d in devo)
     S_["devotions"]["take"] = [it(d["n"], f"{pts(d['stars'])}: {d['why']}") for d in devo]
-    S_["devotions"]["say"] += (f" Preview build takes the path listed under In the build: {pts(used_d)} of {DEVO_MAX}, each "
-                               "constellation opened by the affinity of the ones before it.")
+    # DAT-24 (D-022): the lead says what the planned path does, not the tag list's first entry
+    big = sorted([d for d in devo if d.get("dmg", 0) >= 1], key=lambda d: -d["dmg"])[:3]
+    pw_ = [(DATA["grants"].get(b_["power"], {}).get("name"), NODE[b_["skill"]]["name"]) for d in devo for b_ in d.get("binds", ()) if b_["skill"]]
+    say = [f"Preview build takes the path under In the build: {pts(used_d)} of {DEVO_MAX}, each constellation opened by "
+           "the affinity of the ones before it, chosen by what it adds to this build with its gear."]
+    if big: say.append("The biggest gains: " + _and([f"**{d['n']}** (+{d['dmg']:.1f}% damage)" for d in big]) + ".")
+    if pw_: say.append("Bind the celestial powers as listed: " + _and([f"**{a_}** to **{b_}**" for a_, b_ in pw_ if a_]) + "; a skill carries one power.")
+    S_["devotions"]["say"] = " ".join(say)
     word = {"str": "Physique", "dex": "Cunning", "int": "Spirit"}
     def gear_why(sid, it_, why):
         """DAT-20: why this item in this slot, against the next best one, and what its component and augment add."""
@@ -2714,6 +2730,7 @@ def build_damage(attacks, g):
         elif u[0] == "wps": n, k, r = main_uses * u[1] * wsc, k_main, r_main
         elif u[0] == "cd": n, k, r = uses[i]
         elif u[0] == "onatk": n, k, r = min(atk_uses * u[1], 1 / u[2] if u[2] else float("inf")), 1.0, 1.0
+        elif u[0] == "rate": n, k, r = u[1], 1.0, 1.0          # DAT-24: uses per second, fixed (a power on a cooldown skill)
         else: n, k, r = main_uses * u[1], 1.0, 1.0
         pre = defaultdict(float)
         for key, v in f["flat"].items(): pre[key] += v * k
@@ -2779,14 +2796,16 @@ def fx_scale(fx, k):
 def granted_buffs(r):
     """DAT-38: an item's self buff cast on attack (Mindwarp: 3 s, no cooldown, 100% on attack) is part of the build's
     global fx at its uptime: duration / the longer of its cooldown and the mean wait for a trigger at A_NOM attacks."""
-    out = []
-    for recs, lv, ctl in item_grants(r):
-        if not ctl or ctl[0] != "AttackEnemy" or not ctl[1] or not is_self_buff(recs): continue
-        cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
-        dur = max([at_rank(x.get("skillActiveDuration"), lv) for x in recs] + [0])
-        up = min(1.0, dur / max(cd, 1 / (A_NOM * ctl[1] / 100))) if dur else 0
-        if up: out.append(fx_scale(fx_of(recs, lv), up))
+    out = [f for recs, lv, ctl in item_grants(r) for f in [grant_buff(recs, lv, ctl)] if f]
     return fx_add(*out) if out else FX_EMPTY
+
+def grant_buff(recs, lv, ctl):
+    """One granted skill (item or celestial power) as global fx when it is a self buff cast on attack, else None."""
+    if not ctl or ctl[0] != "AttackEnemy" or not ctl[1] or not is_self_buff(recs): return None
+    cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
+    dur = max([at_rank(x.get("skillActiveDuration"), lv) for x in recs] + [0])
+    up = min(1.0, dur / max(cd, 1 / (A_NOM * ctl[1] / 100))) if dur else 0
+    return fx_scale(fx_of(recs, lv), up) if up else None
 
 def granted_attacks(r, wps_on=True):
     """DAT-29 / DAT-38: the damaging skills an item grants, as extra build attacks at the level it grants them: on
@@ -2794,22 +2813,27 @@ def granted_attacks(r, wps_on=True):
     cooldown (AttackEnemy: "onatk"); 0.1 of the main attack's uses for another trigger (hit, block, kill, crit); once per
     cooldown (a button) or 0.1 of the main attack's uses with no controller. A trigger never takes main-attack time.
     Self buffs cast on attack are global fx instead (granted_buffs)."""
-    out = []
-    for recs, lv, ctl in item_grants(r):
-        if ctl and ctl[0] == "AttackEnemy" and is_self_buff(recs): continue
-        f = fx_of(recs, lv)
-        wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
-        cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
-        if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
-            w = ("wps", wps_weight(recs, lv)) if wps_on else None
-        elif ctl and ctl[0] == "AttackEnemy":
-            w = ("onatk", ctl[1] / 100, cd)
-        elif ctl:
-            w = ("proc", 0.1)
-        else:
-            w = ("cd", cd) if cd else ("proc", 0.1)
-        if w and w[1] and (f["flat"] or wdp): out.append((w, wdp, f, None))
-    return out
+    return [a for recs, lv, ctl in item_grants(r) for a in [grant_attack(recs, lv, ctl, wps_on)] if a]
+
+def grant_attack(recs, lv, ctl, wps_on=True, on_main=True, host_cd=0):
+    """One granted skill (item or celestial power) as a build attack, or None. on_main=False: a celestial power bound to
+    a skill other than the main attack rolls only on that skill's uses: once per its cooldown host_cd (capped by the
+    power's own), else taken as another trigger's 0.1."""
+    if ctl and ctl[0] == "AttackEnemy" and is_self_buff(recs): return None
+    f = fx_of(recs, lv)
+    wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
+    cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
+    if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
+        w = ("wps", wps_weight(recs, lv)) if wps_on else None
+    elif ctl and ctl[0] == "AttackEnemy" and on_main:
+        w = ("onatk", ctl[1] / 100, cd)
+    elif ctl and ctl[0] == "AttackEnemy" and host_cd > 0:
+        w = ("rate", ctl[1] / 100 / max(host_cd, cd))
+    elif ctl:
+        w = ("proc", 0.1)
+    else:
+        w = ("cd", cd) if cd else ("proc", 0.1)
+    return (w, wdp, f, None) if w and w[1] and (f["flat"] or wdp) else None
 
 def item_attacks(attacks, r, wps_on=True):
     """DAT-29: an item that modifies one of the build's attacks (modifierSkillName / modifiedSkillName) adds its
@@ -2848,7 +2872,7 @@ def fx_words(p, r):
         out.append(f"{f * 100:g}% {CONV_NAME.get(a, a)} converted to {CONV_NAME.get(b, b)}")
     return out
 
-def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), main=None):
+def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), main=None, crafts=True):
     """{slot: (item, why)}, components / augments per slot, and the attribute points the set's requirements take.
     UX-17: a requirement is checked against the live attribute (EquipmentCtrl::AreRequirementsMet, Game.dll 0x10215c10),
     so the mastery bars (`free`) and the flat attributes of the items picked before it count; an item never pays for
@@ -3079,13 +3103,15 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
             if cands:
                 sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
                 out[sid] = (x, why)
-    fill_crafts(pick, comp, aug, skill_paths, stars)
+    if crafts: fill_crafts(pick, comp, aug, skill_paths, stars)
     return pick, comp, aug, {k: attr_points(v - free[k]) for k, v in need.items() if attr_points(v - free[k])}, runner
+
+PLAN_GEAR_RAW = plan_gear                          # pass-1 gear (DAT-24): spies on cd.plan_gear see the final pick only
 
 # CRAFT-3: a craft slot no damage pick fills closes the build's resistance gaps (user 2026-12-18). Target: the 80% cap
 # after the Ultimate penalty (DATA difficulty: -50% Fire / Cold / Lightning / Acid / Pierce, -25% Aether / Chaos /
 # Vitality / Bleeding); Physical has no penalty and no 80% target. Sources counted: the gear, the crafts already picked,
-# the build's passive / toggle / buff skills at top rank and the devotion stars (set bonuses are not counted).
+# the build's passive / toggle / buff skills at top rank, the devotion stars and set bonuses (DAT-24).
 RESIST_CAP = 80
 RESIST_PEN = {k[len("defensive"):]: v for k, v in (DATA.get("difficulty") or {}).get("Ultimate", {}).items()}
 RESIST_WORD = {"Poison": "Acid", "Life": "Vitality"}
@@ -3120,6 +3146,7 @@ def fill_crafts(pick, comp, aug, skill_paths, stars):
     recs = [ITEMS.get(GEAR_RAW.get(it["id"])) or {} for it, _ in pick.values()]
     recs += [(COMPONENTS if out is comp else AUGMENTS).get(CRAFT_RAW.get(x["id"])) or {}
              for out in (comp, aug) for x, _ in out.values()]
+    recs += set_stats([it for it, _ in pick.values()])     # DAT-24: set-bonus resistances count
     recs += [r for p in skill_paths if (skill_of(p) or {}).get("role") in GLOBAL_ROLES for _, r in chain(p)]
     gaps = resist_gaps(recs, stars)
     open_ = [(sid, it, table, out) for sid, (it, _) in pick.items()
@@ -3163,6 +3190,153 @@ GENERAL = [("offensiveTotalDamageModifier", "+% all damage", 1), ("characterOffe
            ("defensiveProtectionModifier", "+armour", .5), ("defensiveAllMaxResist", "+max resistances", .5),
            ("defensiveBlockModifier", "+block", .5), ("characterLifeRegen", "+regeneration", .5)]
 RE_RESIST = re.compile(r"^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)$")
+
+# ---------------------------------------------------------------- DAT-24 / UX-26: devotions on the damage model (D-022)
+# Pass 2 of a route's devotion path, after a first gear pick: each constellation is valued by what it adds to that
+# build: % more build damage in the gear planner's model (its stars' stats, and its celestial power bound to a build
+# skill the game lets carry it: record class in the power's skill templates, not blacklisted, one power per skill;
+# Skill::IsSkillA @ 0x103caef0), resistance reduction for the route's lanes (6 per type, as the gear's craft_value),
+# resistance toward the cap that gear and skills leave open (W_RES per %; crafts close the rest afterwards), pet
+# bonuses on pet routes (the model has no pets: the tag score's 4), and build-wide stats as a filler. The path grows
+# greedily by value per devotion point; each step opens its constellation with the cheapest affinity support.
+W_RES = 0.2                       # value of 1% resistance closed toward the cap, against 1% more build damage
+POWERS = defaultdict(list)        # constellation id -> its celestial powers (data.js star.power)
+for _c in CONS:
+    for _st in _c["stars"]:
+        if _st.get("power"): POWERS[_c["id"]].append(_st["power"])
+CON_STATS = {c["id"]: [x for st in c["stars"] for x in st["stats"]] for c in CONS}
+CON_FX = {k: fx_of([{x["field"]: x["value"]} for x in v]) if v else FX_EMPTY for k, v in CON_STATS.items()}
+CON_RES, CON_GEN = {}, {}
+for _k, _v in CON_STATS.items():
+    _r = defaultdict(float)
+    for _x in _v:
+        for _t, _a in resist_of({_x["field"]: _x["value"]}).items(): _r[_t] += _a
+    CON_RES[_k] = dict(_r)
+    CON_GEN[_k] = sum(0.001 * w * top(_x["value"]) for _x in _v for f, _, w in GENERAL if f == _x["field"])
+ME_DEVO = {}
+for _d in ME["devotions"].values(): ME_DEVO.setdefault(_d["name"], _d)
+
+def power_recs(pw):
+    return [r for _, r in chain("records/skills/" + pw["path"] + ".dbr")]
+
+def power_targets(pw, paths, main):
+    """The build skills a celestial power can be bound to: for an on-attack power the main attack first, then attacks;
+    a power on another trigger (hit, crit, low health) leaves the main attack for last."""
+    black = {"records/skills/" + b + ".dbr" for b in pw.get("black") or ()}
+    ok = [p for p in paths if p in NODE and NODE[p].get("cls") in pw["binds"] and p not in black]
+    if pw.get("trig") == "AttackEnemy":
+        return sorted(ok, key=lambda p: (p != main, NODE[p].get("kind") != "Active", NODE[p]["name"]))
+    return sorted(ok, key=lambda p: (p == main, NODE[p]["name"]))
+
+def power_when(pw):
+    t = (DATA["autoText"].get(pw.get("trig")) or "").replace("{%d0}", f"{pw.get('chance', 0):g}").replace("{%.0f1}", str(pw.get("param", 25)))
+    return t + (f", {pw['cd']:g}s cooldown" if pw.get("cd") else "")
+
+def set_stats(items):
+    """[{field: value}] of the set tiers a loadout reaches (set bonuses: resistances and the rest)."""
+    count = defaultdict(int)
+    for x in {x["id"]: x for x in items if x.get("set")}.values(): count[x["set"]] += 1
+    out = []
+    for sid, n in count.items():
+        t = ([t for t in SET_BY_ID[sid]["tiers"] if t["n"] <= n] or [None])[-1] if sid in SET_BY_ID else None
+        if t and t.get("stats"): out.append(dict(t["stats"]))
+    return out
+
+def devo_tag(name, lanes, pets):
+    """(points, words) of the tag parts the damage model does not see: resistance reduction for the lanes, pet bonuses."""
+    d = ME_DEVO.get(name)
+    if not d: return 0, []
+    keys, sc, why = set(lanes), 0, []
+    for t in d["resist_reduction"]:
+        if t == "Total" or t in keys or (t == "Elemental (F/C/L)" and keys & FCL):
+            sc += 6; why.append(f"lowers enemy {t} resistance")
+    if pets and d["pet"]:
+        sc += 4; why.append("pet bonuses")
+    return sc, why
+
+def devo_ctx(paths, main, pets, lanes, sup, pick, comp, aug):
+    """What pass 2 values a devotion path against: the build's attacks and global fx with the pass-1 gear, its damage
+    without devotions, and the resistance gaps gear, set bonuses and skills leave."""
+    attacks, glob, wps_on = build_profile(paths, (), main)
+    crafts = [(CRAFT_RAW.get(x["id"]), (COMPONENTS if out is comp else AUGMENTS).get(CRAFT_RAW.get(x["id"])) or {})
+              for out in (comp, aug) for x, _ in out.values()]
+    G = fx_add(glob, *[fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items()],
+               *[fx_item(("craft", q), raw) for q, raw in crafts])
+    items = [it for it, _ in pick.values()]
+    recs = [ITEMS.get(GEAR_RAW.get(it["id"])) or {} for it in items] + set_stats(items) + [raw for _, raw in crafts]
+    recs += [r for p in paths if (skill_of(p) or {}).get("role") in GLOBAL_ROLES for _, r in chain(p)]
+    return {"paths": sorted(paths), "main": main, "pets": pets, "lanes": lanes, "attacks": attacks, "wps_on": wps_on,
+            "G": G, "D0": 0 if pets else build_damage(attacks, G), "gaps": resist_gaps(recs), "tag": {}}
+
+def devo_value(S, X):
+    """(value, parts) of devotion path S for the build in X; parts: dmg (% more build damage), closed ({type: %}),
+    bound ({power path: skill path or None})."""
+    fx, atk, taken, bound = fx_add(X["G"], *[CON_FX[c["id"]] for c in S]), list(X["attacks"]), set(), {}
+    for c in S:
+        for pw in POWERS.get(c["id"], ()):
+            t = next((p for p in power_targets(pw, X["paths"], X["main"]) if p not in taken), None)
+            bound[pw["path"]] = t
+            if not t: continue                         # nothing in the build can carry it: worth nothing
+            taken.add(t)
+            ctl = (pw["trig"], pw.get("chance", 0)) if pw.get("trig") else None
+            b = grant_buff(power_recs(pw), pw["lv"], ctl)
+            if b: fx = fx_add(fx, b)
+            a = grant_attack(power_recs(pw), pw["lv"], ctl, X["wps_on"], on_main=t == X["main"],
+                             host_cd=(skill_of(t) or {}).get("cd") or 0)
+            if a: atk.append(a)
+    dmg = 100 * (build_damage(atk, fx) - X["D0"]) / X["D0"] if X["D0"] > 0 else 0.0
+    res = defaultdict(float)
+    for c in S:
+        for t, v in CON_RES[c["id"]].items(): res[t] += v
+    closed = {t: min(v, X["gaps"].get(t, 0)) for t, v in res.items() if X["gaps"].get(t, 0) > 0}
+    tag = 0
+    for c in S:
+        if c["name"] not in X["tag"]: X["tag"][c["name"]] = devo_tag(c["name"], X["lanes"], X["pets"])
+        tag += X["tag"][c["name"]][0]
+    v = dmg + tag + W_RES * sum(closed.values()) + sum(CON_GEN[c["id"]] for c in S)
+    return v, {"dmg": dmg, "closed": closed, "bound": bound}
+
+def plan_devotions_model(X, first):
+    """Pass 2 path (same shape as plan_devotions): greedy by value per point; `first` (pass 1) breaks ties in the
+    affinity support. Each entry's why names what it adds at the step it joined."""
+    score = {d["n"]: len(first) - i for i, d in enumerate(first)}
+    S, V = [], devo_value([], X)[0]
+    while True:
+        used, best = sum(c["starCount"] for c in S), None
+        for c in CONS:
+            if any(x is c for x in S): continue
+            T = devo_support(S + [c], score)
+            if not T: continue
+            n = sum(x["starCount"] for x in T)
+            if n > DEVO_MAX or n == used: continue
+            v = devo_value(T, X)[0]
+            g = (v - V) / (n - used)
+            if g > 1e-9 and (best is None or g > best[0]): best = (g, T, v)
+        if best is None: break
+        S, V = best[1], best[2]
+    order, _ = devo_open(S)
+    _, P = devo_value(order, X)
+    out, pre = [], []
+    for c in order:
+        v0, p0 = devo_value(pre, X)
+        v1, p1 = devo_value(pre + [c], X)
+        pre.append(c)
+        why = []
+        d = p1["dmg"] - p0["dmg"]
+        if d >= 0.05: why.append(f"+{d:.1f}% build damage")
+        why += X["tag"].get(c["name"], (0, []))[1]
+        for pw in POWERS.get(c["id"], ()):
+            t, nm = P["bound"].get(pw["path"]), DATA["grants"].get(pw["path"], {}).get("name") or "its power"
+            why.append(f"power {nm} bound to {NODE[t]['name']} ({power_when(pw)})" if t else
+                       f"power {nm} has no build skill to bind to")
+        cl = {t: p1["closed"].get(t, 0) - p0["closed"].get(t, 0) for t in p1["closed"]}
+        cl = {t: v for t, v in cl.items() if v >= 0.5}
+        if cl: why.append(_and([f"+{v:g}% {RESIST_WORD.get(t, t)}" for t, v in cl.items()]) + " resistance toward the cap")
+        if not why: why.append("for its affinity" if c["affinityGiven"] and v1 - v0 < 0.05 else "build-wide stats")
+        gives = _and([f"{g['amount']} {g['name']}" for g in c["affinityGiven"]])
+        out.append({"id": c["id"], "n": c["name"], "stars": c["starCount"], "dmg": d, "why": ", ".join(why) + (f"; gives {gives}" if gives else ""),
+                    "binds": [{"power": pw["path"], "skill": P["bound"].get(pw["path"])} for pw in POWERS.get(c["id"], ())]})
+    return out
 
 def general(*fam):
     """(score, words) of the build-wide stats a self buff / passive gives (GENERAL, plus resistances)."""

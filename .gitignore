@@ -45,3 +45,4 @@ __pycache__/
 
 # temporary frame pages tools/app/shot.py writes while it runs (one was swept into 6e8ac49)
 _shot_*.html
+.jobs/

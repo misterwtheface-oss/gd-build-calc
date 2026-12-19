@@ -769,6 +769,23 @@
     const name = info ? `<span class="gs-link" data-gnode="${esc(info.node.skill)}">${esc(info.node.name || g.name)}</span>` : esc(g.name);
     return `<li class="${st ? `gs-${st}` : ""}"><b>+${lv}</b> to ${name}${st === "wasted" ? ` <span class="gs-note">over its cap</span>` : ""}</li>`;
   }
+  // UX-26: a celestial power under its star: its card (by record, at max level) with the game's trigger words, and the
+  // build's ranked skills it can bind to (record class in its skill templates, not blacklisted: Skill::IsSkillA)
+  function powerBinds(pw) {
+    const black = new Set((pw.black || []).map(fullSkill)), out = [];
+    for (const cid of state.masteries) for (const n of ST.classes[cid]?.nodes || [])
+      if (!n.masteryBar && state.skills[n.skill] > 0 && pw.binds.includes(n.cls) && !black.has(n.skill)) out.push(n.name);
+    return out;
+  }
+  function powerRowHTML(pw) {
+    const G = (DATA.grants || {})[pw.path]; if (!G) return "";
+    const when = [(DATA.autoText || {})[pw.trig]?.replace("{%d0}", pw.chance).replace("{%.0f1}", pw.param ?? 25),
+      pw.cd ? `${+pw.cd.toFixed(1)}s cooldown` : ""].filter(Boolean).join(", ");
+    const can = powerBinds(pw), any = state.masteries.some((c) => (ST.classes[c]?.nodes || []).some((n) => !n.masteryBar && state.skills[n.skill] > 0));
+    return `<div class="dsr-powerrow"><span class="gs-link" data-gskill="${esc(pw.path)}" data-glv="${pw.lv}"${when ? ` data-gtrig="${esc(when)}"` : ""}>${esc(G.name || "")}</span>
+      <span class="gs-tag">${esc(when)}</span>
+      ${any ? `<div class="dsr-binds ${can.length ? "" : "muted"}">${can.length ? `Binds to ${esc(can.join(", "))}` : "None of this build's skills can carry it"}</div>` : ""}</div>`;
+  }
   // the card of a granted skill at the level the item grants it (UX-24)
   const GRANT_KIND = { attack: "Attack", debuff: "Debuff", buff: "Buff", summon: "Summon", movement: "Movement",
     "default attack": "Default attack", wps: "Weapon pool skill", passive: "Passive", toggle: "Toggle" };
@@ -777,7 +794,7 @@
     const line = (sc) => `<li>${tipLineHTML(sc, lv)}</li>`;
     const mech = G.lines.filter((l) => l.cat === "skill"), eff = G.lines.filter((l) => l.cat !== "skill");
     return `<div class="tip-head">${esc(G.name || "")}</div>
-      <div class="tip-sub">Granted skill · ${esc(GRANT_KIND[G.kind] || "Skill")} · Level ${lv}</div>
+      <div class="tip-sub">${p.startsWith("devotion/") ? "Celestial power" : "Granted skill"} · ${esc(GRANT_KIND[G.kind] || "Skill")} · Level ${lv}</div>
       ${when ? `<div class="tip-sub">${esc(when)}</div>` : ""}
       ${G.desc ? `<p class="tip-desc">${fmtDesc(G.desc)}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
@@ -1728,7 +1745,7 @@
         : (s.stats || []).map((st) => `<li>${esc(st.name)} <b>${esc(fmtVal(Array.isArray(st.value) ? st.value[0] : st.value, st.conv))}</b></li>`).join("");
       return `<div class="devo-starrow ${on ? "on" : ""}"${view ? "" : ` data-action="devo-star" data-cid="${esc(sel.id)}" data-i="${s.i}"`}>
         <div class="dsr-head"><span class="dsr-dot ${on ? "on" : ""}"></span><span class="dsr-name">${esc(s.name)}</span>${s.power ? `<span class="dsr-power">✦ Celestial Power</span>` : ""}</div>
-        ${stats ? `<ul class="dsr-stats">${stats}</ul>` : ""}</div>`;
+        ${stats ? `<ul class="dsr-stats">${stats}</ul>` : ""}</div>${s.power ? powerRowHTML(s.power) : ""}`;
     }).join("");
     return `<div class="devo-con">
         <div class="devo-con-head"><span class="devo-con-name" style="--aff:${esc(affColor.get(sel.affinity) || "#888")}">${esc(sel.name)}</span>

@@ -534,6 +534,11 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .dsr-stats { list-style: none; margin: .25rem 0 0; padding-left: 1rem; }
 .dsr-stats li { font-size: .74rem; color: var(--text-muted); display: flex; justify-content: space-between; gap: .5rem; }
 .dsr-stats b { color: var(--pos); }
+/* UX-26: a celestial power under its star: card link, trigger, the build skills it binds to */
+.dsr-powerrow { margin: -.2rem 0 .45rem 1.5rem; font-size: .78rem; display: flex; flex-wrap: wrap; gap: .25rem .4rem; align-items: baseline; }
+.dsr-powerrow .gs-tag { white-space: normal; }
+.dsr-binds { flex-basis: 100%; font-size: .74rem; color: #7fc4ff; }
+.dsr-binds.muted { color: var(--text-dim); }
 /* a game tooltip line (DAT-9) reads as one sentence, not a name/value pair */
 .dsr-stats li.tip-line { display: block; }
 
