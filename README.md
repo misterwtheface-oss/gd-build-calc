@@ -8,6 +8,8 @@ Vanilla HTML/CSS/JS — no framework, no build server. Game data is compiled fro
 ```bash
 git config core.hooksPath .githooks   # once per clone: pre-commit re-stamps ?v= cache tokens (never --no-verify)
 node build-data.mjs --strict          # compile the datamine -> data.js, copy used art, stamp ?v=, write precache-list.json
+python ../_gd_extract/tools/build_graph.py   # synergy links (DAT-3) the build packs; run first when the extract changes
+tools/build_job.cmd                   # both, as a Task Scheduler job (~20 min with the guides; see the file's header)
 node tools/serve.mjs                  # preview at http://localhost:8080 (stop it when done)
 ```
 Checks (workspace kit, `../tools/app/`): `shot.py` phone screenshots, `flow.py` Back-button traces,

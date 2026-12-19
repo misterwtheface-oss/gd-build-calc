@@ -477,52 +477,10 @@ function skillScaling(rec, ranks) {
   return out;
 }
 
-// Damage types present in an offensive field name (Elemental expands to F/C/L; offensiveLife* =
-// Vitality per the glossary). Canonical set = the 10 GD damage types.
-function typesInField(f) {
-  const ts = new Set();
-  for (const t of ["Physical", "Pierce", "Cold", "Fire", "Poison", "Lightning", "Aether", "Chaos", "Bleeding"]) if (f.includes(t)) ts.add(t);
-  if (f.includes("Elemental")) { ts.add("Fire"); ts.add("Cold"); ts.add("Lightning"); }
-  if (/Life/.test(f) && !/(Leech|Steal)/.test(f)) ts.add("Vitality");
-  return [...ts];
-}
-// Split a skill's damage-type involvement into DEALERS (outputs damage of a type) and global
-// AMPLIFIERS (raises that type for the WHOLE build). Crucial distinction: a "+% X Damage" modifier
-// is only GLOBAL on a character-wide buff (Passive/Buff/Toggle-aura); on an active attack or a
-// transmuter/modifier it is LOCAL — it only scales that skill (or its base), so it does NOT
-// amplify the other mastery and counts as the skill dealing that type. Resist reduction is a
-// debuff on the enemy, so it's always global. An edge is a type both masteries HAVE (deal or
-// amplify), since gear affixes for it then benefit both.
-const GLOBAL_KINDS = new Set(["Passive", "Buff", "Toggle"]);
-function skillEdge(scaling, kind) {
-  const isGlobal = GLOBAL_KINDS.has(kind);
-  const deals = new Set(), amps = new Set();
-  for (const sc of scaling) {
-    const f = sc.field;
-    if (!/^offensive/.test(f)) continue;
-    const isMod = /Modifier$/.test(f);
-    const isRR = /ResistanceReduction/.test(f);
-    const isFlat = !isMod && !isRR && /(Min|Max)$/.test(f);
-    if (!isMod && !isRR && !isFlat) continue;
-    for (const t of typesInField(f)) {
-      if (isRR) amps.add(t);                       // resist reduction = global debuff
-      else if (isMod) (isGlobal ? amps : deals).add(t);  // %damage: global buff → amp; else local → deal
-      else deals.add(t);                           // flat / DoT
-    }
-  }
-  return { deals: [...deals], buffs: [...amps] };  // `buffs` kept = global amplifiers
-}
 
-// modifier-prereq resolver: a modifier skill (Class ~ Modifier/Transmuter/SkillSecondary)
-// requires its base skill. Base = the single non-modifier node sharing the family stem
-// (record name minus trailing digits/letters and any _mod/_petmod suffix); when the stem
-// is ambiguous, fall back to the nearest non-modifier node to its left on the same row —
-// GD always draws a modifier on its base's line. (Validated 124/124 named modifiers.)
+// modifier prereq: a modifier / transmuter requires its base skill; `base` on each layout node comes from the
+// extract's tools/skill_bases.py (one copy of the rule, shared with the synergy graph).
 const isModCls = (cls) => /Modifier|Transmuter|SkillSecondary/.test(cls || "");
-function famStem(skPath) {
-  const fn = (skPath || "").split("/").pop().replace(/\.dbr$/, "");
-  return fn.replace(/_(pet)?mod(ifier)?$/, "").replace(/\d+[a-z]*$/, "");
-}
 
 // Some tree buttons point to a WRAPPER skill (toggled aura / SkillSecondary / pet-modifier)
 // that carries no gameplay fields of its own — the real skillTier + scaling live on the record
@@ -539,17 +497,13 @@ function effectiveSkillRec(path, depth = 0) {
 
 const TIER_LEVELS = progression.skillMasteryTierLevel;   // [1,5,10,15,20,25,32,40,50]
 
-// per-mastery damage-type profile — for each cid: { type: {deal: nSkills, buff: nSkills} } —
-// accumulated during the node build below, then paired into `skilltree.edges`.
-const masteryProfile = {};
-
 const skilltree = {
   canvas: { w: stSrc.canvas.w, h: stSrc.canvas.h, bg: copyIcon(stSrc.canvas.bg) },
   // per-class mastery art (paneArt) is drawn at (0,0), native 640×605, over the 983×605 pane
   paneArtBox: { x: 0, y: 0, w: 640, h: 605 },
   button: stSrc.button,
   tierLevels: TIER_LEVELS,
-  edges: {},   // filled after the class loop from masteryProfile
+  links: null, // DAT-3: cross-mastery synergy links from the extract's synergy graph (filled after the class loop)
   // the game's skill window sits inside an ornate outer frame (skills_classwindowbackgroundimage,
   // 1001×720); the interior 983×605 pane fills its opening. Measured opening insets (fractions):
   frame: copyIcon("ui/skills/skills_classwindowbackgroundimage.png"),
@@ -575,12 +529,8 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
     const rec = skillsRaw[n.skill] || skillsRaw[(n.skill || "").toLowerCase()] || {};
     // the layout leaves a wrapper button (pet modifier) unnamed; its name is the record's, as on the node below
     const name = n.name || effectiveSkillRec(n.skill).name || rec.name || null;
-    return { n, rec, name, mod: isModCls(rec.Class), stem: famStem(n.skill), base: null };
+    return { n, rec, name, mod: isModCls(rec.Class) };
   });
-  const namedBases = enriched.filter((e) => !e.mod && e.name && !e.n.masteryBar);
-  const byStem = new Map();
-  for (const e of namedBases) { if (!byStem.has(e.stem)) byStem.set(e.stem, []); byStem.get(e.stem).push(e); }
-
   const mastery = masteryRaw[cid] || {};
   if (!mastery.name) errors.push(`class ${cid} has no mastery name`);
   const ms = mastery.masteryStats || {};
@@ -619,13 +569,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       let requires = null;
       if (mod && e.name && !n.masteryBar) {
         stMods++;
-        const cand = byStem.get(e.stem) || [];
-        let base = cand.length === 1 ? cand[0] : null;
-        if (!base) {                                       // spatial fallback: nearest base left, same row
-          const left = namedBases.filter((b) => Math.abs(b.n.y - n.y) <= 35 && b.n.x < n.x);
-          if (left.length) base = left.reduce((a, b) => (b.n.x > a.n.x ? b : a));
-        }
-        if (base) { requires = base.n.skill; stModRes++; }
+        if (n.base) { requires = n.base; stModRes++; }
       }
       // the game's own prerequisite overrides the resolver: record field skillDependancy (Skill::GetSkillDependancies
       // @ 103c0040, read by SkillProfile with skillDependancyAll, default 0 = any one of the list). Weapon pool skills
@@ -653,13 +597,6 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         : /(Buff|Aura)/.test(rc) ? "Buff"
         : /(Attack|WeaponPool|WPAttack)/.test(rc) ? "Active"
         : "";
-      const _edge = skillEdge(_scaling, kind);
-      // accumulate this mastery's damage-type profile (how many skills deal vs amplify each type)
-      if (!n.masteryBar) {
-        const prof = masteryProfile[cid] || (masteryProfile[cid] = {});
-        for (const t of _edge.deals) (prof[t] || (prof[t] = { deal: 0, buff: 0 })).deal++;
-        for (const t of _edge.buffs) (prof[t] || (prof[t] = { deal: 0, buff: 0 })).buff++;
-      }
       return {
         skill: n.skill,
         name: n.name || sRec.name || rec.name || null,
@@ -673,8 +610,6 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         requires, requiresAny, requiresAll, requiresGame,
         ...weaponNeeds(rec, sRec, skillsRaw[rec.buffSkillName], skillsRaw[sRec.buffSkillName]),   // UX-11
         desc: sRec.desc || rec.desc || null,
-        deals: _edge.deals.length ? _edge.deals : undefined,
-        buffs: _edge.buffs.length ? _edge.buffs : undefined,
         scaling: _scaling,
         lines: _lines,
       };
@@ -682,25 +617,28 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   };
 }
 
-// Pair the per-mastery profiles into shared damage-type edges: a type is an edge when BOTH
-// masteries HAVE it (deal or buff). Each edge keeps per-mastery deal/buff counts (magnitude) and
-// the combo name; keyed by numeric-sorted cid concat ("12", "110") to match the app's pairKey.
+// DAT-3 (D-002, D-011): synergy links between two masteries' skills, from the extract's synergy graph
+// (_gd_extract/tools/graph_rows.py -> skill_vault synergy-graph sg_link.py -> data/graph_links.json). Every link joins
+// two code-cited rows: `from` produces the channel (deals Fire, lowers Fire resistance, deals % weapon damage, summons a
+// pet), `to` consumes it (+% Fire, a Fire dealer, flat damage riding weapon attacks, a to-all-pets bonus). Packed as
+// node-index arrays: links = [from, to, channel]; ch = [{ name, cat, rarity }]; combos = the game's two-class names.
 {
-  const cids = Object.keys(skilltree.classes);
-  const dcn = progression.dualClassNames || {};
-  for (let i = 0; i < cids.length; i++) for (let j = i + 1; j < cids.length; j++) {
-    const a = cids[i], b = cids[j];
-    const pa = masteryProfile[a] || {}, pb = masteryProfile[b] || {};
-    const shared = [];
-    for (const t of Object.keys(pa)) {
-      if (!pb[t]) continue;
-      shared.push({ type: t, a: pa[t], b: pb[t], score: pa[t].deal + pa[t].buff + pb[t].deal + pb[t].buff });
-    }
-    if (!shared.length) continue;
-    shared.sort((x, y) => y.score - x.score);
-    const key = [Number(a), Number(b)].sort((x, y) => x - y).join("");
-    skilltree.edges[key] = { combo: dcn[key] || "", score: shared.reduce((s, d) => s + d.score, 0), shared };
+  const g = readJSON(path.join(EXTRACT, "data", "graph_links.json"));
+  const idx = new Map(), nodes = [], ch = [], chIdx = new Map(), links = [];
+  for (const cl of Object.values(skilltree.classes)) for (const n of cl.nodes) if (!n.masteryBar) {
+    idx.set("skill:" + n.skill.replace(/^records\/skills\//, "").replace(/\.dbr$/, ""), nodes.length);
+    nodes.push(n.skill);
   }
+  const cidOf = (id) => (id.match(/^skill:playerclass(\d\d)\//) || [])[1];
+  for (const l of g.links) {
+    const a = cidOf(l.from), b = cidOf(l.to);
+    if (!a || !b || a === b) continue;                    // cross-mastery skill links only (one kit never links)
+    if (!idx.has(l.from) || !idx.has(l.to)) { errors.push(`synergy link to a skill outside the tree: ${l.from} -> ${l.to}`); continue; }
+    if (!chIdx.has(l.ch)) { chIdx.set(l.ch, ch.length); ch.push({ name: l.ch, cat: l.category, rarity: g.rarity[l.ch] || 0 }); }
+    links.push([idx.get(l.from), idx.get(l.to), chIdx.get(l.ch)]);
+  }
+  skilltree.links = { nodes, ch, links, combos: progression.dualClassNames || {} };
+  console.log(`  synergy: ${links.length} cross-mastery skill links over ${ch.length} channels (graph: ${g.stats.links} links)`);
 }
 
 // ── devotion (galaxy image + FULL allocation model) ─────────────────────────

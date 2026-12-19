@@ -26,11 +26,9 @@
   const DV = DATA.devotion || { constellations: [], affinities: [], maxPoints: 55, canvas: {} };
   const PROG = DATA.progression || { maxLevel: 100, maxDevotionPoints: 55, masteryBarMax: 50, tierLevels: ST.tierLevels || [], skillPointsPerLevel: [], dualClassNames: {} };
   const STORAGE_KEY = "gdbc.build";
-  // Feature toggles (rule A-feature-toggle). synergy: the shared damage-type edges are guessed from field
-  // names, not proven from game data (A-tags-from-code); hidden until rebuilt through the synergy-graph skill.
-  // dossier: the per-combination guide (DAT-4), generated into dossiers.js by tools/combo_dossiers.py.
-  // highlights: the stat highlight list and its game text file (HL-1..HL-5), data in highlights.js (tools/highlights.mjs).
-  const FEATURES = { synergy: false, dossier: true, highlights: true };
+  // Feature toggles (rule A-feature-toggle). synergy: links between the two masteries' skills from the synergy graph
+  // (DAT-3: every link joins two code-cited rows; D-002 kept it hidden until then).
+  const FEATURES = { synergy: true, dossier: true, highlights: true };
   const DOSS = window.GD_DOSSIERS || { combos: {}, single: {}, records: {} };
   // stat highlights (D-019): stats by label (the saved key) and by the record field their tooltip line is keyed by;
   // colour pairs { light, dark } of the game's text colour codes, and each code's colour (Engine.dll, HL-5)
@@ -90,12 +88,27 @@
     hl: {},                   // HL-2: highlighted stats { <stat label>: <colour pair name> }
   };
 
-  // the shared damage-type edges for the two selected masteries (null unless 2 selected + shared)
+  // DAT-3: the synergy links between the two picked masteries (null unless 2 picked and linked). ST.links packs the
+  // extract's synergy graph: links = [from node, to node, channel]; `from` produces the channel, `to` consumes it.
+  // shared = the channels that join them, most links first; roles = per skill path, the channels it feeds / is fed by.
+  let edgeCache = null;
   function currentEdge() {
-    if (!FEATURES.synergy || state.masteries.length !== 2) return null;
+    if (!FEATURES.synergy || state.masteries.length !== 2 || !ST.links) return null;
     const key = state.masteries.map((c) => Number(c)).sort((a, b) => a - b).join("");
-    const e = (ST.edges || {})[key];
-    return e && e.shared && e.shared.length ? e : null;
+    if (edgeCache && edgeCache.key === key) return edgeCache.e;
+    const LK = ST.links, pre = (c) => `records/skills/playerclass${c}/`;
+    const pick = new Set(state.masteries.map(pre)), mOf = (i) => LK.nodes[i].slice(0, pre("00").length);
+    const links = [], count = new Map();
+    for (const l of LK.links) {
+      const a = mOf(l[0]), b = mOf(l[1]);
+      if (a === b || !pick.has(a) || !pick.has(b)) continue;
+      links.push(l); count.set(l[2], (count.get(l[2]) || 0) + 1);
+    }
+    const shared = [...count].map(([c, n]) => ({ type: LK.ch[c].name, c, n, rr: LK.ch[c].cat === "Resistance Reduction" }))
+      .sort((x, y) => y.n - x.n || x.type.localeCompare(y.type));
+    const e = shared.length ? { combo: LK.combos[key] || "", shared, links } : null;
+    edgeCache = { key, e };
+    return e;
   }
   // the damage-type keys currently focused (null = off); "all" = every shared type, else the one picked
   function selectedEdgeTypes() {
@@ -1420,10 +1433,10 @@
     const e = currentEdge();
     if (e) {
       const opt = (v, label, on) => `<option value="${esc(v)}" ${state.edge === v ? "selected" : ""}>${esc(label)}</option>`;
-      const typeOpts = e.shared.map((d) => opt(d.type, `${d.type} (${d.score})`)).join("");
+      const typeOpts = e.shared.map((d) => opt(d.type, `${d.type} (${d.n})`)).join("");
       slots.push(`<select class="st-edgesel ${state.edge !== "off" ? "on" : ""}" data-role="edge" aria-label="Synergy edge"
-        title="Highlight a shared damage-type edge${e.combo ? ` — ${esc(e.combo)}` : ""}">
-        ${opt("off", "⚡ Synergy: off")}${opt("all", "⚡ All shared edges")}${typeOpts}</select>`);
+        title="Highlight the skills that work together${e.combo ? ` — ${esc(e.combo)}` : ""}">
+        ${opt("off", "⚡ Synergy: off")}${opt("all", "⚡ All links")}${typeOpts}</select>`);
     }
     return slots.join("");
   }
@@ -1528,14 +1541,25 @@
       ? `<svg class="st-links" viewBox="0 0 ${cw} ${ch}" preserveAspectRatio="none" aria-hidden="true">${links}</svg>`
       : "";
 
-    const sel = selectedEdgeTypes();   // Set of focused damage types (null = synergy off)
+    const sel = selectedEdgeTypes();   // Set of focused channels (null = synergy off)
+    const edgeRoles = new Map();       // skill path -> { amp, deal } on the focused channels
+    if (sel) {
+      const LK = ST.links, put = (i, k) => { const p = LK.nodes[i]; const r = edgeRoles.get(p) || {}; r[k] = true; edgeRoles.set(p, r); };
+      for (const l of currentEdge().links) {
+        const ch = LK.ch[l[2]];
+        if (!sel.has(ch.name)) continue;
+        const rr = ch.cat === "Resistance Reduction";
+        put(l[0], rr ? "amp" : "deal"); put(l[1], rr ? "deal" : "amp");
+      }
+    }
     const nodeHTML = named.map((n) => {
       const rank = state.skills[n.skill] || 0;
       const unlocked = tierUnlocked(cid, n.tier) && skillReqMet(n);
       const maxed = rank >= n.maxLevel;
-      // amplifier (buffs the type) vs dealer (deals it) — coloured differently; amp takes the ring
-      const amp = sel && (n.buffs || []).some((t) => sel.has(t));
-      const dealer = sel && (n.deals || []).some((t) => sel.has(t));
+      // DAT-3: on the focused channels a skill feeds the partner (deals the type, carries weapon damage, summons) or is
+      // fed by it (its +% raises the partner's damage); a resistance reduction feeds the partner's dealers
+      const role = sel ? edgeRoles.get(n.skill) : null;
+      const amp = !!(role && role.amp), dealer = !!(role && role.deal);
       const edgeCls = amp ? "edge-amp" : (dealer ? "edge-deal" : "");
       const off = rank > 0 && !skillQualifies(n);          // UX-11: the equipped weapons switch it off
       const cls2 = [n.circular ? "circ" : "", rank > 0 ? "allocated" : "", !unlocked ? "locked" : "", maxed ? "maxed" : "", off ? "weapon-off" : "", edgeCls].join(" ");
@@ -1937,28 +1961,38 @@
       ${eff.length ? `<ul class="tip-stats">${eff.map(line).join("")}</ul>` : ""}
       ${view ? "" : synergyHTML(node, cid)}`;
   }
-  // per-skill "why + magnitude": for each focused shared type this skill touches, whether it DEALS
-  // or AMPLIFIES it, and how both masteries stock that type (dealers/amplifiers = the magnitude).
+  // DAT-3: this skill's links to the partner mastery on the focused channels, in plain words, partners grouped per line
   function synergyHTML(node, cid) {
     const e = currentEdge(), sel = selectedEdgeTypes(), partner = state.masteries.find((m) => m !== cid);
     if (!e || !sel || !partner) return "";
-    const deals = new Set(node.deals || []), buffs = new Set(node.buffs || []);
-    const pName = ST.classes[partner]?.name || "", mName = ST.classes[cid]?.name || "";
-    const rows = [];
-    for (const d of e.shared) {
-      if (!sel.has(d.type)) continue;
-      const role = buffs.has(d.type) ? `<span class="tip-syn-amp">amplifies</span>` : (deals.has(d.type) ? `<span class="tip-syn-deal">deals</span>` : null);
-      if (!role) continue;
-      const cnt = (p, x) => [x.deal ? `${x.deal} dealer${x.deal > 1 ? "s" : ""}` : "", x.buff ? `${x.buff} amplifier${x.buff > 1 ? "s" : ""}` : ""].filter(Boolean).join(", ") || "—";
-      rows.push(`<li>This skill ${role} <b>${esc(d.type)}</b> <span class="tip-syn-score">${d.score}</span>
-        <div class="muted">${esc(mName)}: ${cnt(cid, d3(d, cid))} · ${esc(pName)}: ${cnt(partner, d3(d, partner))}</div></li>`);
+    const LK = ST.links, groups = new Map();
+    const said = (ch, out) => {
+      const res = ch.name.replace(/^Reduced /, "");
+      if (ch.cat === "Resistance Reduction") return out ? `Lowers enemy ${res} for` : `Enemy ${res} lowered by`;
+      if (ch.name === "Weapon Attack") return out ? "Carries the flat damage of" : "Its flat damage rides on";
+      if (ch.name === "Pet") return out ? "Its pets get the bonuses of" : "Boosts the pets of";
+      const t = ch.name === "Damage" ? "damage" : `${ch.name} damage`;
+      return out ? `Its ${t} is raised by` : `Raises the ${t} of`;
+    };
+    for (const l of e.links) {
+      const ch = LK.ch[l[2]];
+      if (!sel.has(ch.name)) continue;
+      const out = LK.nodes[l[0]] === node.skill;
+      if (!out && LK.nodes[l[1]] !== node.skill) continue;
+      const other = nodeByPath.get(LK.nodes[out ? l[1] : l[0]]);
+      const k = said(ch, out), rr = ch.cat === "Resistance Reduction";
+      if (!groups.has(k)) groups.set(k, { amp: rr ? out : !out, ns: new Set() });   // colour as on the tree
+      groups.get(k).ns.add(other ? other.node.name : "?");
     }
-    if (!rows.length) return "";
-    return `<div class="tip-syn"><div class="tip-syn-head">⚡ Shared edge with ${esc(pName)}${e.combo ? ` — ${esc(e.combo)}` : ""}</div>
+    if (!groups.size) return "";
+    const rows = [...groups].map(([k, g]) => {
+      const list = [...g.ns].sort(), more = list.length > 6 ? ` and ${list.length - 6} more` : "";
+      return `<li><span class="tip-syn-${g.amp ? "amp" : "deal"}">${esc(k)}</span> ${esc(list.slice(0, 6).join(", "))}${more}</li>`;
+    });
+    const pName = ST.classes[partner]?.name || "";
+    return `<div class="tip-syn"><div class="tip-syn-head">⚡ With ${esc(pName)}${e.combo ? ` — ${esc(e.combo)}` : ""}</div>
       <ul class="tip-syn-list">${rows.join("")}</ul></div>`;
   }
-  // pick the per-mastery {deal,buff} counts for a shared-type row (a = first cid, b = second)
-  function d3(d, cid) { const first = state.masteries.slice().sort((x, y) => Number(x) - Number(y))[0]; return cid === first ? d.a : d.b; }
 
   // floating tooltip — on hover (desktop) and tap (mobile). Positioned BESIDE the node
   // (right → left → below) so it never covers the button; it's interactive (pointer-events

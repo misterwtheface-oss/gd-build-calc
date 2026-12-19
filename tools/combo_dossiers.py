@@ -101,27 +101,8 @@ HAND_FLAGS = {"dualWieldOnly": 0x1, "dualRangedOnly": 0x40, "dualRangedOrRanged2
               "dualRangedOrAllRangedOnly": 0xc4, "shieldNoRanged": 0x22}
 
 # ---------------------------------------------------------------- role of a tree node (record Class)
-def role_of(cls, eff_cls, has_cd):
-    c = cls or eff_cls or ""
-    if re.search(r"Transmuter", c): return "transmuter"
-    if c in ("Skill_Modifier", "Skill_ProjectileModifier"): return "modifier"
-    if "PetModifier" in c: return "pet modifier"
-    if re.search(r"SpawnPet", c): return "summon"
-    if "Shapeshift" in c: return "transform"
-    if c.startswith("Skill_WPAttack"): return "WPS"
-    if c.startswith("Skill_WeaponPool"): return "default attack"
-    if re.search(r"Toggled", c): return "toggle"
-    if re.search(r"OnHit|OnCrit|OnLife|OnKill|PassiveOn", c): return "proc"
-    if c in ("Skill_Passive", "Skill_BuffRadius") or (eff_cls or "") in ("Skill_Passive",): return "passive"
-    if re.search(r"Debuf", c): return "debuff"
-    if re.search(r"Buff|Immobilize", c) and not re.search(r"^Skill_Attack(?!Buff)", c): return "timed buff"
-    if c.startswith("SkillSecondary_"): return "attached"
-    if re.search(r"Attack|Dispel", c): return "attack"
-    return "other"
-
-HOTBAR = {"attack", "debuff", "timed buff", "summon", "transform", "default attack"}
-GLOBAL_ROLES = {"passive", "toggle", "timed buff", "proc"}
-BUFF_ROLES = {"passive", "toggle", "timed buff"}  # their % bonuses lift the whole character
+sys.path.insert(0, os.path.join(EXT, "tools"))
+from gd_roles import role_of, HOTBAR, GLOBAL_ROLES, BUFF_ROLES   # one copy, shared with the synergy graph
 
 def at_rank(v, n):
     """Value at rank n (arrays are per rank; 0 below rank 1)."""
