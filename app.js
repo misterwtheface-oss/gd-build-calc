@@ -76,7 +76,8 @@
     skill: null,              // { cid } skill-tree overlay
     devo: null,               // { z, sel } devotion overlay
     edge: "off",              // synergy focus: "off" | "all" | <damage-type key>
-    preview: null,            // a guide route on trial: { name, prev } (prev = the saved build it stands in for)
+    preview: null,            // a guide route on trial: { name, prev, a, b, i, route } (prev = the saved build it stands in for)
+    guide: null,              // UX-23: the kept route's guide link { a, b, route } (route NAME: indexes change on regeneration)
   };
 
   // the shared damage-type edges for the two selected masteries (null unless 2 selected + shared)
@@ -98,7 +99,8 @@
   // NOTE: legalize runs at the very bottom, once all const helpers are initialized.
 
   // ── persistence ──────────────────────────────────────────────────────────
-  // Saved shape v4 = { v, level, masteries, bar, attr, skills, devotion, build, comp, aug, difficulty }. v3 is the same
+  // Saved shape v4 = { v, level, masteries, bar, attr, skills, devotion, build, comp, aug, difficulty, guide? }; guide =
+  // the kept route's guide link (UX-23), optional, so older v4 saves just lack it. v3 is the same
   // but saved while Normal was the default difficulty, so a v3 or older save loads on Ultimate (user 2026-12-18). v2 is
   // also without comp / aug (no components or augments); v1 (and a save with no `v`, the pre-versioning shape) also
   // lacks `attr`, which loads as no points spent.
@@ -110,11 +112,14 @@
              bar: v.bar || {}, skills: v.skills || {},
              attr: Object.fromEntries(ATTR_KEYS.map((a) => [a, Math.max(0, Math.floor(Number((v.attr || {})[a]) || 0))])), devotion: v.devotion || {}, build: v.build || {},
              comp: v.comp || {}, aug: v.aug || {},
-             difficulty: (v.v || 0) >= 4 && DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Ultimate" };
+             difficulty: (v.v || 0) >= 4 && DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Ultimate",
+             guide: v.guide && typeof v.guide.route === "string" && typeof v.guide.a === "string"
+               ? { a: v.guide.a, b: typeof v.guide.b === "string" ? v.guide.b : null, route: v.guide.route } : null };
   }
   function toSaved() {
     return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, attr: state.attr, skills: state.skills,
-             devotion: state.devotion, build: state.build, comp: state.comp, aug: state.aug, difficulty: state.difficulty };
+             devotion: state.devotion, build: state.build, comp: state.comp, aug: state.aug, difficulty: state.difficulty,
+             ...(state.guide ? { guide: state.guide } : {}) };
   }
   function load() {
     try { return fromSaved(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch { return {}; }
@@ -123,7 +128,7 @@
   function persist() { if (!state.preview) localStorage.setItem(STORAGE_KEY, JSON.stringify(toSaved())); }
   // replace the whole build with a saved shape (a saved build, a share link, a guide route)
   function applySaved(v) {
-    Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {} }, fromSaved(v));
+    Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {}, guide: null }, fromSaved(v));
     for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
     legalizeSkills(); legalizeDevotion(); trimToBudget(); trimAttrToBudget(); handsRule("mainhand");
   }
@@ -791,8 +796,21 @@
         </button>
       </div>
       ${FEATURES.dossier ? `<button class="cp-guide" data-action="dossier">${dossierFor() ? `Read the ${esc(comboName())} guide` : "Read class guides"}</button>` : ""}
+      ${previewRowHTML()}
       ${attrPanelHTML()}
     </section>`;
+  }
+  // UX-23: the previewed or kept route's guide link and, while previewing, Keep / Discard; between the class guide
+  // button and the attributes. The same slot will hold custom build guide links (UX-21).
+  function previewRowHTML() {
+    const P = state.preview, link = P ? (P.route && { route: P.route }) : state.guide;
+    if (!P && !link) return "";
+    return `<div class="cp-preview">
+      ${P ? `<span class="cpp-name">Previewing <b>${esc(P.name)}</b></span>` : ""}
+      ${link ? `<button class="ghost" data-action="preview-guide">Read the ${esc(link.route)} guide</button>` : ""}
+      ${P ? `<button data-action="keep-preview">Keep build</button>
+      <button class="ghost" data-action="discard-preview">Discard preview</button>` : ""}
+    </div>`;
   }
 
   // attribute points: − / + per attribute, the attribute's own value (base + points), points left
@@ -927,10 +945,11 @@
     renderApp(); closeAllLayers();
   }
   function keepPreview() {
-    const { name, prev } = state.preview;
+    const { name, prev, a, b, route } = state.preview;
     const kept = hasContent(fromSaved(prev)) && !isSaved(prev);
     if (kept) saveBuild(`Earlier build: ${comboName(fromSaved(prev).masteries) || "no class"} (${new Date().toLocaleDateString("en-CA")})`, prev);
     state.preview = null;
+    state.guide = route ? { a, b, route } : null;   // D-018: stays through edits until Reset / Load / a share link
     saveBuild(name, toSaved()); persist(); renderApp();
     toast(kept ? "Build kept; your earlier build is in Manage builds" : "Build kept");
   }
@@ -958,10 +977,6 @@
         </div>
       </header>
       <main class="planning-main">
-        ${state.preview ? `<section class="preview-bar"><span>Previewing <b>${esc(state.preview.name)}</b></span>
-          <span class="pv-actions">${state.preview.route ? `<button class="ghost" data-action="preview-guide">Read the ${esc(state.preview.route)} guide</button>` : ""}
-          <button data-action="keep-preview">Keep build</button>
-          <button class="ghost" data-action="discard-preview">Discard preview</button></span></section>` : ""}
         ${classPanelHTML()}
         <section class="paperdoll">${renderPaperdoll()}</section>
         ${allocatedSkillsHTML()}
@@ -2145,15 +2160,16 @@
       case "share": shareBuild(); break;
       case "builds": openBuilds(); break;
       case "preview-guide": {   // the previewed route's own guide; Back leads to its class guide
-        const P = state.preview, D = P && guideKey(P.a, P.b);
-        if (D) { curGuide = D; openRouteGuide(P.i); }
+        const P = state.preview || state.guide, D = P && guideKey(P.a, P.b);
+        const i = D ? (state.preview ? P.i : D.tc.routes.findIndex((r) => r.name === P.route)) : -1;
+        if (i >= 0) { curGuide = D; openRouteGuide(i); } else if (P) toast("That guide is no longer in the guides");
         break;
       }
       case "keep-preview": keepPreview(); break;
       case "discard-preview": discardPreview(); break;
       case "clear":
         if (!confirm("Reset the entire build (gear, masteries, attributes, skills, devotion)?")) break;
-        state.preview = null;
+        state.preview = null; state.guide = null;
         state.build = {}; for (const s of DATA.slots) state.build[s.id] = null;
         state.comp = {}; state.aug = {};
         state.masteries = []; state.bar = {}; state.attr = {}; state.skills = {}; state.devotion = {};

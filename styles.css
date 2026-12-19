@@ -620,7 +620,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font); }
 .stat-grid, .cpb-count, .cp-level-input, .st-rank, .st-points, .st-tab-lvl, .mb-level, .tip-rank, .devo-count,
 .devo-con-prog, .aff-chip b, .ovl-row-lvl, .player-xref td, .stat-total, .stat-src, .stat-base { font-family: var(--font-num); }
 
-.overlay-panel, .class-panel, .totals, .alloc-skills, .preview-bar, .xref-wrap, .st-tooltip, .toast, .st-select-preview {
+.overlay-panel, .class-panel, .totals, .alloc-skills, .xref-wrap, .st-tooltip, .toast, .st-select-preview {
   border: 8px solid transparent; border-image: var(--t-box) 8 fill / 8px stretch;
   background: var(--surface); background-clip: padding-box; border-radius: 0; box-shadow: none; }
 /* full-screen windows are opaque (the 0.9 alpha is the game's tooltip background, kept for tooltips/toasts) */
@@ -795,11 +795,10 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .dz-rec { color: var(--text-dim); font-size: .72rem; overflow-wrap: anywhere; }
 @media (max-width: 420px) { .dz-dl { grid-template-columns: 1fr; } .dz-dl dt { margin-top: .2rem; } }
 
-/* route preview bar (DAT-12) */
-.preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem;
-  max-width: 620px; margin: 0 auto 1rem; padding: .5rem .75rem; }
-.preview-bar b { color: var(--gd-effect-heading); }
-.pv-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* route preview / kept guide row in the class panel (DAT-12, UX-23) */
+.cp-preview { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.cpp-name, .cp-preview [data-action=preview-guide] { flex-basis: 100%; }
+.cpp-name b { color: var(--gd-effect-heading); }
 /* allocated skills under the paperdoll (UX-9) */
 .alloc-skills { margin: 0 auto 1.25rem; max-width: 620px; padding: .75rem 1rem; }
 .as-grid { display: grid; grid-template-columns: 1fr; gap: .75rem; }
