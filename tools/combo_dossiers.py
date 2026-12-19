@@ -665,7 +665,8 @@ ATTR_WORD = {"phy": "Physique", "cun": "Cunning", "spi": "Spirit"}
 
 def ability_role(s):
     r = s["role"]
-    if r in ("attack", "default attack"):
+    if r in ("default attack", "WPS"): return "weapon"     # rides the weapon attack: replaces it or fires from it
+    if r == "attack":
         return "main" if is_main(s["cd"] or 0, s["dur"] or 0) else "cooldown"
     if r in ("summon",): return "summon"
     if r in ("timed buff", "transform", "debuff"): return "cooldown"
@@ -710,7 +711,7 @@ def mastery_reference(D, combos):
                      "cd": s["cd"] or 0, "lasts": s["dur"] or 0, "mods": [k["name"] for k in kids],
                      "deals": [l for l in LANES if l in deals], "boosts": [l for l in LANES if l in boosts], "rr": rr,
                      "via": {l: k for l in LANES if l in deals and (k := conv_kid(ms, s, l))}})   # lane reached only by a conversion
-    order = {"main": 0, "cooldown": 1, "summon": 2, "always": 3}
+    order = {"main": 0, "weapon": 1, "cooldown": 2, "summon": 3, "always": 4}
     rows.sort(key=lambda x: (order[x["role"]], x["tier"], x["n"]))
     straddle = [{"n": x["n"], "deals": [l for l in x["deals"] if l in tree_lanes], "via": x["via"],
                  "boosts": [l for l in x["boosts"] if l in tree_lanes]} for x in rows
@@ -737,7 +738,12 @@ def mastery_reference(D, combos):
             ni, nf = loadout_floor(C, R); n += ni; fb += nf
         k = max(paid, key=paid.get) if paid else None
         gives = supply[b][k] if k else 0
-        pairs.append({"b": b, "B": mname(b), "name": C["name"], "key": C["key"], "lanes": lanes,
+        theirs = {x["name"] for x in mastery_skills(b).values()}
+        by_lane = {r["lane"]: r for r in C["lanes"]}
+        support = [{"lane": l, "deal": uniq(x["n"] for x in by_lane[l]["deal"][1 - i]) if l in by_lane else [],
+                    "boost": [n for n in by_lane[l]["boost"] if n in theirs] if l in by_lane else [],
+                    "rr": [n for n in by_lane[l]["rr"] if n in theirs] if l in by_lane else []} for l in tree_lanes]
+        pairs.append({"b": b, "B": mname(b), "name": C["name"], "key": C["key"], "lanes": lanes, "support": support,
                       "solo": C["solo"][b], "bar": supply[b], "need": k, "gives": gives, "routes": len(C["plans"]), "left": round(sum(left) / len(left)) if left else None,
                       "paid": {x: round(v / len(C["plans"])) for x, v in paid.items()} if C["plans"] else {},
                       "items": n, "fallbacks": fb})
@@ -749,8 +755,8 @@ def mastery_reference(D, combos):
     for p in pairs: p["text"] = pair_attr_text(D, p)
     return X
 
-REF_ROLES = (("main", "Main attacks"), ("cooldown", "Cooldowns and lingering skills"), ("summon", "Summons"),
-             ("always", "Always-on: passives, toggles, procs, weapon pool skills"))
+REF_ROLES = (("main", "Main attacks"), ("weapon", "Weapon attacks: default-attack replacers and weapon pool skills"),
+             ("cooldown", "Cooldowns and lingering skills"), ("summon", "Summons"), ("always", "Always-on: passives, toggles, procs"))
 
 def deals_text(x):
     """'Physical, Pierce, Bleeding; Fire, Cold, Lightning with Discord': lanes a modifier's conversion opens go last."""
@@ -762,9 +768,9 @@ def deals_text(x):
 
 def ref_line(x):
     bits = [f"tier {x['tier']}"]
-    if x["role"] != "always" and x["cd"]: bits.append(f"{x['cd']:g}s cooldown")
+    if x["role"] not in ("always", "weapon") and x["cd"]: bits.append(f"{x['cd']:g}s cooldown")
     if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
-    if x["role"] == "always": bits.append(x["kind"])
+    if x["role"] in ("always", "weapon"): bits.append(x["kind"])
     if x["deals"]: bits.append("deals " + deals_text(x))
     if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
     if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
@@ -781,16 +787,21 @@ def pair_lead(D):
     return ""
 
 def pair_attr_text(D, p):
-    if not p["need"]:
-        return f"{p['B']}'s bar gives {p['bar']['phy']} Physique, {p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit; no route loadout to measure."
-    w = ATTR_WORD[p["need"]]
-    paid = _and([f"{v} {ATTR_WORD[k]}" for k, v in sorted(p["paid"].items(), key=lambda kv: -kv[1]) if v])
-    fb = (f"; every slot at max level" if not p["fallbacks"] else
-          f"; {p['fallbacks']} of {p['items']} items below max level for lack of points")
-    return (f"Gear asks most for {w}. {p['B']}'s bar gives {p['gives']} {w} ({p['bar']['phy']} Physique, "
-            f"{p['bar']['cun']} Cunning, {p['bar']['spi']} Spirit). Its {p['routes']} route "
-            f"loadout{'s' if p['routes'] != 1 else ''} spend on average {paid or 'no'} points on requirements, "
-            f"leaving {p['left']} of {ATTR_POINTS} for damage{fb}.")
+    """What the partner gives the page's mastery for its own lanes (hitters, boosts, resistance reduction per lane),
+    the lanes it leaves alone, then what its bar adds toward the pair's gear requirements."""
+    A, B, s = D["A"], p["B"], []
+    for x in p["support"]:
+        bits = ([f"hits it with {_and(x['deal'][:3])}"] * bool(x["deal"]) + [f"boosts it with {_and(x['boost'][:3])}"] * bool(x["boost"])
+                + [f"lowers its resistance with {_and(x['rr'][:3])}"] * bool(x["rr"]))
+        if bits: s.append(f"{x['lane']}: {B} {_and(bits)}.")
+    if not s: s.append(f"{B} adds nothing to {A}'s lanes.")
+    else:
+        none = [x["lane"] for x in p["support"] if not (x["deal"] or x["boost"] or x["rr"])]
+        if none: s.append(f"Nothing for {_and(none)}.")
+    if p["need"]:
+        s.append(f"{B}'s bar adds {p['gives']} {ATTR_WORD[p['need']]}, the attribute the pair's gear asks most for" + (
+            "." if not p["fallbacks"] else f"; {p['fallbacks']} of {p['items']} items still sit below max level."))
+    return " ".join(s)
 
 # ---------------------------------------------------------------- attributes (DAT-10)
 # Points go first to what the wanted gear requires, the rest to the attribute that boosts the main lane. Which
@@ -3771,11 +3782,12 @@ def to_md(D):
         if X["pairLead"]: w(f"*{X['pairLead']}*\n")
         for p in X["pairs"]:
             w(f"### {p['name']} (with {p['B']})\n")
+            w(f"{pair_attr_text(D, p)}\n")
             for l in p["lanes"]:
                 w(f"- {'**' + l['lane'] + '**' if l['strong'] else l['lane'] + ' (thin)'}: {D['A']} {', '.join(l['mine']) or '-'}; "
                   f"{p['B']} {', '.join(l['theirs']) or '-'}")
             if not p["lanes"]: w("- No shared lane: the pair works through debuffs, conversions or pets.")
-            w(f"- {pair_attr_text(D, p)}\n")
+            w("")
     guides = [(r, R["guide"]) for r, R in zip((tc or {}).get("routes", []), D["plans"]) if R.get("guide")]
     if guides:   # DAT-13: each route walked through every section
         w("## Build guides\n")

@@ -2258,14 +2258,15 @@
         return [own.length ? esc(own.join(", ")) : "", ...Object.entries(by).map(([k, ls]) => `${esc(ls.join(", "))} with ${ref(k)}`)]
           .filter(Boolean).join("; ");
       };
-      const ROLES = [["main", "Main attacks"], ["cooldown", "Cooldowns and lingering skills"], ["summon", "Summons"],
-        ["always", "Always-on"]];
+      const ROLES = [["main", "Main attacks"], ["weapon", "Weapon attacks"], ["cooldown", "Cooldowns and lingering skills"],
+        ["summon", "Summons"], ["always", "Always-on"]];
       out.push(`<h3>Abilities by role</h3>`);
       for (const [k, head] of ROLES) {
         const xs = RF.roles.filter((x) => x.role === k);
         if (xs.length) out.push(`<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
           row(`${sk(x.n)}${x.mods.length ? ` <span class="muted">+ ${refs(x.mods)}</span>` : ""} <span class="dz-tag">tier ${x.tier}${
-            k !== "always" && x.cd ? ` · ${secs(x.cd)}` : ""}${x.lasts ? ` · lasts ${x.lasts}s` : ""}${k === "always" ? ` · ${esc(x.kind)}` : ""}</span>`,
+            k !== "always" && k !== "weapon" && x.cd ? ` · ${secs(x.cd)}` : ""}${x.lasts ? ` · lasts ${x.lasts}s` : ""}${
+            k === "always" || k === "weapon" ? ` · ${esc(x.kind)}` : ""}</span>`,
             [x.deals.length && `deals ${deals(x)}`, x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
               x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`].filter(Boolean).join(" · "))).join("")}</ul></div>`);
       }
@@ -2277,10 +2278,10 @@
           p.skills.length ? `${p.skills.map(sk).join(", ")} <span class="muted">(${p.pts} points at full rank)</span>` : none)).join("")}</ul>`);
       out.push(`<h3>Pairings</h3>${RF.pairLead ? `<p class="dz-lead">${prose(RF.pairLead)}</p>` : ""}`);
       for (const p of RF.pairs) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(p.name)} <span class="dz-tag">with ${esc(p.B)}</span></div>
+        <p class="dz-sub">${esc(p.text)}</p>
         ${p.lanes.length ? `<dl class="dz-dl">${p.lanes.map((l) => `<dt>${esc(l.lane)}${l.strong ? "" : " (thin)"}</dt><dd>${
           `${esc(D.A)}: ${l.mine.length ? l.mine.map(sk).join(", ") : none}<br>${esc(p.B)}: ${l.theirs.length ? l.theirs.map(sk).join(", ") : none}`}</dd>`).join("")}</dl>`
           : `<p class="dz-sub">No shared lane: the pair works through debuffs, conversions or pets.</p>`}
-        <p class="dz-sub">${esc(p.text)}</p>
         <div class="dz-actions"><button data-action="pair-guide" data-b="${esc(p.b)}">Read the ${esc(p.name)} guide</button></div></div>`);
     }
     // hotbar
