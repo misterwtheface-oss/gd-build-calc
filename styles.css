@@ -831,11 +831,17 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .sb-sub { font-size: .8rem; }
 .sb-actions { display: flex; gap: .4rem; }
 .dz-card > button[data-action="route-preview"] { margin-top: .35rem; }
-/* phone header: the three actions share one row under the title, with narrower button ends */
-@media (max-width: 600px) { .header-actions button, .header-actions button.ghost { flex: 1 1 0; min-width: 0; padding: 0; border-width: 0 14px; border-image-width: 0 14px; } }
+/* phone header: the actions sit under the title, two per row (four with highlights), with narrower button ends */
+@media (max-width: 600px) { .header-actions { flex-wrap: wrap; }
+  .header-actions button, .header-actions button.ghost { flex: 1 1 calc(50% - .35rem); min-width: 0; padding: 0; border-width: 0 14px; border-image-width: 0 14px; } }
 /* picker sort headings: text, not the game button skin, so they sit over their columns */
 .ovl-col, .ovl-col:hover, .ovl-col:active { border: 0; border-image: none; min-width: 0; height: auto; padding: .3rem 0;
   background: none; font-weight: 400; color: var(--gd-button-dim); }
 .ovl-col:hover, .ovl-col.on { color: var(--gd-button); }
 .ovl-row-title .ovl-row-name { white-space: normal; line-height: 1.15; }   /* full names: wrap, never cut */
 .ovl-cell, .ovl-cols .ovl-col:not(.ovl-col-name) { flex-basis: 2.2rem; }
+/* stat highlights (HL-2, HL-4): the game's colour pair, number light, name dark; a nameOnly line's number stays plain */
+.hl-label { flex: 1 1 12rem; min-width: 0; }
+.hl, .tip-stats .hl, .tip-mech .hl { color: var(--hl-t); }
+.hl b, .tip-stats .hl b, .tip-mech .hl b { color: var(--hl-n); }
+.tip-stats .hl-name b, .tip-mech .hl-name b { color: var(--gd-text); }

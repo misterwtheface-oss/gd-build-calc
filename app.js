@@ -29,8 +29,16 @@
   // Feature toggles (rule A-feature-toggle). synergy: the shared damage-type edges are guessed from field
   // names, not proven from game data (A-tags-from-code); hidden until rebuilt through the synergy-graph skill.
   // dossier: the per-combination guide (DAT-4), generated into dossiers.js by tools/combo_dossiers.py.
-  const FEATURES = { synergy: false, dossier: true };
+  // highlights: the stat highlight list and its game text file (HL-1..HL-5), data in highlights.js (tools/highlights.mjs).
+  const FEATURES = { synergy: false, dossier: true, highlights: true };
   const DOSS = window.GD_DOSSIERS || { combos: {}, single: {}, records: {} };
+  // stat highlights (D-019): stats by label (the saved key) and by the record field their tooltip line is keyed by;
+  // colour pairs { light, dark } of the game's text colour codes, and each code's colour (Engine.dll, HL-5)
+  const HL = window.GD_HL || { stats: [], codes: null, routes: {} };
+  const hlByLabel = new Map(HL.stats.map((s) => [s.l, s]));
+  const hlByKey = new Map(HL.stats.flatMap((s) => (s.k || []).map((k) => [k, s])));
+  const hlPairs = (HL.codes && HL.codes.pairs) || {};
+  const hlRGB = (HL.codes && HL.codes.letters) || {};
 
   const byId = new Map((DATA.items || []).map((it) => [it.id, it]));
   // components and augments (CRAFT-1): one of each per gear item, if the item's class is in its `fits`
@@ -79,6 +87,7 @@
     edge: "off",              // synergy focus: "off" | "all" | <damage-type key>
     preview: null,            // a guide route on trial: { name, prev, a, b, i, route } (prev = the saved build it stands in for)
     guide: null,              // UX-23: the kept route's guide link { a, b, route } (route NAME: indexes change on regeneration)
+    hl: {},                   // HL-2: highlighted stats { <stat label>: <colour pair name> }
   };
 
   // the shared damage-type edges for the two selected masteries (null unless 2 selected + shared)
@@ -115,12 +124,15 @@
              comp: v.comp || {}, aug: v.aug || {},
              difficulty: (v.v || 0) >= 4 && DIFFICULTIES.includes(v.difficulty) ? v.difficulty : "Ultimate",
              guide: v.guide && typeof v.guide.route === "string" && typeof v.guide.a === "string"
-               ? { a: v.guide.a, b: typeof v.guide.b === "string" ? v.guide.b : null, route: v.guide.route } : null };
+               ? { a: v.guide.a, b: typeof v.guide.b === "string" ? v.guide.b : null, route: v.guide.route } : null,
+             // HL-2: optional like guide; a stat or colour no longer in the data drops out
+             hl: Object.fromEntries(Object.entries(v.hl && typeof v.hl === "object" ? v.hl : {})
+               .filter(([l, h]) => hlByLabel.has(l) && hlPairs[h])) };
   }
   function toSaved() {
     return { v: SAVE_VERSION, level: state.level, masteries: state.masteries, bar: state.bar, attr: state.attr, skills: state.skills,
              devotion: state.devotion, build: state.build, comp: state.comp, aug: state.aug, difficulty: state.difficulty,
-             ...(state.guide ? { guide: state.guide } : {}) };
+             ...(state.guide ? { guide: state.guide } : {}), ...(Object.keys(state.hl).length ? { hl: state.hl } : {}) };
   }
   function load() {
     try { return fromSaved(JSON.parse(localStorage.getItem(STORAGE_KEY))); } catch { return {}; }
@@ -129,7 +141,7 @@
   function persist() { if (!state.preview) localStorage.setItem(STORAGE_KEY, JSON.stringify(toSaved())); }
   // replace the whole build with a saved shape (a saved build, a share link, a guide route)
   function applySaved(v) {
-    Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {}, guide: null }, fromSaved(v));
+    Object.assign(state, { masteries: [], bar: {}, attr: {}, skills: {}, devotion: {}, build: {}, comp: {}, aug: {}, guide: null, hl: {} }, fromSaved(v));
     for (const s of DATA.slots || []) if (!(s.id in state.build)) state.build[s.id] = null;
     legalizeSkills(); legalizeDevotion(); trimToBudget(); trimAttrToBudget(); handsRule("mainhand");
   }
@@ -986,7 +998,8 @@
     const build = {};
     for (const s of DATA.slots || []) build[s.id] = (plan.load || {})[s.id] || null;
     return { v: SAVE_VERSION, level: PROG.maxLevel, masteries: cids, bar, attr, skills, devotion, build,
-             comp: { ...(plan.comp || {}) }, aug: { ...(plan.aug || {}) }, difficulty: "Ultimate" };   // a level-100 build: every quest point
+             comp: { ...(plan.comp || {}) }, aug: { ...(plan.aug || {}) }, difficulty: "Ultimate",   // a level-100 build: every quest point
+             hl: hlRoute(D, i) };
   }
   function previewRoute(i) {
     const D = curGuide; if (!D || !D.plans || !D.plans[i]) return;
@@ -1011,6 +1024,98 @@
     applySaved(prev); persist(); renderApp();
   }
 
+  // ══ STAT HIGHLIGHTS (HL-1..HL-5, D-019) ══════════════════════════════════════
+  // The build's list of tooltip stats, each with a colour pair of the game's own text colour codes. Download writes it
+  // as a text override for Grim Dawn's Settings\text_en folder: the game loads it at start and draws those lines with
+  // the number in the light code and the name in the dark one. The same list colours this app's tooltips (HL-4).
+  // A route preview brings its route's list (HL-3, tools/highlights.mjs); edits then belong to the build.
+  function hlRoute(D, i) {
+    const list = ((D.b ? HL.routes.combos : HL.routes.single) || {})[D.key]?.[i] || [];
+    return Object.fromEntries(list.map(([si, hue]) => [HL.stats[si]?.l, hue]).filter(([l, h]) => l && hlPairs[h]));
+  }
+  // a game text line recoloured: its colour codes dropped, then each number run (a placeholder or a range of them,
+  // with its sign and %) takes the light code and each word run the dark one. A line whose number the game prints in
+  // code (nameOnly) is all words.
+  const HL_NUM = /([+-]?\{[+-]?%[^}]*\}(?:\s*-\s*\{[+-]?%[^}]*\})?%?)/;
+  function hlRecolour(text, pair) {
+    return text.replace(/\{\^\w\}/g, "").split(HL_NUM).map((part, j) => !part.trim() ? part
+      : `{^${j % 2 ? pair.light : pair.dark}}${part}`).join("");
+  }
+  // the override file: UTF-8 with BOM and CRLF, as the game's own tags files
+  function hlFileText() {
+    const lines = ["# Grim Dawn stat highlights from the GD Build Calculator (" + (comboName() || "no class") + ")"];
+    for (const [label, hue] of Object.entries(state.hl)) {
+      const s = hlByLabel.get(label), pair = hlPairs[hue]; if (!s || !pair) continue;
+      for (const [tag, text] of Object.entries(s.t)) lines.push(`${tag}=${hlRecolour(text, pair)}`);
+    }
+    return "﻿" + lines.join("\r\n") + "\r\n";
+  }
+  function hlDownload() {
+    const url = URL.createObjectURL(new Blob([hlFileText()], { type: "text/plain;charset=utf-8" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: HL.codes?.file || "tags_highlights.txt" });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Put ${a.download} in Documents\\My Games\\Grim Dawn\\Settings\\text_en, then start the game`);
+  }
+  // in-app colours for a tooltip line keyed by its record field (HL-4): CSS variables read by .hl
+  function hlStyle(field) {
+    const s = field && hlByKey.get(field), pair = s && hlPairs[state.hl[s.l]];
+    return pair ? { css: `--hl-n:${hlRGB[pair.light]};--hl-t:${hlRGB[pair.dark]}`, nameOnly: !!s.n } : null;
+  }
+  // a stat label shown in its colours: N runs light, words dark
+  const hlSample = (label, hue) => {
+    const pair = hlPairs[hue];
+    return `<span class="hl" style="--hl-n:${hlRGB[pair.light]};--hl-t:${hlRGB[pair.dark]}">${esc(label).split(/([+-]?N%?)/)
+      .map((p, j) => j % 2 ? `<b>${p}</b>` : p).join("")}</span>`;
+  };
+  function openHighlights() {
+    const scroller = document.querySelector("#detail-overlay-root .detail-main"), top = scroller ? scroller.scrollTop : 0;
+    const hues = Object.entries(hlPairs);
+    const rows = Object.entries(state.hl).map(([label, hue]) => `<div class="sb-row">
+      <span class="hl-label">${hlSample(label, hue)}</span>
+      <span class="sb-actions"><select class="diff-select" data-role="hl-hue" data-label="${esc(label)}" aria-label="Colour">${hues.map(([h, p]) =>
+        `<option value="${esc(h)}"${h === hue ? " selected" : ""}>${esc(p.name || h)}</option>`).join("")}</select>
+      <button class="ghost" data-action="hl-del" data-label="${esc(label)}">Remove</button></span></div>`).join("");
+    const opts = HL.stats.filter((s) => !(s.l in state.hl)).map((s) => `<option value="${esc(s.l)}"></option>`).join("");
+    const n = Object.keys(state.hl).length;
+    renderDetail("Manage highlights", `<div class="sb-save">
+        <input class="sb-input" list="hl-stats" data-role="hl-pick" placeholder="Find a stat" aria-label="Find a stat">
+        <datalist id="hl-stats">${opts}</datalist><button data-action="hl-add">Add stat</button></div>
+      ${rows || `<p class="muted">No highlighted stats.</p>`}`,
+      `${n ? `<button class="ghost" data-action="hl-clear">Clear list</button>` : ""}
+       <button data-action="hl-file"${n && hues.length ? "" : " disabled"}>Download file</button>`);
+    const s2 = document.querySelector("#detail-overlay-root .detail-main"); if (s2) s2.scrollTop = top;
+  }
+  function hlAdd(label) {
+    if (!hlByLabel.has(label)) return toast("Pick a stat from the list");
+    const used = new Set(Object.values(state.hl)), hues = Object.keys(hlPairs);
+    state.hl[label] = hues.find((h) => !used.has(h)) || hues[0];
+    persist(); openHighlights();
+  }
+  if (FEATURES.highlights) {
+    const root = document.getElementById("detail-overlay-root");
+    root.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-action]"); if (!el) return;
+      switch (el.dataset.action) {
+        case "hl-add": hlAdd(root.querySelector('[data-role="hl-pick"]')?.value.trim()); break;
+        case "hl-del": delete state.hl[el.dataset.label]; persist(); openHighlights(); break;
+        case "hl-clear":
+          if (el.dataset.armed) { state.hl = {}; persist(); openHighlights(); }
+          else { el.dataset.armed = "1"; el.textContent = "Confirm clear"; }
+          break;
+        case "hl-file": hlDownload(); break;
+      }
+    });
+    root.addEventListener("change", (e) => {
+      const el = e.target;
+      if (el.dataset.role === "hl-hue" && hlPairs[el.value]) { state.hl[el.dataset.label] = el.value; persist(); openHighlights(); }
+      else if (el.dataset.role === "hl-pick" && hlByLabel.has(el.value.trim())) hlAdd(el.value.trim());
+    });
+    document.getElementById("app").addEventListener("click", (e) => {
+      if (e.target.closest('[data-action="highlights"]')) openHighlights();
+    });
+  }
+
   // ══ HOME VIEW ════════════════════════════════════════════════════════════════
   function renderApp() {
     const app = document.getElementById("app");
@@ -1025,6 +1130,7 @@
         <div class="header-actions">
           <button class="ghost" data-action="builds">Manage builds</button>
           <button class="ghost" data-action="share">Share build</button>
+          ${FEATURES.highlights ? `<button class="ghost" data-action="highlights">Manage highlights</button>` : ""}
           <button class="ghost" data-action="clear">Reset build</button>
         </div>
       </header>
@@ -1752,7 +1858,9 @@
     const specs = [...sc.tpl.matchAll(/\{(\d)\|([^}]*)\}/g)].reduce((o, m) => ((o[m[1]] = m[2]), o), {});
     const pv = (rr) => vals(rr).slice(0, sc.nx || 1).map((v, i) => tipNum(v, specs[i] || "t")).join("-");
     const more = nextR != null && pv(nextR) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(nextR))}</span>` : "";
-    return render(r, true) + more;
+    // HL-4: a highlighted stat in its colour pair (the game prints a nameOnly line's number uncoloured)
+    const hl = FEATURES.highlights && hlStyle(sc.field);
+    return hl ? `<span class="hl${hl.nameOnly ? " hl-name" : ""}" style="${hl.css}">${render(r, true)}</span>${more}` : render(r, true) + more;
   }
   // prerequisite (build-data `requires`; the game's skillDependancy lists add requiresAny / requiresAll)
   function skillReqMet(n, skills = state.skills) {

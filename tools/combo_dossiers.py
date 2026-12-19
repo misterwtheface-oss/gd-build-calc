@@ -1135,11 +1135,14 @@ def craft_for(table, cls, lanes, n=2, hands=None):
         if r.get("Class") != cls or not r.get("name") or r["name"].startswith("tag"):
             continue
         sc, why = craft_value(r, lanes)
-        if sc > 0:
-            g = {g for g, ks in CRAFT_GROUPS if any(top(r.get(k)) == 1 for k in ks)}
-            if hands is not None and not any(top(r.get(k)) == 1 for k in hands):
-                g.discard("weapons")
-            rows.append({"n": re.sub(r"^\^\w", "", r["name"]).strip(), "fits": fits_text(r), "why": why, "s": sc, "g": g})
+        if sc <= 0:                      # CRAFT-3: a defensive craft ranks below every lane pick, by its resistances
+            sc = -1 + craft_general(r)
+            why = [f"+{v:g}% {RESIST_WORD.get(t, t)} resistance" for t, v in resist_of(r).items()] or ["defensive"]
+            if sc <= -1: continue
+        g = {g for g, ks in CRAFT_GROUPS if any(top(r.get(k)) == 1 for k in ks)}
+        if hands is not None and not any(top(r.get(k)) == 1 for k in hands):
+            g.discard("weapons")
+        rows.append({"n": re.sub(r"^\^\w", "", r["name"]).strip(), "fits": fits_text(r), "why": why, "s": sc, "g": g})
     rows.sort(key=lambda x: (-x["s"], x["n"]))
     out, seen = [], set()
     for g, _ in CRAFT_GROUPS:            # one line per name (augments repeat across faction ranks)
@@ -2518,6 +2521,13 @@ def fx_of(recs, rank=None):
         aspd += top_(r.get("characterAttackSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
         cspd += top_(r.get("characterSpellCastSpeedModifier")) + top_(r.get("characterTotalSpeedModifier"))
         flat0 = dict(flat)
+        # DAT-39: "Total Damage Modified by X%" (DamageAttributeAbsMod_DamageMultiplier::AddModifierToAccumulator
+        # @ 0x10150b80) adds a type 0x3d CombatAttribute, the same "% Total Damage" bucket as offensiveTotalDamageModifier
+        # (ModifyDamage @ 0x100dda00, PROCEDURAL_MAP); its Chance field gates it, so it counts at its expected share
+        dm = top_(r.get("offensiveDamageMultModifier"))
+        if dm:
+            ch = top_(r.get("offensiveDamageMultModifierChance"))
+            tot += dm * (ch / 100 if ch else 1)
         mm = defaultdict(dict)
         for f, v in r.items():
             m = RE_FX.match(f)
@@ -2613,7 +2623,9 @@ def build_profile(skill_paths, stars=(), main=None):
         f = fx_of(recs)
         if s["role"] in GLOBAL_ROLES:
             glob.append(f); continue
-        wdp = max([top(r.get("weaponDamagePct")) for r in recs] + [0]) / 100
+        # DAT-39: a modifier's % weapon damage adds to its base skill's (Tremor -85 on Forcewave 465 = 380)
+        wdp = max(0, max([top(r.get("weaponDamagePct")) for _, r in chain(p)] + [0])
+                  + sum(top(rec(q).get("weaponDamagePct")) for q in kids[p])) / 100
         if not (f["flat"] or wdp): continue
         cd = fam_cooldown(s["cd"], [rec(q) for q in kids[p]])
         w = (("main", not wdp) if p == main else (("wps", wps_weight(recs)) if wps_on else None) if s["role"] == "WPS"
@@ -3029,7 +3041,78 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
             if cands:
                 sc, _, x, why = max(cands, key=lambda c: (c[0], c[1]))
                 out[sid] = (x, why)
+    fill_crafts(pick, comp, aug, skill_paths, stars)
     return pick, comp, aug, {k: attr_points(v - free[k]) for k, v in need.items() if attr_points(v - free[k])}, runner
+
+# CRAFT-3: a craft slot no damage pick fills closes the build's resistance gaps (user 2026-12-18). Target: the 80% cap
+# after the Ultimate penalty (DATA difficulty: -50% Fire / Cold / Lightning / Acid / Pierce, -25% Aether / Chaos /
+# Vitality / Bleeding); Physical has no penalty and no 80% target. Sources counted: the gear, the crafts already picked,
+# the build's passive / toggle / buff skills at top rank and the devotion stars (set bonuses are not counted).
+RESIST_CAP = 80
+RESIST_PEN = {k[len("defensive"):]: v for k, v in (DATA.get("difficulty") or {}).get("Ultimate", {}).items()}
+RESIST_WORD = {"Poison": "Acid", "Life": "Vitality"}
+
+def resist_of(r):
+    """{type: % resistance} of a record; Elemental counts to Fire, Cold and Lightning."""
+    out = defaultdict(float)
+    for f, v in r.items():
+        m = RE_RESIST.match(f)
+        if m and top(v) and m.group(1) != "Physical":
+            for t in (("Fire", "Cold", "Lightning") if m.group(1) == "Elemental" else (m.group(1),)):
+                out[t] += top(v)
+    return out
+
+def resist_gaps(recs, stars=()):
+    have = defaultdict(float)
+    for r in recs:
+        for t, v in resist_of(r).items(): have[t] += v
+    for t, v in resist_of({x["field"]: x["value"] for x in stars if RE_RESIST.match(x["field"])}).items(): have[t] += v
+    return {t: max(0.0, RESIST_CAP - pen - have[t]) for t, pen in ((t, -p) for t, p in RESIST_PEN.items()) if t != "Physical"}
+
+def craft_general(r):
+    """A craft's defensive worth with no resistance gap left: resistances in total, then health, DA, armour; last, a
+    utility skill (a medal emblem's movement rune) so no slot stays empty."""
+    v = 0.01 * sum(resist_of(r).values()) + sum(0.001 * top(r.get(f)) for f, _, w in GENERAL if w < 1)
+    return v or (1e-6 if r.get("skillGrants") else 0)
+
+def fill_crafts(pick, comp, aug, skill_paths, stars):
+    """CRAFT-3: fill every empty component / augment slot, greedily: each step takes the craft (in any empty slot) that
+    closes the most open resistance (min(value, gap) summed), then lowers the gaps; once none closes a gap, the best
+    craft_general pick. In place; the why names what it closes."""
+    recs = [ITEMS.get(GEAR_RAW.get(it["id"])) or {} for it, _ in pick.values()]
+    recs += [(COMPONENTS if out is comp else AUGMENTS).get(CRAFT_RAW.get(x["id"])) or {}
+             for out in (comp, aug) for x, _ in out.values()]
+    recs += [r for p in skill_paths if (skill_of(p) or {}).get("role") in GLOBAL_ROLES for _, r in chain(p)]
+    gaps = resist_gaps(recs, stars)
+    open_ = [(sid, it, table, out) for sid, (it, _) in pick.items()
+             for table, out in ((DATA["components"], comp), (DATA["augments"], aug)) if sid not in out]
+    while open_:
+        best = None
+        for j, (sid, it, table, out) in enumerate(open_):
+            raw_t = COMPONENTS if table is DATA["components"] else AUGMENTS
+            for x in table:
+                if it["cls"] not in (x.get("fits") or []): continue
+                raw = raw_t.get(CRAFT_RAW.get(x["id"]))
+                if not raw: continue
+                rs = resist_of(raw)
+                close = sum(min(v, gaps.get(t, 0)) for t, v in rs.items())
+                key = (close, craft_general(raw), x["levelReq"] or 0)
+                if key[0] <= 0 and key[1] <= 0: continue
+                if best is None or key > best[0]: best = (key, j, x, rs)
+        if best is None: break
+        (close, gen, _), j, x, rs = best
+        sid, it, table, out = open_.pop(j)
+        x_raw = (COMPONENTS if out is comp else AUGMENTS).get(CRAFT_RAW.get(x["id"])) or {}
+        if close > 0:
+            shut = [t for t, v in rs.items() if gaps.get(t, 0) > 0]
+            why = [f"+{v:g}% {RESIST_WORD.get(t, t)} resistance" for t, v in rs.items()] + [
+                "closes " + _and([RESIST_WORD.get(t, t) for t in shut]) + " resistance toward the cap"]
+            for t, v in rs.items(): gaps[t] = max(0.0, gaps.get(t, 0) - v)
+        elif gen > 1e-6:
+            why = ["defensive: no resistance gap left"]
+        else:
+            why = ["utility: " + _and([g["name"] for g in x_raw.get("skillGrants") or []])]
+        out[sid] = (x, why)
 
 # Always-on stats that help any build whatever its damage type (route guides' optional paths, after the lane ones):
 # offence counts 1 per kind, defence 0.5.
@@ -3235,8 +3318,8 @@ def leads(D):
         s.append("A shield and a caster off-hand use the same slot, so the shield skills and the off-hand skills "
                  "exclude each other.")
     if (D["gear"].get("components") or D["gear"].get("augments")) and not single:
-        s.append("Every item also takes one component and one augment; the lists below are the ones that add to these "
-                 "lanes, with the item kinds each fits.")
+        s.append("Every item but a relic also takes one component and one augment; the lists below put the ones that "
+                 "add to these lanes first, then defensive ones for the armour that has none, with the item kinds each fits.")
     if D["gear"].get("dual"): s.append("Items that add skill ranks to both masteries are the natural centrepieces.")
     if D["gear"].get("plus") and not single: s.append(f"Items that add ranks to {A} skills (such as {_and(D['gear']['plus'][:3])}) let the tree go past its normal caps.")
     P["gear"] = " ".join(s)

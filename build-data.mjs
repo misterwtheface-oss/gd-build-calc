@@ -897,3 +897,5 @@ execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), ".
 // authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
 { const up = unprintedFields(); if (up.length) console.log(`  tooltips: ${up.length} record fields have values no game tooltip code reads (not shown): ${up.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
 execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });
+// stat highlights (HL-1..HL-5): stat list, colour pairs and one list per guide route, from the dossiers just written
+execFileSync("node", [path.join("tools", "highlights.mjs"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });
