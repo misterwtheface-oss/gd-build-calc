@@ -61,6 +61,9 @@ const ELSEWHERE = { skillManaCost: ["SkillCostFormat", "ManaCost"], weaponDamage
   // armor: GAME::DefenseAttribute_BaseProtectionAbsorption reads it (funcs_0006.c:5274); the tag name is assembled at run
   // time, so the item / bonus form is chosen here: "X Armor" on an item, "+X Armor" on a skill or devotion
   defensiveProtection: ["DefenseAbsorptionProtectionPlus"] };
+const SKILL_ATTR = [["skillCooldownReduction", "SkillCooldownReduction"], ["skillCooldownReductionModifier", "SkillCooldownReductionModifier"],
+  ["skillManaCostReduction", "SkillManaCostReduction"], ["skillManaCostReductionModifier", "SkillManaCostReductionModifier"],
+  ["skillComboChargeSpendReduction", "SkillComboChargeSpendReduction"]];
 const CONV = { Poison: "Acid", Life: "Vitality" };
 
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -108,6 +111,18 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
   for (const [f, tags] of Object.entries(ELSEWHERE)) if (f !== "skillManaCost")
     basic(f, f === "defensiveProtection" && item ? ["DefenseAbsorptionProtection"] : tags,
       f === "weaponDamagePct" ? "offense" : f === "defensiveProtection" ? "defense" : "skill");
+  // skill cost / cooldown cuts (DAT-30): GAME::SkillAttributeVal_* / SkillAttributeMod_* read a value and a chance field
+  // and print the display tag the ctor names (SkillAttributeVal_CooldownReduction @ 0x10430050, funcs_0013.c:2858;
+  // _ManaCostReduction @ 0x10430080; _ComboChargeSpendReduction @ 0x104300e0; anchors.txt:427-525). With a chance the
+  // line reads "N% Chance of" first (Reprisal: a reset chance; Tremor has none: Forcewave loses its cooldown).
+  for (const [f, tag] of SKILL_ATTR) {
+    const v = arr(f), ch = arr(f + "Chance");
+    used.add(f); used.add(f + "Chance");
+    if (v) line(f, "skill", [f, f + "Chance"], (ph) => {
+      const t = gd(tag, [ph(v)]);
+      return ch ? gd("tagChanceOf", [ph(ch)]) + t : t;
+    });
+  }
 
   // a weapon's Armor Piercing: DamageAttribute_BasePhysical reads offensivePierceRatioMin with the base Physical
   // (LoadFromTable @ 0x10152eb0) and prints DamageBasePierceRatio (CreateText @ 0x10152f50)

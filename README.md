@@ -63,6 +63,8 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
 - **Route point check (DAT-26):** `python tools/check_route_points.py` sums every route's point split (bars + skill ranks,
   as Preview build spends them) against the level-100 Ultimate budget (248); lists any route off it, exit 1.
 - **Gear pick comparison (DAT-29 / DAT-31):** `python tools/compare_gear_picks.py <old dossiers.js> [<new>]` lists every route whose main hand / off-hand changed, with rarity, one- vs two-hander counts and mean attacks per second (old copy: `git show HEAD~1:dossiers.js > old.js`).
+- **Main-attack comparison (DAT-30):** `python tools/compare_main.py <from> <to> "<mod>|<mod>" [--only <combo>]` plans each route whose main attack is <from> twice (as is, and with <to> plus the modifiers as the main attack, gear limited to their weapons) and prints both damage figures.
+- **Item route census (DAT-38):** `python tools/item_routes.py "<item>" [<dossiers.js>]` lists the guide routes that equip an item, with slot and damage types.
 - **Gear score explainer (DAT-29 / DAT-31):** `python tools/explain_gear.py <id a> <id b> [--top N] [--items "Name" ...]` shows, per route of a pair, the attacks the damage model sees (main / cooldown / weapon pool / proc), the picked main hand and the top candidates with their damage gain; `--items` breaks a weapon's damage per second down per attack.
 - **Route weapon check (UX-11):** `python tools/check_route_weapons.py` applies the app's weapon rule to every route's
   skills and suggested fill against its gear loadout and lists switched-off skills, weapon clashes, more than one main

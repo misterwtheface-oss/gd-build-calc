@@ -1702,7 +1702,7 @@
   // hide raw internals that never appear on a tooltip
   const TIP_HIDE = new Set(["skillMaxLevel", "skillTier", "skillUltimateLevel", "skillChargeTime",
     "skillChargeDuration", "skillChargeTimeRanged", "excludeRacialDamage", "instantCast",
-    "skillManaCostReduction", "skillCooldownReduction", "projectileLaunchNumber", "skillChargeLevel"]);
+    "projectileLaunchNumber", "skillChargeLevel"]);
   // the game emits one fixed stat order; labels.json `cat` approximates it (mechanical → offense → …)
   const TIP_CAT = { skill: 0, offense: 1, dot: 2, resist: 3, cc: 4, conversion: 5, defense: 6, support: 7, misc: 8, auto: 9 };
 

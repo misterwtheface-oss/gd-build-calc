@@ -397,6 +397,14 @@ def drains(ms, s):
                     if k["name"] not in out[l]: out[l].append(k["name"])
     return out
 
+def fam_cooldown(base, kid_recs):
+    """DAT-30: a skill's cooldown with its modifiers: base + their skillCooldownTime (Frenetic Throw -3), then less their
+    unconditional skillCooldownReduction (Tremor 100% removes Forcewave's cooldown). A reduction with
+    skillCooldownReductionChance (Reprisal, Ulzuin's Chosen) is a chance to reset, not counted."""
+    t = max(0, (base or 0) + sum(top(r.get("skillCooldownTime")) for r in kid_recs))
+    red = sum(top(r.get("skillCooldownReduction")) for r in kid_recs if not r.get("skillCooldownReductionChance"))
+    return round(t * max(0, 1 - red / 100), 2)
+
 MAIN_CD = 2   # seconds: an attack at or under this can be pressed constantly
 def is_main(cd, lasts):
     """Main attack = pressed constantly: a cooldown of MAIN_CD or less and nothing left behind. An attack with an active
@@ -408,7 +416,7 @@ def hotbar_forms(ms, s, e):
     """The hotbar listing(s) of one attack. A child's skillCooldownTime is added to the base's (Frenetic Throw -3 puts
     Phantasmal Blades at 0s; Clean Sweep +3.8 gives Blade Arc a cooldown). A child that moves the skill across the
     main / cooldown line yields a second listing "only with" it, and the base listing says "not with" it.
-    skillCooldownReduction (a reset chance: Tremor, Reprisal) is not applied."""
+    An unconditional skillCooldownReduction counts too (fam_cooldown: Tremor makes Forcewave a main attack)."""
     base, lasts = e["cd"], s["dur"] or 0
     if lasts: e["lasts"] = lasts
     e["main"] = is_main(base, lasts)
@@ -416,14 +424,16 @@ def hotbar_forms(ms, s, e):
     for k in (ms[c] for c in s["children"]):
         if k["name"] not in e["mods"]:
             continue                                  # drained this lane (conversion): not part of this listing
-        d = top(rec(k["path"]).get("skillCooldownTime"))
-        if not d:
+        kr = rec(k["path"])
+        if not top(kr.get("skillCooldownTime")) and not top(kr.get("skillCooldownReduction")):
             continue
-        kcd = round(max(0, base + d), 2)
+        kcd = fam_cooldown(base, [kr])
         if is_main(kcd, lasts) == e["main"]:
             continue
         f = dict(e, cd=kcd, mods=[m for m in e["mods"] if m != k["name"]] + [k["name"]], main=not e["main"])
         f["cdOnly"] = k["name"]                       # cooldown notes stay apart from conversion ones (only/without)
+        wk = loadouts(k["weap"])                      # the modifier's own weapon need (Tremor: two-handers only)
+        if wk: f["cdOnly"] += f" ({wtext_keys(wk)})"
         out.append(f)
         e["mods"] = [m for m in e["mods"] if m != k["name"]]
         e["cdWithout"] = e.get("cdWithout", []) + [k["name"]]
@@ -919,8 +929,8 @@ def is_pet_route(r):
     return "pets" in (r.get("lane") or "").lower() or bool(re.search(r"\bpets?\b|\bsummon", r.get("name", ""), re.I))
 
 def main_cd(M, c, s, picked):
-    """A picked attack's cooldown with its picked modifiers' skillCooldownTime (as the hotbar counts it)."""
-    return max(0, (s["cd"] or 0) + sum(top(rec(M[c][k]["path"]).get("skillCooldownTime")) for k in s["children"] if k in picked))
+    """A picked attack's cooldown with its picked modifiers (fam_cooldown, as the hotbar counts it)."""
+    return fam_cooldown(s["cd"], [rec(M[c][k]["path"]) for k in s["children"] if k in picked])
 
 def one_each(M, picked, core):
     """A build runs one main attack and one Exclusive (user 2026-12-18): the route text also names alternatives ("Run X,
@@ -1358,7 +1368,7 @@ def route_guide(D, M, ids, r, R, gear):
     # rationale (role, what it adds with values, what its modifier changes, how it works with the other picks, cast order
     # and uptime, what it was chosen over), all from the records
     kids_of = lambda c, s: [M[c][k] for k in s["children"] if k in P]
-    fam_cd = lambda s, kids: max(0, round((s["cd"] or 0) + sum(top(rec(k["path"]).get("skillCooldownTime")) for k in kids), 2))
+    fam_cd = lambda s, kids: fam_cooldown(s["cd"], [rec(k["path"]) for k in kids])
     B = lambda n: f"**{n}**"
     UN = lambda s, kids: B(s["name"]) + (" with " + _and([B(k["name"]) for k in kids]) if kids else "")
 
@@ -2605,7 +2615,7 @@ def build_profile(skill_paths, stars=(), main=None):
             glob.append(f); continue
         wdp = max([top(r.get("weaponDamagePct")) for r in recs] + [0]) / 100
         if not (f["flat"] or wdp): continue
-        cd = (s["cd"] or 0) + sum(top(rec(q).get("skillCooldownTime")) for q in kids[p])
+        cd = fam_cooldown(s["cd"], [rec(q) for q in kids[p]])
         w = (("main", not wdp) if p == main else (("wps", wps_weight(recs)) if wps_on else None) if s["role"] == "WPS"
              else ("cd", cd) if cd > 0 else ("proc", 0.2))
         if w and w[1] is not None: attacks.append((w, wdp, f, p))
@@ -2663,6 +2673,7 @@ def build_damage(attacks, g):
     if busy > 1:                                   # more cooldown time than a second holds: each fires as often as fits
         uses = {i: (n / busy, k, r) for i, (n, k, r) in uses.items()}
     main_uses = max(0.0, 1 - busy) / d_main
+    atk_uses = main_uses + sum(n for n, _, _ in uses.values())   # every attack an on-attack trigger can roll on
     csum = sum(u[1] for u, *_ in attacks if u[0] == "wps")
     wsc = 1 / max(1.0, csum)
     Wflat = defaultdict(float)
@@ -2673,6 +2684,7 @@ def build_damage(attacks, g):
         if u[0] == "main": n, k, r = main_uses * (1 - min(1.0, csum)), k_main, r_main
         elif u[0] == "wps": n, k, r = main_uses * u[1] * wsc, k_main, r_main
         elif u[0] == "cd": n, k, r = uses[i]
+        elif u[0] == "onatk": n, k, r = min(atk_uses * u[1], 1 / u[2] if u[2] else float("inf")), 1.0, 1.0
         else: n, k, r = main_uses * u[1], 1.0, 1.0
         pre = defaultdict(float)
         for key, v in f["flat"].items(): pre[key] += v * k
@@ -2692,26 +2704,82 @@ def wps_weight(recs, rank=None):
     v = max([(at_rank(x.get("skillChanceWeight"), rank) if rank else top(x.get("skillChanceWeight"))) for x in recs] + [0])
     return min(1.0, v / 100)
 
-def granted_attacks(r, wps_on=True):
-    """DAT-29: the damaging skills an item grants, as extra build attacks at the level it grants them: once per cooldown
-    (a button), on default attacks at its chance (a weapon pool skill), or 0.1 of the main attack's uses (a proc)."""
+A_NOM = 2.0   # attacks per second assumed for an on-attack buff's uptime (fx_item is per item, not per build)
+CTL_CACHE = {}
+
+def controller(r):
+    """(triggerType, chanceToRun) of an item's itemSkillAutoController from the raw extract, newest pack first, or None.
+    SkillAutoCastController::AttackingEnemy @ 0x104329e0 -> AppraiseAndExecute @ 0x104332c0 rolls chanceToRun on each
+    attack and honours the skill's cooldown, apart from the weapon pool roll (DAT-38; funcs_0013.c:5314, :5852)."""
+    q = r.get("itemSkillAutoController")
+    if not isinstance(q, str) or not q: return None
+    if q not in CTL_CACHE:
+        CTL_CACHE[q] = None
+        for pack in ("gdx3", "gdx2", "gdx1", "base"):
+            f = os.path.join(EXT, "data", "raw", pack, q)
+            if not os.path.exists(f): continue
+            d = dict(l.rstrip("\n").split(",")[:2] for l in open(f, encoding="utf-8", errors="replace") if "," in l)
+            CTL_CACHE[q] = (d.get("triggerType"), float(d.get("chanceToRun") or 0))
+            break
+    return CTL_CACHE[q]
+
+def item_grants(r):
+    """[(records, level, controller or None)] of the skills an item grants; the controller drives its own skill only."""
     out = []
     for g in r.get("skillGrants") or []:
         if g.get("type") == "grantedSkill" and g.get("path"):
             recs = [x for _, x in chain(g["path"])]
+            if not recs: continue
             lv = g.get("level") or 1
             if isinstance(lv, str):                    # itemLevel/4+1 (the only shape in the data, any case)
                 m = re.fullmatch(r"itemlevel/(\d+)\+(\d+)", lv.replace(" ", "").lower())
                 lv = top(r.get("itemLevel")) / int(m.group(1)) + int(m.group(2)) if m else 1
-            lv = max(1, int(lv))
-            f = fx_of(recs, lv)
-            wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
-            cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
-            if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
-                w = ("wps", wps_weight(recs, lv)) if wps_on else None
-            else:
-                w = ("cd", cd) if cd else ("proc", 0.1)
-            if w and w[1] and (f["flat"] or wdp): out.append((w, wdp, f, None))
+            own = str(r.get("itemSkillName") or "").lower() == g["path"].lower()
+            out.append((recs, max(1, int(lv)), controller(r) if own else None))
+    return out
+
+def is_self_buff(recs):
+    c = str(recs[0].get("Class", ""))
+    return c.startswith("Skill_Buff") and "Attack" not in c
+
+def fx_scale(fx, k):
+    return dict(flat={a: v * k for a, v in fx["flat"].items()}, pct={a: v * k for a, v in fx["pct"].items()},
+                tot=fx["tot"] * k, conv=[(a, b, f * k) for a, b, f in fx["conv"]], aspd=fx["aspd"] * k,
+                cspd=fx["cspd"] * k, wpn=[])
+
+def granted_buffs(r):
+    """DAT-38: an item's self buff cast on attack (Mindwarp: 3 s, no cooldown, 100% on attack) is part of the build's
+    global fx at its uptime: duration / the longer of its cooldown and the mean wait for a trigger at A_NOM attacks."""
+    out = []
+    for recs, lv, ctl in item_grants(r):
+        if not ctl or ctl[0] != "AttackEnemy" or not ctl[1] or not is_self_buff(recs): continue
+        cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
+        dur = max([at_rank(x.get("skillActiveDuration"), lv) for x in recs] + [0])
+        up = min(1.0, dur / max(cd, 1 / (A_NOM * ctl[1] / 100))) if dur else 0
+        if up: out.append(fx_scale(fx_of(recs, lv), up))
+    return fx_add(*out) if out else FX_EMPTY
+
+def granted_attacks(r, wps_on=True):
+    """DAT-29 / DAT-38: the damaging skills an item grants, as extra build attacks at the level it grants them: on
+    default attacks at its chance (a weapon pool skill); on every attack at its controller's chance, capped by its
+    cooldown (AttackEnemy: "onatk"); 0.1 of the main attack's uses for another trigger (hit, block, kill, crit); once per
+    cooldown (a button) or 0.1 of the main attack's uses with no controller. A trigger never takes main-attack time.
+    Self buffs cast on attack are global fx instead (granted_buffs)."""
+    out = []
+    for recs, lv, ctl in item_grants(r):
+        if ctl and ctl[0] == "AttackEnemy" and is_self_buff(recs): continue
+        f = fx_of(recs, lv)
+        wdp = max([at_rank(x.get("weaponDamagePct"), lv) for x in recs] + [0]) / 100
+        cd = max([at_rank(x.get("skillCooldownTime"), lv) for x in recs] + [0])
+        if str(recs[0].get("Class", "")).startswith("Skill_WPAttack"):   # fires on default attacks only
+            w = ("wps", wps_weight(recs, lv)) if wps_on else None
+        elif ctl and ctl[0] == "AttackEnemy":
+            w = ("onatk", ctl[1] / 100, cd)
+        elif ctl:
+            w = ("proc", 0.1)
+        else:
+            w = ("cd", cd) if cd else ("proc", 0.1)
+        if w and w[1] and (f["flat"] or wdp): out.append((w, wdp, f, None))
     return out
 
 def item_attacks(attacks, r, wps_on=True):
@@ -2731,7 +2799,9 @@ def item_attacks(attacks, r, wps_on=True):
 
 FX_CACHE = {}
 def fx_item(p, raw=None):
-    if p not in FX_CACHE: FX_CACHE[p] = fx_of([raw if raw is not None else ITEMS.get(p) or {}])
+    if p not in FX_CACHE:
+        r = raw if raw is not None else ITEMS.get(p) or {}
+        FX_CACHE[p] = fx_add(fx_of([r]), granted_buffs(r))   # DAT-38: with its on-attack self buff
     return FX_CACHE[p]
 
 def fx_hand(p, raw, slot):
