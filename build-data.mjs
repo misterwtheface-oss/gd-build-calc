@@ -33,6 +33,8 @@ const EXTRACT_ASSETS = path.join(EXTRACT, "assets");
 const ASSETS_DIR = "assets";
 const OUT = "data.js";
 const STRICT = process.argv.includes("--strict");
+// --data-only: stop after data.js / itemlinks.js / stamping; the guides + highlights tail takes ~10 min (Task Scheduler job)
+const DATA_ONLY = process.argv.includes("--data-only");
 
 const errors = [], warnings = [];
 const readJSON = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
@@ -639,6 +641,24 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
   }
   skilltree.links = { nodes, ch, links, combos: progression.dualClassNames || {} };
   console.log(`  synergy: ${links.length} cross-mastery skill links over ${ch.length} channels (graph: ${g.stats.links} links)`);
+  // item card "Works with" (user 2026-12-19): every link between a shipped item and a tree skill, either direction,
+  // grouped per item by channel -> itemlinks.js (window.GD_IL, deferred like dossiers.js): items[id] = [[ch, node...]]
+  const shipped = new Set(items.map((i) => i.id)), ilCh = [], ilChIdx = new Map(), byItem = new Map();
+  for (const l of g.links) {
+    const fi = l.from.startsWith("item:"), ti = l.to.startsWith("item:");
+    if (fi === ti) continue;
+    const [it, sk] = fi ? [l.from, l.to] : [l.to, l.from];
+    const id = it.slice(5).replace(/\//g, "_"), n = idx.get(sk);
+    if (n === undefined) continue;                        // a devotion end (cut in the graph) or a non-tree skill
+    if (!shipped.has(id)) { errors.push(`item link to an item the app does not ship: ${it}`); continue; }
+    if (!ilChIdx.has(l.ch)) { ilChIdx.set(l.ch, ilCh.length); ilCh.push(l.ch); }
+    const m = byItem.get(id) || byItem.set(id, new Map()).get(id), c = ilChIdx.get(l.ch);
+    (m.get(c) || m.set(c, new Set()).get(c)).add(n);
+  }
+  const ilItems = {};
+  for (const [id, m] of [...byItem].sort()) ilItems[id] = [...m].sort((a, b) => a[0] - b[0]).map(([c, ns]) => [c, ...[...ns].sort((a, b) => a - b)]);
+  fs.writeFileSync("itemlinks.js", `window.GD_IL = ${JSON.stringify({ ch: ilCh, items: ilItems })};\n`);
+  console.log(`  item links: ${byItem.size} items to tree skills over ${ilCh.length} channels -> itemlinks.js`);
 }
 
 // ── devotion (galaxy image + FULL allocation model) ─────────────────────────
@@ -860,6 +880,7 @@ fs.writeFileSync("precache-list.json", JSON.stringify({ version: listVersion, as
 console.log(`Wrote ${OUT} (window.${ACRONYM}_DATA) — ${items.length} items, ${iconCount} icons; precache-list.json (${precache.length}).`);
 // stamp index.html (+ sw.js BUILD) from the new data.js / app.js / styles.css
 execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), "."], { stdio: "inherit" });
+if (DATA_ONLY) { console.log("--data-only: guides and highlights not rebuilt"); process.exit(0); }
 // combo guides (DAT-4/5): one dossier per mastery pair, from the skill trees just written into data.js, with the
 // authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
 { const up = unprintedFields(); if (up.length) console.log(`  tooltips: ${up.length} record fields have values no game tooltip code reads (not shown): ${up.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }

@@ -3580,6 +3580,21 @@ def check_notes(D):
 
 DEVOTION_NAMES = [d["name"] for e in ME["edges"] for d in e.get("devotions", [])] + [d["name"] for d in ME["devotions"].values()]
 
+def pair_links(a, b):
+    """DAT-4 on the DAT-3 links: the cross-mastery links between two trees (data.js skilltree.links, the app's Synergy
+    data), as [(channel, [(from name, from class, [to names])])], channels by link count."""
+    LK = DATA["skilltree"]["links"]
+    cls_of = lambda i: re.search(r"playerclass(\d\d)/", LK["nodes"][i]).group(1)
+    name = {n["skill"]: n["name"] for c in TREE.values() for n in c["nodes"]}
+    by = defaultdict(lambda: defaultdict(list))
+    for f, t, c in LK["links"]:
+        if {cls_of(f), cls_of(t)} == {a, b}:
+            tn = name[LK["nodes"][t]]
+            if tn not in by[c][f]: by[c][f].append(tn)
+    order = sorted(by, key=lambda c: (-sum(len(v) for v in by[c].values()), LK["ch"][c]["name"]))
+    return [(LK["ch"][c]["name"], [(name[LK["nodes"][f]], cls_of(f), ts) for f, ts in by[c].items()]) for c in order]
+
+
 # ---------------------------------------------------------------- markdown view of the same data
 def to_md(D):
     T = lambda c: D["A"] if c == D["a"] else D["B"]
@@ -3597,10 +3612,9 @@ def to_md(D):
         if D["strong"]: w(f"- **Main damage lanes, strongest first:** {', '.join(D['strong'])}.")
         if D["thin"]: w(f"- **Minor lanes** (a skill or a boost, not a build): {', '.join(D['thin'])}.")
     else:
-        if D["strong"]: w(f"- **Shared damage lanes, strongest first:** {', '.join(D['strong'])}.")
-        if D["thin"]: w(f"- **Thin overlaps** (one tree barely touches them): {', '.join(D['thin'])}.")
-    if not single and not D["strong"] and not D["thin"]:
-        w("- **No damage lane is fed by both trees.** The pairing works through debuffs, conversions or pets instead.")
+        PL = pair_links(D["a"], D["b"])
+        w(f"- **Joined by:** {', '.join(ch for ch, _ in PL[:6])}." if PL else
+          "- **Not linked:** no skill of one tree feeds a skill of the other.")
     for c in D["ids"]:
         if D["solo"][c]: w(f"- **{T(c)} alone** also brings: {', '.join(D['solo'][c])}.")
     if D["exclusive"]:
@@ -3620,20 +3634,18 @@ def to_md(D):
             for x in tc["watch"]: w(f"- {x}")
     P = D["lead"]
     lead = lambda k: w(f"*{P[k]}*\n") if P.get(k) else None
-    w("\n## 1. Damage lanes the tree feeds\n" if single else "\n## 1. Damage lanes both trees feed\n")
-    lead("lanes")
+    w("\n## 1. Damage lanes the tree feeds\n" if single else "\n## 1. How the trees connect\n")
+    if single: lead("lanes")
+    for ch, rows in ([] if single else PL):
+        w(f"**{ch}**\n")
+        for f, c, ts in rows: w(f"- {f} *({T(c)})* -> {', '.join(ts)}")
+        w("")
     if D["lanes"] and single:
         w(f"| Lane | Weight | Deals | Boosts | RR |")
         w("|---|---|---|---|---|")
         for r in D["lanes"]:
             w(f"| **{r['lane']}** | {r['w'][0]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
               f"{', '.join(n + (f' ({r["boostOnly"][n]})' if n in r['boostOnly'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
-    elif D["lanes"]:
-        w(f"| Lane | Weight {D['A'][:4]}/{D['B'][:4]} | {D['A']} deals | {D['B']} deals | Boosts (both) | RR (both) |")
-        w("|---|---|---|---|---|---|")
-        for r in D["lanes"]:
-            w(f"| **{r['lane']}** | {r['w'][0]:g} / {r['w'][1]:g} | {', '.join(map(dl, r['deal'][0])) or '-'} | "
-              f"{', '.join(map(dl, r['deal'][1])) or '-'} | {', '.join(n + (f' ({r["boostOnly"][n]})' if n in r['boostOnly'] else '') for n in r['boost']) or '-'} | {', '.join(r['rr']) or '-'} |")
     w("\n## 2. The hotbar - the few buttons you press\n")
     lead("hotbar")
     def fl(e):

@@ -91,13 +91,17 @@
   // DAT-3: the synergy links between the two picked masteries (null unless 2 picked and linked). ST.links packs the
   // extract's synergy graph: links = [from node, to node, channel]; `from` produces the channel, `to` consumes it.
   // shared = the channels that join them, most links first; roles = per skill path, the channels it feeds / is fed by.
-  let edgeCache = null;
+  // the links between two masteries' skills (one lookup for the Synergy drop-down and the combo guides)
+  const edgeCache = new Map();
   function currentEdge() {
-    if (!FEATURES.synergy || state.masteries.length !== 2 || !ST.links) return null;
-    const key = state.masteries.map((c) => Number(c)).sort((a, b) => a - b).join("");
-    if (edgeCache && edgeCache.key === key) return edgeCache.e;
+    return state.masteries.length === 2 ? edgeFor(state.masteries) : null;
+  }
+  function edgeFor(pair) {
+    if (!FEATURES.synergy || !ST.links) return null;
+    const key = pair.map((c) => Number(c)).sort((a, b) => a - b).join("");
+    if (edgeCache.has(key)) return edgeCache.get(key);
     const LK = ST.links, pre = (c) => `records/skills/playerclass${c}/`;
-    const pick = new Set(state.masteries.map(pre)), mOf = (i) => LK.nodes[i].slice(0, pre("00").length);
+    const pick = new Set(pair.map(pre)), mOf = (i) => LK.nodes[i].slice(0, pre("00").length);
     const links = [], count = new Map();
     for (const l of LK.links) {
       const a = mOf(l[0]), b = mOf(l[1]);
@@ -107,7 +111,7 @@
     const shared = [...count].map(([c, n]) => ({ type: LK.ch[c].name, c, n, rr: LK.ch[c].cat === "Resistance Reduction" }))
       .sort((x, y) => y.n - x.n || x.type.localeCompare(y.type));
     const e = shared.length ? { combo: LK.combos[key] || "", shared, links } : null;
-    edgeCache = { key, e };
+    edgeCache.set(key, e);
     return e;
   }
   // the damage-type keys currently focused (null = off); "all" = every shared type, else the one picked
@@ -747,6 +751,20 @@
     const worn = [...gearState().active].some((sid) => slotParts(sid).includes(item));
     return `<h3>Granted / +Skills</h3><ul class="item-skills">${item.skills.map((g) => grantLineHTML(g, worn)).join("")}</ul>`;
   }
+  // Item links (user 2026-12-19): the skills this build has points in that the item links to in the synergy graph
+  // (itemlinks.js, window.GD_IL: either direction, grouped by channel), each with the channels that join them
+  function worksWithHTML(item) {
+    const IL = window.GD_IL, rows = FEATURES.synergy && IL && IL.items[item.id];
+    if (!rows || !ST.links) return "";
+    const by = new Map();
+    for (const [c, ...ns] of rows) for (const i of ns) {
+      const info = nodeByPath.get(ST.links.nodes[i]);
+      if (!info || !state.masteries.includes(info.cid) || !(state.skills[info.node.skill] > 0)) continue;
+      (by.get(info.node) || by.set(info.node, []).get(info.node)).push(IL.ch[c]);
+    }
+    if (!by.size) return "";
+    return `<h3>Works with</h3><ul class="item-skills">${[...by].map(([n, chs]) => `<li><span class="gs-link" data-gnode="${esc(n.skill)}">${esc(n.name)}</span> <span class="gs-tag">${esc(chs.join(", "))}</span></li>`).join("")}</ul>`;
+  }
   // UX-24 (D-018): one line of an item's or set tier's skills. "Grants" opens the granted skill's card (by record) with a
   // role tag, gear blue while the item is worn and active; "+N to" opens the tree skill's card, gear blue when it adds
   // ranks to a skill the build has points in, dimmed when the skill is already at its ultimate cap.
@@ -1288,7 +1306,7 @@
   }
   // one item's panel, shared by an expanded row and the equipped view: component + augment, then the item's stats
   function itemPanelHTML(it) {
-    return `${craftPickHTML(it)}${itemReqHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}${itemSetHTML(it)}`;
+    return `${craftPickHTML(it)}${itemReqHTML(it)}${itemStatsHTML(it)}${itemSkillsHTML(it)}${worksWithHTML(it)}${itemSetHTML(it)}`;
   }
   function refreshOverlay() {
     const panel = document.querySelector("#overlay-root .overlay-panel");
@@ -1841,7 +1859,7 @@
   // ══ DETAIL OVERLAY (item / trait / skill node) ════════════════════════════════
   function itemBodyHTML(it) {
     return `<div class="detail-sub muted">${esc(it.rarity)}${itemKind(it) ? " · " + esc(itemKind(it)) : ""}</div>${itemReqHTML(it)}
-      ${traitBannersHTML(it)}${itemSkillsHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}${itemSetHTML(it)}`;
+      ${traitBannersHTML(it)}${itemSkillsHTML(it)}${worksWithHTML(it)}<h3>Stats</h3>${itemStatsHTML(it)}${itemSetHTML(it)}`;
   }
   function openDetail(id) {
     const it = byId.get(id);
@@ -2183,10 +2201,12 @@
       <p>Only one <b>Exclusive</b> skill can be active at any one time (the game's rule). How two reductions of the
       same resistance stack is not yet traced in the game code.</p></details>`);
     // in short
-    const short = [];
-    if (D.strong.length) short.push(`<li><b>${single ? "Main lanes" : "Shared lanes"}:</b> ${D.strong.map(esc).join(", ")}</li>`);
-    if (D.thin.length) short.push(`<li><b>${single ? "Minor lanes" : "Thin overlaps"}:</b> ${D.thin.map(esc).join(", ")}</li>`);
-    if (!single && !D.strong.length && !D.thin.length) short.push(`<li><b>No shared lane:</b> the pair works through debuffs, conversions or pets</li>`);
+    const short = [], E = single ? null : edgeFor(ids);
+    if (single) {
+      if (D.strong.length) short.push(`<li><b>Main lanes:</b> ${D.strong.map(esc).join(", ")}</li>`);
+      if (D.thin.length) short.push(`<li><b>Minor lanes:</b> ${D.thin.map(esc).join(", ")}</li>`);
+    } else if (E) short.push(`<li><b>Joined by:</b> ${E.shared.slice(0, 6).map((d) => esc(d.type)).join(", ")}</li>`);
+    else short.push(`<li><b>Not linked:</b> no skill of one tree feeds a skill of the other</li>`);
     for (const c of ids) if (D.solo[c].length) short.push(`<li><b>${T(c)} alone:</b> ${D.solo[c].map(esc).join(", ")}</li>`);
     if (D.exclusive.length) short.push(`<li><b>Exclusive, pick one:</b> ${D.exclusive.map((x) => `${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`).join(", ")}</li>`);
     if (D.pets) short.push(`<li><b>Pets:</b> ${single ? "yes" : D.pets === "both" ? "both trees" : `${T(D.pets)} only`}</li>`);
@@ -2202,8 +2222,22 @@
           ? `<button data-action="route-guide" data-i="${i}">Open build guide</button>` : ""}<button data-action="route-preview" data-i="${i}">Preview build</button></div>` : ""}</div>`));
       if ((tc.watch || []).length) out.push(`<div class="dz-card"><div class="dz-card-h">Watch out for</div><ul class="dz-watch">${tc.watch.map((x) => `<li>${prose(x)}</li>`).join("")}</ul></div>`);
     }
+    // DAT-4 on the DAT-3 links (user 2026-12-19): a pair guide shows how the trees connect, one card per channel, each
+    // line a skill of one tree feeding skills of the other; a single mastery keeps its own lane table
+    if (E) {
+      out.push(`<h3>How the trees connect</h3>`);
+      const LK = ST.links, nd = (i) => nodeByPath.get(LK.nodes[i]);
+      for (const d of E.shared) {
+        const by = new Map();
+        for (const l of E.links) if (l[2] === d.c) (by.get(l[0]) || by.set(l[0], new Set()).get(l[0])).add(l[1]);
+        out.push(`<div class="dz-card"><div class="dz-card-h">${esc(d.type)}</div><dl class="dz-dl">${[...by].map(([f, tos]) => {
+          const a = nd(f);
+          return `<dt>${sk(a.node.name)} <span class="dz-tag">${T(a.cid)}</span></dt><dd>${[...tos].map((t) => sk(nd(t).node.name)).join(", ")}</dd>`;
+        }).join("")}</dl></div>`);
+      }
+    }
     // lanes
-    if (D.lanes.length) {
+    if (single && D.lanes.length) {
       const max = ids.map((_, i) => Math.max(...D.lanes.map((r) => r.w[i])));
       out.push(`<h3>${single ? "Damage lanes" : "Shared damage lanes"}</h3>${lead("lanes")}`);
       for (const r of D.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div>
@@ -2371,7 +2405,7 @@
         .map((c) => opt(c, `${nm(c)} · ${esc(guideKey(a, c)?.name || "")}`, c === b)).join("") : ""}</select></div>`;
   }
   // UX-20: a build with no mastery opens a blank guide (the sections, empty) until a mastery is chosen in the footer
-  const BLANK_GUIDE = ["Strategy", "Shared damage lanes", "Hotbar", "Always-on", "Enemy debuffs", "Conversions"];
+  const BLANK_GUIDE = ["Strategy", "How the trees connect", "Hotbar", "Always-on", "Enemy debuffs", "Conversions"];
   const blankGuideHTML = () => BLANK_GUIDE.map((h) => `<h3>${h}</h3><p class="muted">—</p>`).join("");
   function openDossier(a, b) {
     if (!a && !state.masteries.length && a !== "") a = "";
