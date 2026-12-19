@@ -201,6 +201,61 @@ function copyIcon(srcRel) {
 }
 
 // ── transform gear + relics into lean SPA items ────────────────────────────
+// ── item-granted skills (UX-24) ──────────────────────────────────────────────
+// An item grants a skill (grantedSkill), raises a tree skill (augmentSkill) or a whole mastery (augmentMastery). Each line
+// keeps its record path, so cards link by record and never by name (19 granted names are also tree nodes). A granted
+// skill fires from an autocast controller when the item names one (itemSkillAutoController); its trigger reads as the
+// game's own text: SkillAutoCastController picks tagAutoSkillCondition01..12 by triggerType (decomp funcs_0013.c
+// :5946-6037: chanceToRun, triggerParam (25 when 0, health / energy only), triggerType; OnEquip = 08 "Active while
+// Equipped"). The map below pairs each triggerType the item controllers use with its tag in the order that function tests.
+const RAW_DIRS = ["gdx3", "gdx2", "gdx1", "base"].map((d) => path.join(EXTRACT, "data", "raw", d));
+const rawCache = new Map();
+function rawRecord(recPath) {                          // a .dbr from the raw extract, latest expansion first
+  if (rawCache.has(recPath)) return rawCache.get(recPath);
+  let rec = null;
+  for (const d of RAW_DIRS) {
+    const f = path.join(d, recPath);
+    if (!fs.existsSync(f)) continue;
+    rec = {};
+    for (const ln of fs.readFileSync(f, "utf8").split(/\r?\n/)) { const [k, v] = ln.split(","); if (k) rec[k] = v; }
+    break;
+  }
+  rawCache.set(recPath, rec);
+  return rec;
+}
+const TRIGGER_TAG = { LowHealth: "01", LowMana: "02", HitByEnemy: "03", HitByMelee: "04", HitByProjectile: "05", CastBuff: "06",
+  AttackEnemy: "07", OnEquip: "08", HitByCrit: "09", AttackEnemyCrit: "10", Block: "11", OnKill: "12" };
+function controllerOf(ctlPath) {
+  if (!ctlPath) return null;
+  const c = rawRecord(ctlPath);
+  if (!c) { errors.push(`item skill controller missing from the raw extract: ${ctlPath}`); return null; }
+  const tag = TRIGGER_TAG[c.triggerType], chance = Number(c.chanceToRun) || 0, param = Number(c.triggerParam) || 25;
+  const tpl = tag && textEn[`tagAutoSkillCondition${tag}`];
+  if (!tpl) { errors.push(`item skill controller ${ctlPath}: triggerType "${c.triggerType}" has no game text`); return null; }
+  autoText[c.triggerType] = tpl.trim().replace(/^\((.*)\)$/, "$1");
+  return { trig: c.triggerType, chance, ...(param !== 25 ? { param } : {}) };
+}
+const autoText = {};                                   // triggerType -> the game's condition text ({%d0} chance, {%.0f1} param)
+// shipped skill paths drop "records/skills/" and ".dbr" (a +N line on ~10,000 items); the app and the guides add them back
+const shortSkill = (p) => p && p.replace(/^records\/skills\//i, "").replace(/\.dbr$/i, "");
+const grantLevels = new Map();                         // granted skill record -> highest level any item grants
+// a skillGrants entry as the app ships it; level "itemLevel/4+1" (the only formula in the data) resolves on the item
+function grantEntry(g, level, rec, ctl) {
+  let lv = level ?? null;
+  if (typeof lv === "string") {
+    const m = lv.replace(/\s/g, "").match(/^itemlevel\/(\d+)\+(\d+)$/i);
+    if (!m) errors.push(`granted skill level "${lv}" on ${rec.name || "an item"} is not itemLevel/a+b`);
+    lv = m ? Math.floor((Number(rec.itemLevel) || 0) / Number(m[1]) + Number(m[2])) : null;
+  }
+  const e = { name: g.name, level: lv, type: g.type, ...(g.type !== "augmentMastery" && g.path ? { path: shortSkill(g.path) } : {}) };
+  if (g.type === "grantedSkill") {
+    if (ctl) Object.assign(e, ctl);
+    if (g.path) grantLevels.set(g.path, Math.max(grantLevels.get(g.path) || 1, lv || 1));
+  }
+  return e;
+}
+const GRANT_TYPES = new Set(["grantedSkill", "augmentSkill", "augmentMastery"]);
+
 const slug = (recPath) => recPath.replace(/^records\/items\//, "").replace(/\.dbr$/, "").replace(/[\/\\]/g, "_");
 const SHIP_RARITY = new Set(["Epic", "Legendary"]);
 
@@ -209,9 +264,8 @@ function buildItem(recPath, rec, slotId) {
   for (const f of STAT_FIELDS) if (rec[f] != null && Number(rec[f]) !== 0) stats[f] = Number(rec[f]);
   const iconRel = manifest.items[recPath] ? copyIcon(manifest.items[recPath]) : null;
   if (manifest.items[recPath] && !iconRel) warnings.push(`icon missing on disk for ${recPath} (${manifest.items[recPath]})`);
-  const skills = (rec.skillGrants || [])
-    .filter((g) => g.name && (g.type === "grantedSkill" || g.type === "augmentSkill" || g.type === "augmentMastery"))
-    .map((g) => ({ name: g.name, level: g.level ?? null, type: g.type }));
+  const ctl = controllerOf(rec.itemSkillAutoController);
+  const skills = (rec.skillGrants || []).filter((g) => g.name && GRANT_TYPES.has(g.type)).map((g) => grantEntry(g, g.level, rec, ctl));
   return {
     id: slug(recPath),
     name: rec.name || rec.itemNameTag || slug(recPath),
@@ -277,9 +331,10 @@ for (const [recPath, rec] of Object.entries(setsRaw)) {
     const r = atCount(n);
     const stats = {};
     for (const f of STAT_FIELDS) if (r[f] != null && typeof r[f] !== "string" && Number(r[f]) !== 0) stats[f] = Number(r[f]);
-    const skills = (rec.skillGrants || []).map((g) => ({ name: g.name, type: g.type,
-      level: Array.isArray(g.level) ? Number(g.level[Math.min(n, g.level.length) - 1]) || 0 : Number(g.level) || 0 }))
-      .filter((g) => g.name && g.level > 0 && (g.type === "augmentSkill" || g.type === "augmentMastery" || g.type === "grantedSkill"));
+    const ctl = controllerOf(r.itemSkillAutoController);
+    const skills = (rec.skillGrants || []).map((g) => grantEntry(g,
+      Array.isArray(g.level) ? Number(g.level[Math.min(n, g.level.length) - 1]) || 0 : Number(g.level) || 0, r, ctl))
+      .filter((g) => g.name && g.level > 0 && GRANT_TYPES.has(g.type));
     const all = tooltipLines(r, { item: true });
     const keys = new Set(all.map((l) => JSON.stringify(l)));
     const lines = all.filter((l) => !prevKeys.has(JSON.stringify(l)));
@@ -753,10 +808,42 @@ if (errors.length) { console.log(`✗ ${errors.length} error(s):`); errors.slice
 if (warnings.length) { console.log(`⚠ ${warnings.length} warning(s):`); warnings.forEach((w) => console.log(`    ${w}`)); }
 console.log("─".repeat(52));
 
+// UX-24: one card per granted skill record, at the levels items grant it. `kind` sorts it the way the guides place it
+// (tools/combo_dossiers.py reads it from here): a button (attack, debuff, buff, summon, movement, default attack), a
+// weapon pool skill or an always-on one (passive, toggle). An item with a controller makes any of them a proc instead.
+function grantKind(cls, effCls) {
+  const c = cls || "", e = effCls || "";
+  if (/^Skill_WPAttack/.test(c)) return "wps";
+  if (/^Skill_WeaponPool/.test(c)) return "default attack";
+  if (/Toggled/.test(c)) return "toggle";
+  if (/Passive/.test(c) || (c === "Skill_BuffRadius" && /Passive/.test(e))) return "passive";
+  if (/SpawnPet/.test(c)) return "summon";
+  if (/Leap|Teleport|Disengage|Blink|Charge/.test(c)) return "movement";
+  if (/Debuf|Contageous/.test(e) || /^Skill_AttackBuff/.test(c)) return "debuff";
+  if (/^Skill_(Buff|GiveBonus|RefreshCooldown)/.test(c) && !/^Skill_BuffAttack/.test(c)) return "buff";
+  return "attack";
+}
+const grants = {};
+for (const [p, lv] of [...grantLevels].sort((a, b) => a[0].localeCompare(b[0]))) {
+  const raw = skillsRaw[p] || skillsRaw[p.toLowerCase()];
+  if (!raw) { errors.push(`granted skill record missing from skills.json: ${p}`); continue; }
+  const s = effectiveSkillRec(p);
+  grants[shortSkill(p)] = { name: raw.name || s.name || null, desc: s.desc || raw.desc || null, kind: grantKind(raw.Class, s.Class),
+    lines: tooltipLines(s, { ranks: lv, skillClass: s.Class }) };
+}
+{ // a +N line must land on a tree node by record (the app and the guides match by path)
+  const nodes = new Set(Object.values(skilltree.classes).flatMap((c) => c.nodes.map((n) => n.skill)));
+  const miss = new Set([...items, ...components, ...augments, ...refItems].flatMap((i) => i.skills || [])
+    .concat(sets.flatMap((st) => st.tiers.flatMap((t) => t.skills)))
+    .filter((g) => g.type === "augmentSkill" && !nodes.has(`records/skills/${g.path}.dbr`)).map((g) => `${g.name} (${g.path})`));
+  if (miss.size) warnings.push(`${miss.size} +skill line(s) name no tree node: ${[...miss].slice(0, 5).join(", ")}`);
+}
+console.log(`  granted skills: ${Object.keys(grants).length} records`);
+
 const hard = errors.length + (STRICT ? warnings.length : 0);
 if (hard) { console.error(`BUILD FAILED: ${hard} error(s). data.js left untouched.`); process.exit(1); }
 
-const data = { masteries, items, refItems, components, augments, sets, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
+const data = { masteries, items, refItems, components, augments, sets, grants, autoText, traits, slots: SLOTS, statMeta, difficulty, paperdoll, skilltree, devotion, sheet,
   progression: {
     maxLevel: progression.maxPlayerLevel, maxDevotionPoints: progression.maxDevotionPoints,
     masteryBarMax: progression.masteryBarMax, tierLevels: progression.skillMasteryTierLevel,

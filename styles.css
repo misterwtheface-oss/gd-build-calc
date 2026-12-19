@@ -814,6 +814,13 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .as-rank { color: var(--gd-number); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* a rank raised by gear (+N to a skill / to all of a mastery's skills) */
 .st-rank.gear, .st-node.maxed .st-rank.gear, .as-rank.gear, .tip-gear { color: #7fc4ff; }
+/* granted / +skill lines (UX-24, D-018): links by record, gear blue when they work for the build, dimmed past the cap */
+.gs-link, .dossier [data-gskill] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.gs-lv, .gs-note { color: var(--text-dim); font-size: .78rem; }
+.gs-tag { color: var(--text-dim); font-size: .74rem; border: 1px solid currentColor; padding: 0 .3rem; white-space: nowrap; }
+.gs-tag.on, .item-skills li.gs-gear, .item-skills li.gs-gear b, .set-tier li.gs-gear b { color: #7fc4ff; }
+.item-skills li.gs-wasted, .set-tier li.gs-wasted { opacity: .55; }
+.tip-back { margin-bottom: .4rem; }
 /* saved builds (UX-8) */
 .sb-save { display: flex; gap: .5rem; align-items: center; margin-bottom: .75rem; }
 .sb-input { flex: 1; min-width: 0; }

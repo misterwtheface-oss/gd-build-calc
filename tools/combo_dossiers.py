@@ -34,6 +34,10 @@ _js = open(os.path.join(APP, "data.js"), encoding="utf-8").read()
 DATA = json.loads(_js[_js.index("{"):_js.rstrip().rstrip(";").rindex("}") + 1])
 TREE = DATA["skilltree"]["classes"]
 
+def full_skill(p):
+    """data.js ships skill paths without "records/skills/" and ".dbr" (UX-24); the record path back."""
+    return f"records/skills/{p}.dbr" if p else None
+
 def rec(p):
     return SK.get(p) or SK.get((p or "").lower()) or {}
 
@@ -714,7 +718,7 @@ def mastery_reference(D, combos):
         rows.append({"n": s["name"], "role": ability_role(s), "kind": s["role"], "tier": s["tier"],
                      "cd": s["cd"] or 0, "lasts": s["dur"] or 0, "mods": [k["name"] for k in kids],
                      "deals": [l for l in LANES if l in deals], "boosts": [l for l in LANES if l in boosts], "rr": rr,
-                     "via": {l: k for l in deals if (k := conv_kid(ms, s, l))}})   # lane reached only by a conversion
+                     "via": {l: k for l in LANES if l in deals and (k := conv_kid(ms, s, l))}})   # lane reached only by a conversion
     order = {"main": 0, "cooldown": 1, "summon": 2, "always": 3}
     rows.sort(key=lambda x: (order[x["role"]], x["tier"], x["n"]))
     straddle = [{"n": x["n"], "deals": [l for l in x["deals"] if l in tree_lanes], "via": x["via"],
@@ -2124,6 +2128,17 @@ def route_guide(D, M, ids, r, R, gear):
     if gsk:
         S_["gear"]["say"] += (" Its skill ranks go on top of full rank: " + _and([f"+{v} to {n}" + (f" (its cap; {t - v} more go unused)" if t > v else "")
                                                                            for n, v, t in gsk]) + ".")
+    # UX-24 (D-018): the loadout's granted skills, placed after gear is picked
+    g_hb, g_add, g_al = place_grants([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()],
+                                     mains, len(hb), weapon_route or pet_route or bool(form),
+                                     not form and (not main_p or (skill_of(main_p) or {}).get("role") == "default attack"))
+    if g_hb or g_add:
+        S_["hotbar"]["take"] += g_hb
+        S_["hotbar"]["add"] += g_add
+        if g_hb: S_["hotbar"]["say"] += f" The gear adds {_and([B(x['n']) for x in g_hb])} to the bar."
+    if g_al:
+        S_["always"]["take"] += g_al
+        S_["always"]["say"] += f" The gear adds {_and([B(x['n']) for x in g_al])}, working without a button."
     if apts:
         S_["attrs"]["say"] += (" The loadout's requirements take " + _and([f"{v} points in {word[k]}" for k, v in apts.items()])
                                + f"; Preview build puts the other {ATTR_POINTS - sum(apts.values())} into "
@@ -2297,25 +2312,72 @@ def item_value(r, goal, skill_paths, ids, model=False):
 
 SET_BY_ID = {x["id"]: x for x in DATA.get("sets", [])}
 
-def gear_ranks(items, ids, M):
-    """{skill path: ranks} the equipped items (and their components / augments) add to the build's skills: +N to a
-    skill (augmentSkill, matched by name in the build's masteries) and +N to all of a mastery's skills (augmentMastery).
-    The app counts the same (gearRanks in app.js)."""
-    out = {}
+def loadout_grants(items):
+    """[(skillGrants entry, source name)] of the items and the set tiers they reach (UX-24): +N lines and granted skills."""
     count = defaultdict(int)
     for x in {x["id"]: x for x in items if x.get("set")}.values():
         count[x["set"]] += 1
-    tiers = [t for sid, n in count.items() for t in [([t for t in SET_BY_ID[sid]["tiers"] if t["n"] <= n] or [None])[-1]]
-             if sid in SET_BY_ID and t]
-    for x in list(items) + [{"skills": t["skills"]} for t in tiers]:
-        for g in x.get("skills") or []:
-            lv = g.get("level")
-            if not isinstance(lv, (int, float)) or lv <= 0: continue
-            for c in ids:
-                for s in M[c].values():
-                    if (g["type"] == "augmentSkill" and s["name"] == g["name"]) or (
-                            g["type"] == "augmentMastery" and mname(c) == g["name"]):
-                        out[s["path"]] = out.get(s["path"], 0) + int(lv)
+    out = [(g, x["name"]) for x in items for g in x.get("skills") or []]
+    for sid, n in count.items():
+        t = ([t for t in SET_BY_ID[sid]["tiers"] if t["n"] <= n] or [None])[-1] if sid in SET_BY_ID else None
+        if t: out += [(g, SET_BY_ID[sid]["name"]) for g in t["skills"]]
+    return out
+
+GRANT_WORD = {"attack": "attack", "debuff": "debuff", "buff": "buff", "summon": "summon", "movement": "movement skill",
+              "default attack": "default attack", "wps": "weapon pool skill", "passive": "passive", "toggle": "toggle"}
+
+def place_grants(items, mains, n_buttons, other_main, wps_on):
+    """UX-24 (D-018): where the loadout's granted skills go, after gear is picked; rotation and gear are not re-chosen.
+    A controller makes a proc (Always-on, with the game's trigger text); a passive or toggle is always on; a weapon
+    pool skill fires on default attacks; a button fills the hotbar, as the main attack only when the route has none,
+    else on its cooldown, while the bar has room (10 buttons). other_main: the route's main is the default weapon attack,
+    its pets or a form. Returns (hotbar take, hotbar add, always take)."""
+    hb, hb_add, al, seen = [], [], [], set()
+    for g, src in loadout_grants(items):
+        if g["type"] != "grantedSkill" or not g.get("path") or g["path"] in seen: continue
+        seen.add(g["path"])
+        G = DATA.get("grants", {}).get(g["path"])
+        if not G: continue
+        lv = int(g.get("level") or 1)
+        x = {"n": G["name"], "g": f"from {src}", "p": g["path"], "lv": lv}
+        kind = G["kind"]
+        recs = [r for _, r in chain(full_skill(g["path"]))]
+        cd = max([at_rank(r.get("skillCooldownTime"), lv) for r in recs] + [0])
+        lasts = max([at_rank(r.get("skillActiveDuration"), lv) for r in recs] + [0])
+        if g.get("trig") and g["trig"] != "OnEquip":
+            when = DATA["autoText"][g["trig"]].replace("{%d0}", str(g["chance"])).replace("{%.0f1}", str(g.get("param", 25)))
+            word = "buff" if kind in ("passive", "toggle") else GRANT_WORD[kind]   # a passive record cast by a trigger
+            al.append(dict(x, why=f"{word}, proc: {when}" + (f", {cd:g}s cooldown" if cd else ""), tt=when))
+        elif kind in ("passive", "toggle") or g.get("trig") == "OnEquip":
+            al.append(dict(x, why=f"{GRANT_WORD[kind]}, always on"))
+        elif kind == "wps":
+            (al if wps_on else hb_add).append(dict(x, why="weapon pool skill: fires on default weapon attacks" + (
+                "" if wps_on else "; this build's main attack does not use them")))
+        elif kind in ("attack", "default attack") and not mains and not other_main and is_main(cd, lasts):
+            mains.append(G["name"]); n_buttons += 1
+            hb.append(dict(x, why="main attack: the route names none, and this one can be pressed constantly"))
+        elif n_buttons >= 10:
+            hb_add.append(dict(x, why=f"{GRANT_WORD[kind]}" + (f", {cd:g}s cooldown" if cd else "") + ": the bar already has 10 buttons"))
+        elif kind in ("attack", "default attack") and is_main(cd, lasts):
+            hb_add.append(dict(x, why=f"an attack with no cooldown; the main attack stays {mains[0] if mains else 'the default weapon attack'}"))
+        else:
+            n_buttons += 1
+            hb.append(dict(x, why=GRANT_WORD[kind] + (f", {cd:g}s cooldown" if cd else "") + (f", lasts {lasts:g}s" if lasts else "")))
+    return hb, hb_add, al
+
+def gear_ranks(items, ids, M):
+    """{skill path: ranks} the equipped items (and their components / augments) add to the build's skills: +N to a
+    skill (augmentSkill, matched by record in the build's masteries) and +N to all of a mastery's skills (augmentMastery).
+    The app counts the same (gearRanks in app.js)."""
+    out = {}
+    for g, _ in loadout_grants(items):
+        lv = g.get("level")
+        if not isinstance(lv, (int, float)) or lv <= 0: continue
+        for c in ids:
+            for s in M[c].values():
+                if (g["type"] == "augmentSkill" and s["path"] == full_skill(g.get("path"))) or (
+                        g["type"] == "augmentMastery" and mname(c) == g["name"]):
+                    out[s["path"]] = out.get(s["path"], 0) + int(lv)
     return out
 
 def item_general(r):

@@ -50,6 +50,7 @@
     arr.sort((a, b) => (rarityRank(b.rarity) - rarityRank(a.rarity)) || a.name.localeCompare(b.name));
 
   // skill-node index: skill path -> { cid, node }; and constellation index by id
+  const fullSkill = (p) => `records/skills/${p}.dbr`;   // data.js ships skill paths without the prefix and suffix
   const nodeByPath = new Map();
   for (const [cid, cls] of Object.entries(ST.classes)) for (const n of cls.nodes) nodeByPath.set(n.skill, { cid, node: n });
   const devoById = new Map((DV.constellations || []).map((c) => [c.id, c]));
@@ -266,10 +267,12 @@
       .concat(setTiers(g0.counts).flatMap((t) => t.tier.skills));
     for (const g of grants) {
       const lv = Number(g.level); if (!(lv > 0)) continue;
-      for (const cid of cids) for (const n of ST.classes[cid]?.nodes || []) {
-        if (n.masteryBar) continue;
-        if ((g.type === "augmentSkill" && n.name === g.name) || (g.type === "augmentMastery" && ST.classes[cid].name === g.name))
-          out[n.skill] = (out[n.skill] || 0) + lv;
+      if (g.type === "augmentSkill") {                // by record (UX-24): a name can repeat across trees
+        const info = g.path && nodeByPath.get(fullSkill(g.path));
+        if (info && cids.includes(info.cid) && !info.node.masteryBar) out[info.node.skill] = (out[info.node.skill] || 0) + lv;
+      } else if (g.type === "augmentMastery") {
+        for (const cid of cids) if (ST.classes[cid]?.name === g.name)
+          for (const n of ST.classes[cid].nodes) if (!n.masteryBar) out[n.skill] = (out[n.skill] || 0) + lv;
       }
     }
     return out;
@@ -704,7 +707,7 @@
     const members = st.members.map((id) => `<li class="${worn.has(id) ? "on" : ""}">${esc(byId.get(id)?.name || id)}</li>`).join("");
     const tiers = st.tiers.map((t) => {
       const li = t.lines.map((l) => `<li>${tipLineHTML(l)}</li>`)
-        .concat(t.newSkills.map((k) => `<li><b>+${esc(k.level)}</b> ${k.type === "augmentMastery" ? `to all skills in ${esc(k.name)}` : esc(k.name)}</li>`));
+        .concat(t.newSkills.map((k) => grantLineHTML(k, t.n <= n)));
       return `<div class="set-tier ${t.n <= n ? "on" : ""}"><span class="set-n">(${t.n})</span><ul>${li.join("")}</ul></div>`;
     }).join("");
     return `<div class="item-set"><h3 class="set-name">${esc(st.name)} <span class="set-count">${n} / ${st.members.length}</span></h3>
@@ -712,8 +715,57 @@
   }
   function itemSkillsHTML(item) {
     if (!item.skills || !item.skills.length) return "";
-    const li = item.skills.map((s) => `<li>${s.level ? `<b>+${esc(s.level)}</b> ` : ""}${esc(s.name)}${s.type === "augmentMastery" ? " <span class='muted'>(all mastery)</span>" : ""}</li>`).join("");
-    return `<h3>Granted / +Skills</h3><ul class="item-skills">${li}</ul>`;
+    const worn = [...gearState().active].some((sid) => slotParts(sid).includes(item));
+    return `<h3>Granted / +Skills</h3><ul class="item-skills">${item.skills.map((g) => grantLineHTML(g, worn)).join("")}</ul>`;
+  }
+  // UX-24 (D-018): one line of an item's or set tier's skills. "Grants" opens the granted skill's card (by record) with a
+  // role tag, gear blue while the item is worn and active; "+N to" opens the tree skill's card, gear blue when it adds
+  // ranks to a skill the build has points in, dimmed when the skill is already at its ultimate cap.
+  function grantRole(g) {
+    const G = (DATA.grants || {})[g.path];
+    if (g.trig === "OnEquip") return { tag: "always on" };
+    if (g.trig) return { tag: "proc", when: (DATA.autoText || {})[g.trig]?.replace("{%d0}", g.chance).replace("{%.0f1}", g.param ?? 25) || "" };
+    if (!G) return { tag: "" };
+    if (G.kind === "passive" || G.kind === "toggle") return { tag: "always on" };
+    if (G.kind === "wps") return { tag: "proc", when: "on default weapon attacks" };
+    return { tag: "in rotation" };
+  }
+  function grantLineHTML(g, worn) {
+    const lv = esc(g.level ?? "");
+    if (g.type === "grantedSkill") {
+      const G = (DATA.grants || {})[g.path], r = grantRole(g);
+      const name = G ? `<span class="gs-link" data-gskill="${esc(g.path)}" data-glv="${Number(g.level) || 1}"${r.when ? ` data-gtrig="${esc(r.when)}"` : ""}>${esc(g.name)}</span>` : esc(g.name);
+      return `<li class="gs-grant">Grants ${name}${g.level ? ` <span class="gs-lv">level ${lv}</span>` : ""}${r.tag
+        ? ` <span class="gs-tag${worn ? " on" : ""}">${esc(r.tag)}${r.when ? `: ${esc(r.when)}` : ""}</span>` : ""}</li>`;
+    }
+    if (g.type === "augmentMastery") {
+      const cid = state.masteries.find((c) => ST.classes[c]?.name === g.name);
+      const on = cid && ST.classes[cid].nodes.some((n) => !n.masteryBar && state.skills[n.skill] > 0);
+      return `<li class="${on ? "gs-gear" : ""}"><b>+${lv}</b> to all skills in ${esc(g.name)}</li>`;
+    }
+    const info = g.path && nodeByPath.get(fullSkill(g.path));
+    let st = "";
+    if (info && state.masteries.includes(info.cid) && state.skills[info.node.skill] > 0) {
+      const n = info.node, total = state.skills[n.skill] + gearBonus(n.skill) + (worn ? 0 : Number(g.level) || 0);
+      st = total > (n.ultimateLevel || n.maxLevel) ? "wasted" : "gear";
+    }
+    // the node's own name: some records carry an internal one (32 items say "Attack Buff Radius" for Olexra's Flash Freeze)
+    const name = info ? `<span class="gs-link" data-gnode="${esc(info.node.skill)}">${esc(info.node.name || g.name)}</span>` : esc(g.name);
+    return `<li class="${st ? `gs-${st}` : ""}"><b>+${lv}</b> to ${name}${st === "wasted" ? ` <span class="gs-note">over its cap</span>` : ""}</li>`;
+  }
+  // the card of a granted skill at the level the item grants it (UX-24)
+  const GRANT_KIND = { attack: "Attack", debuff: "Debuff", buff: "Buff", summon: "Summon", movement: "Movement",
+    "default attack": "Default attack", wps: "Weapon pool skill", passive: "Passive", toggle: "Toggle" };
+  function grantCardHTML(p, lv, when) {
+    const G = (DATA.grants || {})[p]; if (!G) return "";
+    const line = (sc) => `<li>${tipLineHTML(sc, lv)}</li>`;
+    const mech = G.lines.filter((l) => l.cat === "skill"), eff = G.lines.filter((l) => l.cat !== "skill");
+    return `<div class="tip-head">${esc(G.name || "")}</div>
+      <div class="tip-sub">Granted skill · ${esc(GRANT_KIND[G.kind] || "Skill")} · Level ${lv}</div>
+      ${when ? `<div class="tip-sub">${esc(when)}</div>` : ""}
+      ${G.desc ? `<p class="tip-desc">${fmtDesc(G.desc)}</p>` : ""}
+      ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
+      ${eff.length ? `<ul class="tip-stats">${eff.map(line).join("")}</ul>` : ""}`;
   }
 
   // ── cross-reference matrix (unchanged) ──────────────────────────────────────
@@ -1737,7 +1789,8 @@
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
       ${weaponNeedText(node) ? `<div class="tip-sub ${skillQualifies(node) ? "" : "tip-warn"}">Needs ${esc(weaponNeedText(node))}${skillQualifies(node) ? "" : " (not equipped: inactive)"}</div>` : ""}
-      ${view ? `<div class="tip-rank"><span>Rank <b>${rank}</b> / ${node.maxLevel} <span class="muted">(top rank, as in the guide)</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
+      ${view ? `<div class="tip-rank"><span>Rank <b>${view === "build" ? er : rank}</b> / ${node.maxLevel} <span class="muted">${view !== "build" ? "(top rank, as in the guide)"
+        : rank ? `(your build${gb ? `: ${rank} + ${gb} from gear` : ""})` : "(no points in your build)"}</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${er}</b> / ${node.maxLevel}${gb ? ` <span class="tip-gear">(${rank} + ${gb} from gear)</span>` : node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
         <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}
       ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
@@ -1781,7 +1834,8 @@
       tipEl = document.createElement("div"); tipEl.className = "st-tooltip";
       tipEl.addEventListener("mouseenter", clearHide);   // hovering the tooltip keeps it open (to scroll)
       tipEl.addEventListener("mouseleave", scheduleHide);
-      tipEl.addEventListener("click", (e) => { const b = e.target.closest("[data-tip]"); if (b && tipPath) allocSkill(tipPath, Number(b.dataset.tip)); });
+      tipEl.addEventListener("click", (e) => { const b = e.target.closest("[data-tip]"); if (b && tipPath) allocSkill(tipPath, Number(b.dataset.tip));
+        if (e.target.closest(".tip-back") && tipStack.length) { tipEl.innerHTML = tipStack.pop(); tipEl.scrollTop = 0; } });
       document.body.appendChild(tipEl);
     }
     return tipEl;
@@ -1902,6 +1956,21 @@
     const tip = ensureTip();
     tip.innerHTML = refCardHTML(ref); tip.classList.add("ref-card");
     placeTip(tip, el.getBoundingClientRect());
+  });
+  // UX-24: "Grants" and "+N to" links open their card wherever a card or list shows them (picker, item cards, guides,
+  // inside an open card); a card opened from inside a card gets a Back to the one before
+  let tipStack = [];
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.("[data-gskill], [data-gnode]"); if (!el) return;
+    let html = "";
+    if (el.dataset.gskill) html = grantCardHTML(el.dataset.gskill, Number(el.dataset.glv) || 1, el.dataset.gtrig || "");
+    else { const info = nodeByPath.get(el.dataset.gnode); if (info) html = buildTooltipHTML(info.node, info.cid, state.skills[info.node.skill] || 0, "build"); }
+    if (!html) return;
+    const tip = ensureTip(), inside = tip.contains(el) && tip.style.display !== "none";
+    tipStack = inside ? [...tipStack, tip.innerHTML] : [];
+    tipPath = null;
+    tip.innerHTML = (tipStack.length ? `<button class="ghost tip-back">Back</button>` : "") + html; tip.classList.add("ref-card");
+    if (inside) tip.scrollTop = 0; else placeTip(tip, el.getBoundingClientRect());
   });
   // shared by the class guide and the route guides (DAT-13): tappable names and the generator's **bold** prose
   function guideKit(D) {
@@ -2092,7 +2161,7 @@
       <div class="dz-card"><div class="dz-card-h">The plan <span class="dz-tag">${esc(r.lane)}</span></div>
       <div class="dz-sub">${r.core.map(sk).join(", ")}</div><p class="dz-lead">${prose(r.text)}</p></div>`];
     const list = (head, xs) => (xs.length ? `<div class="dz-card"><div class="dz-card-h">${head}</div><ul class="dz-rows">${xs.map((x) =>
-      row(`${ref(x.n)}${(x.m || []).map((m) => ` · ${ref(m)}`).join("")}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`,
+      row(`${x.p ? `<span class="dz-ref" data-gskill="${esc(x.p)}" data-glv="${Number(x.lv) || 1}"${x.tt ? ` data-gtrig="${esc(x.tt)}"` : ""}>${esc(x.n)}</span>` : ref(x.n)}${(x.m || []).map((m) => ` · ${ref(m)}`).join("")}${x.g ? ` <span class="dz-tag">${esc(x.g)}</span>` : ""}`,
         esc(x.why) + (x.r ? `<p class="dz-why">${prose(x.r)}</p>` : ""))).join("")}</ul></div>` : "");
     for (const s of G.secs) out.push(`<h3>${esc(s.t)}</h3><p class="dz-lead">${prose(s.say)}</p>`
       + list((s.labels || {}).take || "In the build", s.take) + list((s.labels || {}).add || "Add", s.add) + list("Avoid", s.skip));
