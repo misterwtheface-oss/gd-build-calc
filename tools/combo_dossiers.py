@@ -2680,7 +2680,9 @@ def build_damage(attacks, g):
     Cooldown skills fire once per cooldown and take their animation time from the main attack, which fills the rest.
     Weapon pool skills share one roll per default attack, c_i / max(100, sum c); the default attack keeps the remainder.
     Dual wield: each RightHandHit / LeftHandHit carries that hand's weapon only, gear and skill flat damage ride every
-    hit (counted per use against the one-weapon animation's hits, so a plain swing is 0.75 + 0.75)."""
+    hit (counted per use against the one-weapon animation's hits, so a plain swing is 0.75 + 0.75). A weapon pool
+    skill with dual pistols fires both guns on every proc (seen in game, user 2026-12-21): each gun's weapon damage in
+    full, skill and gear flat damage once per projectile (DUAL_WPS_PROJ)."""
     st, right, left, B = hand_state(g)
     A = _AS[st]
     S_atk = PLAYER_ASPD * max(0.2, min(SPEED_CAP, (1 + g.get("aspd", 0) / 100) * (1 + B)))
@@ -2688,30 +2690,30 @@ def build_damage(attacks, g):
     single = _AS[right["set"]] if right else A
 
     def anim(p, spell):
-        """(seconds per use, hits factor k, right-hand share r) of attack p."""
+        """(seconds per use, hits factor k, right-hand share r, weapon-damage factor kw) of attack p."""
         sp = A["special"].get(anim_name(p) or "")
         rate = sp["rate"] if sp else (A["spellRate"] if spell else A["meanRate"])
         d = 1 / ((S_cast if spell else S_atk) * rate)
-        if not left or spell: return d, 1.0, 1.0
+        if not left or spell: return d, 1.0, 1.0, 1.0
         h = sp["hits"] if sp else A["hits"]
         n = h["R"] + h["L"] + h["O"]
-        if not n: return d, 1.0, 1.0
+        if not n: return d, 1.0, 1.0, 1.0
         s1 = single["special"].get(anim_name(p) or "")
         h1 = s1["hits"] if s1 else single["hits"]
         n1 = max(1, h1["R"] + h1["L"] + h1["O"])
-        return d, n / n1, (h["R"] + h["O"] / 2) / n
+        return d, n / n1, (h["R"] + h["O"] / 2) / n, n / n1
 
     main = next((a for a in attacks if a[0][0] == "main"), None)
-    d_main, k_main, r_main = anim(main[3], main[0][1]) if main else anim(None, False)
+    d_main, k_main, r_main, w_main = anim(main[3], main[0][1]) if main else anim(None, False)
     busy, uses = 0.0, {}
     for i, (u, wdp, f, p) in enumerate(attacks):
         if u[0] == "cd":
-            d, k, r = anim(p, not wdp)
-            uses[i] = (1 / u[1], k, r); busy += d / u[1]
+            d, k, r, kw = anim(p, not wdp)
+            uses[i] = (1 / u[1], k, r, kw); busy += d / u[1]
     if busy > 1:                                   # more cooldown time than a second holds: each fires as often as fits
-        uses = {i: (n / busy, k, r) for i, (n, k, r) in uses.items()}
+        uses = {i: (n / busy, k, r, kw) for i, (n, k, r, kw) in uses.items()}
     main_uses = max(0.0, 1 - busy) / d_main
-    atk_uses = main_uses + sum(n for n, _, _ in uses.values())   # every attack an on-attack trigger can roll on
+    atk_uses = main_uses + sum(x[0] for x in uses.values())   # every attack an on-attack trigger can roll on
     csum = sum(u[1] for u, *_ in attacks if u[0] == "wps")
     wsc = 1 / max(1.0, csum)
     Wflat = defaultdict(float)
@@ -2719,24 +2721,31 @@ def build_damage(attacks, g):
         for k, v in (w or {}).get("flat", {}).items(): Wflat[k] += v
     total = 0.0
     for i, (u, wdp, f, p) in enumerate(attacks):
-        if u[0] == "main": n, k, r = main_uses * (1 - min(1.0, csum)), k_main, r_main
-        elif u[0] == "wps": n, k, r = main_uses * u[1] * wsc, k_main, r_main
-        elif u[0] == "cd": n, k, r = uses[i]
-        elif u[0] == "onatk": n, k, r = min(atk_uses * u[1], 1 / u[2] if u[2] else float("inf")), 1.0, 1.0
-        elif u[0] == "rate": n, k, r = u[1], 1.0, 1.0          # DAT-24: uses per second, fixed (a power on a cooldown skill)
-        else: n, k, r = main_uses * u[1], 1.0, 1.0
+        if u[0] == "main": n, k, r, kw = main_uses * (1 - min(1.0, csum)), k_main, r_main, w_main
+        elif u[0] == "wps" and st == "dualRanged":
+            n, k, r, kw = main_uses * u[1] * wsc, DUAL_WPS_PROJ.get(p, 1), 0.5, 2.0
+        elif u[0] == "wps": n, k, r, kw = main_uses * u[1] * wsc, k_main, r_main, w_main
+        elif u[0] == "cd": n, k, r, kw = uses[i]
+        elif u[0] == "onatk": n, k, r, kw = min(atk_uses * u[1], 1 / u[2] if u[2] else float("inf")), 1.0, 1.0, 1.0
+        elif u[0] == "rate": n, k, r, kw = u[1], 1.0, 1.0, 1.0  # DAT-24: uses per second, fixed (a power on a cooldown skill)
+        else: n, k, r, kw = main_uses * u[1], 1.0, 1.0, 1.0
         pre = defaultdict(float)
         for key, v in f["flat"].items(): pre[key] += v * k
         if left and wdp:                           # dual: each hit its own hand's weapon
             for key, v in g["flat"].items(): pre[key] += (v - Wflat.get(key, 0)) * wdp * k
-            for key, v in right["flat"].items(): pre[key] += v * wdp * k * r
-            for key, v in left["flat"].items(): pre[key] += v * wdp * k * (1 - r)
+            for key, v in right["flat"].items(): pre[key] += v * wdp * kw * r
+            for key, v in left["flat"].items(): pre[key] += v * wdp * kw * (1 - r)
         else:
             for key, v in g["flat"].items(): pre[key] += v * wdp
         post = convert(convert(pre, f["conv"]), g["conv"])
         tot = (1 + (g["tot"] + f["tot"]) / 100)
         total += n * tot * sum(v * (1 + (g["pct"].get(key, 0) + f["pct"].get(key, 0)) / 100) for key, v in post.items())
     return total
+
+# Projectiles a weapon pool skill launches per proc with dual pistols, both guns firing together (seen in game, user
+# 2026-12-21): Bursting Round one fireball carrying both guns, Chilling Rounds two independent projectiles. The .anm
+# callbacks do not tell (Bursting Round's dual animation has a right and a left hit yet shows one); unlisted = 1.
+DUAL_WPS_PROJ = {"records/skills/playerclass07/wpattack02.dbr": 2}
 
 def wps_weight(recs, rank=None):
     """A weapon pool skill's skillChanceWeight in % (Skill_WPAttack_*); build_damage shares one roll among them all."""
@@ -2871,9 +2880,10 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
     so the mastery bars (`free`) and the flat attributes of the items picked before it count; an item never pays for
     itself (it attaches only once met). Picking in order gives an equip order the game accepts."""
     free = free or {k: 0 for k in ATTR_FIELD}
-    def plan_once(val, bundles=()):
+    def plan_once(val, bundles=(), force=None):
         """One pass of the planner with item scorer val(path, record, slot type) -> (score, words). `bundles`: UX-25 pins
-        ({slot: item id}) tried against the loadout without them; the best key wins."""
+        ({slot: item id}) tried against the loadout without them; the best key wins. `force`: pins the loadout must take
+        (the pistol pair check), or the plain loadout when they do not fit."""
         best = {}
         mains = None if GW is None else {k for k in GW if "+" not in k}   # main hands free to take a second weapon
         want_melee = bool(dual & 1) and (mains is None or bool(mains & (ONE_KEYS - {"Ranged1h"})))
@@ -2956,7 +2966,8 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
                     if cand or two_hander: break
                     pool = best.get(s["type"], [])
                     pool = [x for x in pool if x[1]["id"] in low] if low_ok else [x for x in pool if x[1]["id"] not in low]
-                    pool = ([x for x in pool if x[1]["id"] == pin[s["id"]] and x[1]["slot"] == s["id"]] if s["id"] in pin
+                    pool = ([x for x in pool if x[1]["id"] == pin[s["id"]] and (x[1]["slot"] == s["id"] or s["id"] == "offhand")]
+                            if s["id"] in pin
                             else [x for x in pool if (x[1]["levelReq"] or 0) <= CHAR_LEVEL])
                     if low_ok: pool.sort(key=lambda x: (-(x[1]["levelReq"] or 0), -x[0]))
                     for sc, it, why, p in pool:
@@ -3035,6 +3046,9 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
                        len(res[0]) + two - len(short), -sum(short), round(res[3], 6), -pts(res[1]))
                 if best_key is None or key > best_key: best_run, best_key = res, key
             return best_run, best_key
+        if force:
+            res, _ = solve(force)
+            if res: return res, best
         best_run, best_key = solve({})
         for pin in bundles:                              # UX-25: a bundle whose items the route's weapons all admit
             if not all(any(x[1]["id"] == v and x[1]["slot"] == k for x in best.get(k if k in ("mainhand", "offhand") else
@@ -3076,6 +3090,32 @@ def plan_gear(goal, GW, ids, skill_paths, pets, dual=0, free=None, stars=(), mai
         for sl in DATA["slots"]:
             if sl["type"] not in bases: bases[sl["type"]] = fx_add(glob, *[v for k, v in fxs.items() if k != sl["id"]])
         (pick, need, runner, _), best = plan_once(scorer(bases, build_damage(attacks, S2)), LVL_BUNDLES)
+        # DAT-42: the planner fills the main hand before the off-hand, so a pistol is only ever weighed alone against a
+        # two-hander or a shield setup. Where the skills allow two pistols, the best pairs are scored as a pair on the
+        # finished loadout; one that beats the picked hands is pinned (if its requirements fit)
+        if dual & 0x40 and (GW is None or "Ranged1h" in GW) and not all(
+                ITEM_KIND.get(pick.get(s, ({"cls": ""},))[0]["cls"]) == "Ranged1h" for s in ("mainhand", "offhand")):
+            hb = fx_add(glob, *[fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items() if sid not in ("mainhand", "offhand")])
+            def hands_dmg(*its):
+                att, fx = attacks, []
+                for it, sid in its:
+                    q = GEAR_RAW[it["id"]]; fx.append(fx_hand(q, None, sid)); att = item_attacks(att, ITEMS[q], wps_on)
+                return build_damage(att, fx_add(hb, *fx))
+            cur = hands_dmg(*[(pick[s][0], s) for s in ("mainhand", "offhand") if s in pick])
+            pis = [i for i in DATA["items"] if i["slot"] == "mainhand" and ITEM_KIND.get(i["cls"]) == "Ranged1h" and GEAR_RAW.get(i["id"])
+                   and CHAR_LEVEL >= (i["levelReq"] or 0) >= LEVEL_FLOOR.get("mainhand", 94)]
+            pis = sorted(pis, key=lambda i: -hands_dmg((i, "mainhand")))[:6]
+            pairs = sorted(((hands_dmg((a, "mainhand"), (b, "offhand")), a, b) for a in pis for b in pis if a["name"] != b["name"]),
+                           key=lambda t: -t[0])
+            for v, a, b in pairs[:3]:
+                if v <= cur: break
+                (p2, n2, r2, _), b2 = plan_once(scorer(bases, build_damage(attacks, S2)), force={"mainhand": a["id"], "offhand": b["id"]})
+                if p2.get("mainhand", ({},))[0].get("id") == a["id"] and p2.get("offhand", ({},))[0].get("id") == b["id"]:
+                    was = _and([pick[s][0]["name"] for s in ("mainhand", "offhand") if s in pick]) or "the picked hands"
+                    w = f"two pistols beat {was} ({100 * (v - cur) / cur:+.0f}% build damage)" if cur > 0 else "two pistols"
+                    p2["offhand"] = (p2["offhand"][0], p2["offhand"][1] + [w])
+                    pick, need, runner, best = p2, n2, r2, b2
+                    break
         final = fx_add(glob, *[fx_hand(GEAR_RAW[it["id"]], None, sid) for sid, (it, _) in pick.items()])
         Df = build_damage(attacks, final)
     comp, aug = {}, {}

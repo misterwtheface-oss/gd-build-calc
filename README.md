@@ -62,6 +62,7 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   route whose setup or weapons changed against dossiers.js at that revision.
 - **Slot scorer:** `python tools/score_slot.py <combo> <route #> <slot> "<item|item>"` plans one combo live and prints
   each candidate's damage gain on that route's finished loadout (with and without its speed) and its non-damage score.
+- **Hand setups (DAT-42):** `python tools/score_hands.py <combo> [<route #> [top]]` swaps a route's finished hands for the best two-handers, pistol pairs and one-hander + shield and prints each damage gain (the pair check plan_gear runs where the skills allow two pistols).
 - **Route point check (DAT-26):** `python tools/check_route_points.py` sums every route's point split (bars + skill ranks,
   as Preview build spends them) against the level-100 Ultimate budget (248); lists any route off it, exit 1.
 - **Gear pick comparison (DAT-29 / DAT-31):** `python tools/compare_gear_picks.py <old dossiers.js> [<new>]` lists every route whose main hand / off-hand changed, with rarity, one- vs two-hander counts and mean attacks per second (old copy: `git show HEAD~1:dossiers.js > old.js`).
