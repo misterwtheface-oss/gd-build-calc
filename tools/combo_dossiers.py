@@ -532,7 +532,7 @@ def build(*ids):
     D["buttons"] = [{"kind": k, "items": util[k]} for k in
                     ("Debuff buttons", "Timed buffs", "Summons", "Transform", "Other buttons") if util[k]]
 
-    D["always"] = []
+    D["always"], D["weapon"] = [], []   # weapon pool skills get their own section (user 2026-12-21, after UX-27)
     for c in M:
         for s in M[c].values():
             if s["role"] not in ("passive", "toggle", "proc", "WPS"):
@@ -540,7 +540,7 @@ def build(*ids):
             if s["role"] == "proc" and s["parent"] in M[c] and M[c][s["parent"]]["role"] in HOTBAR:
                 continue   # rides on a button skill; listed there
             eff = [f"-{v:g}{'%' if k == '%' else ''} {t} resist" for t, k, v, _ in s["rr"]] + s["deb"]
-            D["always"].append({"n": s["name"], "t": c, "kind": s["role"], "excl": s["exclusive"],
+            D["weapon" if s["role"] == "WPS" else "always"].append({"n": s["name"], "t": c, "kind": s["role"], "excl": s["exclusive"],
                                 "on": M[c][s["parent"]]["name"] if s["parent"] in M[c] else None,
                                 "deals": sorted(lanes_of(s)), "boosts": sorted(amps_of(s)), "eff": "; ".join(eff)})
 
@@ -2086,6 +2086,7 @@ def route_guide(D, M, ids, r, R, gear):
     R["devo"] = [d["id"] for d in devo]
     free, stars = attrs_for(devo)
     gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free, stars, main_p)
+    rebind_devotions(devo, devo_ctx(paths, main_p, pet_route, goal_l, sup, gear_pick, comp, aug))
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
     gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
@@ -2100,7 +2101,7 @@ def route_guide(D, M, ids, r, R, gear):
     S_["devotions"]["take"] = [it(d["n"], f"{pts(d['stars'])}: {d['why']}") for d in devo]
     # DAT-24 (D-022): the lead says what the planned path does, not the tag list's first entry
     big = sorted([d for d in devo if d.get("dmg", 0) >= 1], key=lambda d: -d["dmg"])[:3]
-    pw_ = [(DATA["grants"].get(b_["power"], {}).get("name"), NODE[b_["skill"]]["name"]) for d in devo for b_ in d.get("binds", ()) if b_["skill"]]
+    pw_ = [(DATA["grants"].get(b_["power"], {}).get("name"), bind_target(b_["skill"])[0]) for d in devo for b_ in d.get("binds", ()) if b_["skill"]]
     say = [f"Preview build takes the path under In the build: {pts(used_d)} of {DEVO_MAX}, each constellation opened by "
            "the affinity of the ones before it, chosen by what it adds to this build with its gear."]
     if big: say.append("The biggest gains: " + _and([f"**{d['n']}** (+{d['dmg']:.1f}% damage)" for d in big]) + ".")
@@ -3211,14 +3212,46 @@ for _d in ME["devotions"].values(): ME_DEVO.setdefault(_d["name"], _d)
 def power_recs(pw):
     return [r for _, r in chain("records/skills/" + pw["path"] + ".dbr")]
 
-def power_targets(pw, paths, main):
-    """The build skills a celestial power can be bound to: for an on-attack power the main attack first, then attacks;
-    a power on another trigger (hit, crit, low health) leaves the main attack for last."""
+# DAT-40: a power also binds to the default weapon attack (its record class Skill_WPAttack_BasicAttack is in 44 of the
+# 63 powers' skillTemplates; Skill::IsSkillA @ 0x103caef0 compares the class only) and to a skill the gear grants
+# (relic Guile is bound in play); an item proc (a granted skill with a controller) is not on the skill bar
+DEFAULT_ATTACK = "records/skills/default/defaultwpbasicattack.dbr"
+TGT = {}
+
+def bind_target(p):
+    """(name, record class, active, cooldown) of a skill a celestial power can bind to."""
+    if p not in TGT:
+        if p in NODE:
+            n = NODE[p]; TGT[p] = (n["name"], n.get("cls"), n.get("kind") == "Active", (skill_of(p) or {}).get("cd") or 0)
+        elif p == DEFAULT_ATTACK:
+            TGT[p] = ("the default weapon attack", "Skill_WPAttack_BasicAttack", True, 0)
+        else:
+            r = (chain(p) or [(None, {})])[0][1]
+            g = DATA["grants"].get(p[len("records/skills/"):-len(".dbr")], {})
+            TGT[p] = (g.get("name") or r.get("skillDisplayName") or p, r.get("Class"), True, top(r.get("skillCooldownTime")))
+    return TGT[p]
+
+def bind_extra(paths, items):
+    """Bind targets beyond the build's tree skills: the default weapon attack unless a replacer takes its place, then
+    the skills the gear grants (items, crafts and set tiers it reaches), item procs left out."""
+    out = [] if any((skill_of(p) or {}).get("role") == "default attack" for p in paths) else [DEFAULT_ATTACK]
+    for g, _ in loadout_grants(items):
+        if g.get("type") != "grantedSkill" or g.get("trig") or not g.get("path"): continue
+        p = "records/skills/" + g["path"] + ".dbr"
+        if p not in out: out.append(p)
+    return out
+
+def power_targets(pw, paths, main, extra=()):
+    """The skills a celestial power can be bound to: for an on-attack power the main attack first (the default weapon
+    attack when nothing replaces or out-presses it), then the build's attacks, gear skills last; a power on another
+    trigger (hit, crit, low health) leaves the main attack for last."""
     black = {"records/skills/" + b + ".dbr" for b in pw.get("black") or ()}
-    ok = [p for p in paths if p in NODE and NODE[p].get("cls") in pw["binds"] and p not in black]
+    main = main or DEFAULT_ATTACK
+    ok = [p for p in [p for p in paths if p in NODE] + list(extra) if bind_target(p)[1] in pw["binds"] and p not in black]
+    gear = lambda p: p not in NODE and p != DEFAULT_ATTACK
     if pw.get("trig") == "AttackEnemy":
-        return sorted(ok, key=lambda p: (p != main, NODE[p].get("kind") != "Active", NODE[p]["name"]))
-    return sorted(ok, key=lambda p: (p == main, NODE[p]["name"]))
+        return sorted(ok, key=lambda p: (p != main, gear(p), not bind_target(p)[2], bind_target(p)[0]))
+    return sorted(ok, key=lambda p: (p == main, gear(p), bind_target(p)[0]))
 
 def power_when(pw):
     t = (DATA["autoText"].get(pw.get("trig")) or "").replace("{%d0}", f"{pw.get('chance', 0):g}").replace("{%.0f1}", str(pw.get("param", 25)))
@@ -3257,7 +3290,8 @@ def devo_ctx(paths, main, pets, lanes, sup, pick, comp, aug):
     items = [it for it, _ in pick.values()]
     recs = [ITEMS.get(GEAR_RAW.get(it["id"])) or {} for it in items] + set_stats(items) + [raw for _, raw in crafts]
     recs += [r for p in paths if (skill_of(p) or {}).get("role") in GLOBAL_ROLES for _, r in chain(p)]
-    return {"paths": sorted(paths), "main": main, "pets": pets, "lanes": lanes, "attacks": attacks, "wps_on": wps_on,
+    extra = bind_extra(paths, items + [x for out in (comp, aug) for x, _ in out.values()])
+    return {"paths": sorted(paths), "main": main, "extra": extra, "pets": pets, "lanes": lanes, "attacks": attacks, "wps_on": wps_on,
             "G": G, "D0": 0 if pets else build_damage(attacks, G), "gaps": resist_gaps(recs), "tag": {}}
 
 def devo_value(S, X):
@@ -3266,15 +3300,15 @@ def devo_value(S, X):
     fx, atk, taken, bound = fx_add(X["G"], *[CON_FX[c["id"]] for c in S]), list(X["attacks"]), set(), {}
     for c in S:
         for pw in POWERS.get(c["id"], ()):
-            t = next((p for p in power_targets(pw, X["paths"], X["main"]) if p not in taken), None)
+            t = next((p for p in power_targets(pw, X["paths"], X["main"], X["extra"]) if p not in taken), None)
             bound[pw["path"]] = t
             if not t: continue                         # nothing in the build can carry it: worth nothing
             taken.add(t)
             ctl = (pw["trig"], pw.get("chance", 0)) if pw.get("trig") else None
             b = grant_buff(power_recs(pw), pw["lv"], ctl)
             if b: fx = fx_add(fx, b)
-            a = grant_attack(power_recs(pw), pw["lv"], ctl, X["wps_on"], on_main=t == X["main"],
-                             host_cd=(skill_of(t) or {}).get("cd") or 0)
+            a = grant_attack(power_recs(pw), pw["lv"], ctl, X["wps_on"], on_main=t == (X["main"] or DEFAULT_ATTACK),
+                             host_cd=bind_target(t)[3])
             if a: atk.append(a)
     dmg = 100 * (build_damage(atk, fx) - X["D0"]) / X["D0"] if X["D0"] > 0 else 0.0
     res = defaultdict(float)
@@ -3317,18 +3351,35 @@ def plan_devotions_model(X, first):
         d = p1["dmg"] - p0["dmg"]
         if d >= 0.05: why.append(f"+{d:.1f}% build damage")
         why += X["tag"].get(c["name"], (0, []))[1]
-        for pw in POWERS.get(c["id"], ()):
-            t, nm = P["bound"].get(pw["path"]), DATA["grants"].get(pw["path"], {}).get("name") or "its power"
-            why.append(f"power {nm} bound to {NODE[t]['name']} ({power_when(pw)})" if t else
-                       f"power {nm} has no build skill to bind to")
+        post = []
         cl = {t: p1["closed"].get(t, 0) - p0["closed"].get(t, 0) for t in p1["closed"]}
         cl = {t: v for t, v in cl.items() if v >= 0.5}
-        if cl: why.append(_and([f"+{v:g}% {RESIST_WORD.get(t, t)}" for t, v in cl.items()]) + " resistance toward the cap")
-        if not why: why.append("for its affinity" if c["affinityGiven"] and v1 - v0 < 0.05 else "build-wide stats")
+        if cl: post.append(_and([f"+{v:g}% {RESIST_WORD.get(t, t)}" for t, v in cl.items()]) + " resistance toward the cap")
+        if not (why or post or POWERS.get(c["id"])):
+            post.append("for its affinity" if c["affinityGiven"] and v1 - v0 < 0.05 else "build-wide stats")
         gives = _and([f"{g['amount']} {g['name']}" for g in c["affinityGiven"]])
-        out.append({"id": c["id"], "n": c["name"], "stars": c["starCount"], "dmg": d, "why": ", ".join(why) + (f"; gives {gives}" if gives else ""),
-                    "binds": [{"power": pw["path"], "skill": P["bound"].get(pw["path"])} for pw in POWERS.get(c["id"], ())]})
+        out.append(devo_why({"id": c["id"], "n": c["name"], "stars": c["starCount"], "dmg": d, "_c": c, "_w": (why, post, gives),
+                             "binds": [{"power": pw["path"], "skill": P["bound"].get(pw["path"])} for pw in POWERS.get(c["id"], ())]}))
     return out
+
+def devo_why(x):
+    """x["why"] from its parts and its binds (DAT-40: a bind may be rewritten on the final gear)."""
+    pre, post, gives = x["_w"]
+    pw = {pw["path"]: pw for pw in POWERS.get(x["id"], ())}
+    mid = []
+    for b in x["binds"]:
+        nm = DATA["grants"].get(b["power"], {}).get("name") or "its power"
+        mid.append(f"power {nm} bound to {bind_target(b['skill'])[0]} ({power_when(pw[b['power']])})" if b["skill"] else
+                   f"power {nm} has no build skill to bind to")
+    x["why"] = ", ".join(pre + mid + post) + (f"; gives {gives}" if gives else "")
+    return x
+
+def rebind_devotions(devo, X):
+    """DAT-40: the powers re-bound against the final gear's granted skills (pass 2 bound them on the pass-1 gear)."""
+    bound = devo_value([d["_c"] for d in devo], X)[1]["bound"]
+    for d in devo:
+        d["binds"] = [{"power": b["power"], "skill": bound.get(b["power"])} for b in d["binds"]]
+        devo_why(d)
 
 def general(*fam):
     """(score, words) of the build-wide stats a self buff / passive gives (GENERAL, plus resistances)."""
@@ -3445,20 +3496,20 @@ def leads(D):
 
     s = []
     tog = [x["n"] for x in D["always"] if x["kind"] == "toggle" and not x["excl"]]
-    wps = [x["n"] for x in D["always"] if x["kind"] == "WPS"]
     procs = [x["n"] for x in D["always"] if x["kind"] == "proc"]
     if not single:
         s.append("These skills work without a button, so they are where spare points go once the hotbar is set.")
         if tog: s.append(f"Toggled auras ({_and(tog[:4])}) stay on permanently once switched on.")
         if procs: s.append(f"Procs such as {_and(procs[:3])} fire by themselves on hits, crits or low health.")
-    if wps and not single: s.append(f"Weapon pool skills ({_and(wps[:4])}) only fire on the default weapon attack, so they suit weapon "
-                     "builds that spam it and do nothing for a caster.")
     ex = [x for x in D["always"] if x["excl"]]
     if ex:
         fit = [x["n"] for x in ex if set(x["boosts"]) & set(D["strong"])]
         s.append(f"Only one **Exclusive** skill can run: {_and([x['n'] for x in ex])}."
                  + (f" {_and(fit)} boost{'s' if len(fit) == 1 else ''} {'a main' if single else 'a shared'} lane, so {'it is' if len(fit) == 1 else 'they are'} the natural pick{'s' if len(fit) > 1 else ''}{'' if single else ' for a two-tree build'}." if fit else ""))
     P["always"] = " ".join(s)
+    if D["weapon"]:
+        P["weapon"] = ("These fire by themselves from the default weapon attack and the skills that use it, each by its own "
+                       "chance: no button, but they only work while you attack with your weapon, so a caster gets nothing from them.")
 
     rows = D["debuffs"]
     rr = [r for r in rows if r["what"].endswith("resistance")]
@@ -3674,6 +3725,13 @@ def to_md(D):
         w(f"**{g['kind']}** (fit any lane)\n")
         for x in g["items"]:
             w(f"- {x['n']} *({T(x['t'])}, cooldown {secs(x['cd'])})*" + (f" - {x['what']}" if x["what"] else ""))
+        w("")
+    if D["weapon"]:
+        w("**Weapon pool skills** - fire from the default weapon attack\n")
+        lead("weapon")
+        for x in D["weapon"]:
+            w(f"- {x['n']} *({T(x['t'])})*" + "".join(f" - {k} {', '.join(x[k])}" for k in ("deals", "boosts") if x[k])
+              + (f" - {x['eff']}" if x["eff"] else ""))
         w("")
     w("## 3. Always-on layer - no button needed\n")
     lead("always")

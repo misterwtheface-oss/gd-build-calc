@@ -815,6 +815,7 @@ for (const [p, lv] of [...grantLevels].sort((a, b) => a[0].localeCompare(b[0])))
   if (!raw) { errors.push(`granted skill record missing from skills.json: ${p}`); continue; }
   const s = effectiveSkillRec(p);
   grants[shortSkill(p)] = { name: raw.name || s.name || null, desc: s.desc || raw.desc || null, kind: grantKind(raw.Class, s.Class),
+    cls: raw.Class || undefined,                       // DAT-40: a celestial power binds to it by this class
     lines: tooltipLines(s, { ranks: lv, skillClass: s.Class }) };
 }
 Object.assign(grants, powerGrants);                    // UX-26: celestial power cards, keyed like item grants

@@ -801,11 +801,22 @@
     return `<li class="${st ? `gs-${st}` : ""}"><b>+${lv}</b> to ${name}${st === "wasted" ? ` <span class="gs-note">over its cap</span>` : ""}</li>`;
   }
   // UX-26: a celestial power under its star: its card (by record, at max level) with the game's trigger words, and the
-  // build's ranked skills it can bind to (record class in its skill templates, not blacklisted: Skill::IsSkillA)
+  // build's ranked skills it can bind to (record class in its skill templates, not blacklisted: Skill::IsSkillA).
+  // DAT-40: also the default weapon attack (Skill_WPAttack_BasicAttack) and the skills the worn gear grants (not procs)
   function powerBinds(pw) {
     const black = new Set((pw.black || []).map(fullSkill)), out = [];
     for (const cid of state.masteries) for (const n of ST.classes[cid]?.nodes || [])
       if (!n.masteryBar && state.skills[n.skill] > 0 && pw.binds.includes(n.cls) && !black.has(n.skill)) out.push(n.name);
+    if (pw.binds.includes("Skill_WPAttack_BasicAttack") && !black.has("records/skills/default/defaultwpbasicattack.dbr"))
+      out.push("the default weapon attack");
+    const sids = (DATA.slots || []).map((s) => s.id);
+    const gear = sids.flatMap(slotParts).flatMap((x) => x.skills || [])
+      .concat(setTiers(setCounts(sids)).flatMap(({ tier }) => tier.skills || []));
+    for (const g of gear) {
+      const G = (DATA.grants || {})[g.path];
+      if (g.type === "grantedSkill" && !g.trig && G && pw.binds.includes(G.cls) && !black.has(fullSkill(g.path))
+        && !out.includes(G.name || g.name)) out.push(G.name || g.name);
+    }
     return out;
   }
   function powerRowHTML(pw) {
@@ -2291,6 +2302,11 @@
       ${h.cd.length ? `<dt>Cooldowns</dt><dd>${h.cd.map(fam).join("<br>")}</dd>` : ""}</dl></div>`);
     for (const g of D.buttons) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(g.kind)}</div><ul class="dz-rows">${g.items.map((x) =>
       row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${secs(x.cd)}</span>`, esc(x.what))).join("")}</ul></div>`);
+    // weapon pool skills: fire from the weapon attack, kept out of Always-on (user 2026-12-21)
+    if (D.weapon?.length) out.push(`<h3>Weapon pool skills</h3>${lead("weapon")}<ul class="dz-rows">${D.weapon.map((x) =>
+      row(`${sk(x.n)} <span class="dz-tag">${T(x.t)}</span>`,
+        [x.deals.length && `deals ${x.deals.join(", ")}`, x.boosts.length && `boosts ${x.boosts.join(", ")}`, x.eff]
+          .filter(Boolean).map(esc).join(" · "))).join("")}</ul>`);
     // always-on
     if (D.always.length) out.push(`<h3>Always-on</h3>${lead("always")}<ul class="dz-rows">${D.always.map((x) =>
       row(`${sk(x.n)} <span class="dz-tag">${T(x.t)} · ${esc(x.kind)}${x.on ? ` on ${esc(x.on)}` : ""}</span>${x.excl ? ` <span class="dz-excl">Exclusive</span>` : ""}`,
