@@ -646,11 +646,41 @@ def build(*ids):
     D["plans"] = [route_plan(M, ids, r) for r in (D["tc"] or {}).get("routes", [])]
     gm = dict(g or {}, plus_names=[(n, f"+skills to {A}") for n in G.get("plus", [])] if single else
               [(n, f"{d['slot']}: +skills to both masteries") for d in G.get("dual", []) for n in d["items"]])
-    for r, R in zip((D["tc"] or {}).get("routes", []), D["plans"]):
+    for i, (r, R) in enumerate(zip((D["tc"] or {}).get("routes", []), D["plans"])):
         R["text"] = route_text(D, R)
         R["guide"] = route_guide(D, M, ids, r, R, gm)       # DAT-13
-        del R["_picked"], R["_core"], R["_alts"]
+        D["plans"][i] = R = dual_variant(D, M, ids, r, R, gm)
+        for k in ("_picked", "_core", "_alts", "_dmg", "_shieldfree"): R.pop(k, None)
     return D
+
+# DAT-43 (user 2026-12-21): a melee one-hander + shield route whose skills do not need the shield may turn dual-wield
+# focused, lanes unchanged: it is planned a second time with its mastery's dual-wield enabler in the core (Dual Blades,
+# Implements of War: their records carry dualWieldOnly, so Skill::QualifyingHandState @ 0x103c06d0 leaves them off
+# unless two weapons are worn; taken, they bring the two weapons) and the plan dealing more damage is kept.
+DUAL_ENABLERS = {"04": "Dual Blades", "10": "Implements of War"}
+DUAL_MARGIN = 1.02                                  # the dual plan must win by 2% to replace the route's own
+
+def dual_variant(D, M, ids, r, R, gm):
+    load = R.get("load") or {}
+    mh, oh = GEAR_IDS.get(load.get("mainhand"), {}), GEAR_IDS.get(load.get("offhand"), {})
+    en = [DUAL_ENABLERS[c] for c in ids if c in DUAL_ENABLERS and DUAL_ENABLERS[c] not in r.get("core", [])]
+    if (is_pet_route(r) or not en or not R.get("_shieldfree") or not R.get("_dmg") or ITEM_KIND.get(oh.get("cls")) != "Shield"
+            or ITEM_KIND.get(mh.get("cls")) not in ONE_KEYS - {"Ranged1h"}):
+        return R
+    r2 = dict(r, core=list(r.get("core", [])) + en[:1])
+    R2 = route_plan(M, ids, r2)
+    R2["text"] = route_text(D, R2)
+    R2["guide"] = route_guide(D, M, ids, r2, R2, gm)
+    oh2 = GEAR_IDS.get((R2.get("load") or {}).get("offhand"), {})
+    if ITEM_KIND.get(oh2.get("cls")) not in ONE_KEYS - {"Ranged1h"} or R2["_dmg"] < R["_dmg"] * DUAL_MARGIN:
+        return R
+    gain = 100 * (R2["_dmg"] - R["_dmg"]) / R["_dmg"]
+    for s in R2["guide"]["secs"] if isinstance(R2["guide"], dict) and "secs" in R2["guide"] else ():
+        if s["k"] == "gear":
+            s["say"] = (f"Dual wield beats the shield here: with **{en[0]}** and two weapons the build deals {gain:.0f}% "
+                        f"more damage than with {oh.get('name', 'a shield')}, the same skills otherwise. ") + s["say"]
+    R2["_dual"] = en[0]
+    return R2
 
 # ---------------------------------------------------------------- mastery reference (DAT-22)
 # One mastery alone is a weak build (one bar's attributes, half the skills a pair reaches), so its guide is a
@@ -2086,7 +2116,11 @@ def route_guide(D, M, ids, r, R, gear):
     R["devo"] = [d["id"] for d in devo]
     free, stars = attrs_for(devo)
     gear_pick, comp, aug, apts, runner = plan_gear(goal, GW, ids, paths, pet_route, dual, free, stars, main_p)
-    rebind_devotions(devo, devo_ctx(paths, main_p, pet_route, goal_l, sup, gear_pick, comp, aug))
+    Xf = devo_ctx(paths, main_p, pet_route, goal_l, sup, gear_pick, comp, aug)
+    rebind_devotions(devo, Xf)
+    # DAT-43: the finished build's damage (gear, crafts, devotions), for the dual-wield comparison in build()
+    R["_dmg"] = Xf["D0"] * (1 + devo_value([d["_c"] for d in devo], Xf)[1]["dmg"] / 100) if Xf["D0"] > 0 else 0
+    R["_shieldfree"] = not (GW is not None and all(k.endswith("+S") for k in GW))
     GR = gear_ranks([v[0] for v in gear_pick.values()] + [v[0] for v in comp.values()] + [v[0] for v in aug.values()], ids, M)
     cap = lambda x: (NODE[x].get("ultimateLevel") or NODE[x]["maxLevel"]) - NODE[x]["maxLevel"] if x in NODE else 0
     gsk = [(s["name"], min(GR[s["path"]], cap(s["path"])), GR[s["path"]]) for p_, s in allsk
@@ -2681,8 +2715,8 @@ def build_damage(attacks, g):
     Weapon pool skills share one roll per default attack, c_i / max(100, sum c); the default attack keeps the remainder.
     Dual wield: each RightHandHit / LeftHandHit carries that hand's weapon only, gear and skill flat damage ride every
     hit (counted per use against the one-weapon animation's hits, so a plain swing is 0.75 + 0.75). A weapon pool
-    skill with dual pistols fires both guns on every proc (seen in game, user 2026-12-21): each gun's weapon damage in
-    full, skill and gear flat damage once per projectile (DUAL_WPS_PROJ)."""
+    skill fires from both weapons on every proc (seen with pistols, user 2026-12-21; taken for dual melee too, user):
+    each weapon's damage in full, skill and gear flat damage once per projectile or hit (DUAL_WPS_PROJ)."""
     st, right, left, B = hand_state(g)
     A = _AS[st]
     S_atk = PLAYER_ASPD * max(0.2, min(SPEED_CAP, (1 + g.get("aspd", 0) / 100) * (1 + B)))
@@ -2722,7 +2756,7 @@ def build_damage(attacks, g):
     total = 0.0
     for i, (u, wdp, f, p) in enumerate(attacks):
         if u[0] == "main": n, k, r, kw = main_uses * (1 - min(1.0, csum)), k_main, r_main, w_main
-        elif u[0] == "wps" and st == "dualRanged":
+        elif u[0] == "wps" and left:
             n, k, r, kw = main_uses * u[1] * wsc, DUAL_WPS_PROJ.get(p, 1), 0.5, 2.0
         elif u[0] == "wps": n, k, r, kw = main_uses * u[1] * wsc, k_main, r_main, w_main
         elif u[0] == "cd": n, k, r, kw = uses[i]
@@ -2742,7 +2776,7 @@ def build_damage(attacks, g):
         total += n * tot * sum(v * (1 + (g["pct"].get(key, 0) + f["pct"].get(key, 0)) / 100) for key, v in post.items())
     return total
 
-# Projectiles a weapon pool skill launches per proc with dual pistols, both guns firing together (seen in game, user
+# Projectiles / hits a weapon pool skill makes per proc when dual wielding, both weapons together (seen with pistols, user
 # 2026-12-21): Bursting Round one fireball carrying both guns, Chilling Rounds two independent projectiles. The .anm
 # callbacks do not tell (Bursting Round's dual animation has a right and a left hit yet shows one); unlisted = 1.
 DUAL_WPS_PROJ = {"records/skills/playerclass07/wpattack02.dbr": 2}
