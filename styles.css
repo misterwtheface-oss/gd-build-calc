@@ -161,6 +161,7 @@ button.ghost:hover { border-color: var(--border-hi); background: rgba(201,162,39
 /* picker columns (user 2026-12-18): name + type stacked, then Level / Physique / Cunning / Spirit under sort headings */
 .ovl-row-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ovl-row-type { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* UX-10 weapon type */
+.ovl-row-hit { font-size: .72rem; color: var(--gd-text-bonus); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the bonus line a search matched */
 .ovl-cell, .ovl-cols .ovl-col:not(.ovl-col-name) { flex: 0 0 2.6rem; text-align: right; }
 .ovl-cell { font-size: .78rem; color: var(--gd-text-req); font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 .ovl-cols { display: flex; align-items: center; gap: .65rem; padding: .2rem .45rem; border-bottom: 1px solid var(--border); }

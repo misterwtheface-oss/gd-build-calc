@@ -1264,7 +1264,7 @@
     body.innerHTML = `
       <div class="ovl-center">
         <div class="ovl-center-search">
-          <input class="ovl-search" type="search" placeholder="Search ${esc(slot.name)}…" value="${esc(state.ovl.search)}" />
+          <input class="ovl-search" type="search" placeholder="Search names or bonuses…" value="${esc(state.ovl.search)}" />
           <div class="ovl-filters">
             <select data-filter="rarity" aria-label="Rarity">${opt("", "All rarities", pickerFilter.rarity)}${rarities.map((r) => opt(r, r, pickerFilter.rarity)).join("")}</select>
             <select data-filter="level" aria-label="Level">${opt("near", `Level ${nearLevel()}–${state.level}`, pickerFilter.level)}${opt("mine", `Up to level ${state.level}`, pickerFilter.level)}${opt("usable", "Usable by this character", pickerFilter.level)}${opt("", "Any level", pickerFilter.level)}</select>
@@ -1308,6 +1308,27 @@
     if (!d.melee && !d.ranged) return pool;
     return pool.concat((itemsBySlotType.get("mainhand") || []).filter((it) => (d.melee && MELEE1H.has(it.cls)) || (d.ranged && it.cls === PISTOL)));
   }
+  // picker search (user 2026-12-21): a name match, or an item bonus line holding the query's words in order, so
+  // "elemental chaos" finds "Elemental Damage converted to Chaos Damage" (not the reverse); filler words drop out and
+  // "convert…" may sit anywhere, so "converts fire to chaos" reads the game's "Fire Damage converted to Chaos Damage"
+  const SEARCH_FILLER = new Set(["into", "to", "the", "a", "an", "of", "for", "with", "that", "which"]);
+  const searchWords = (q) => q.split(/\s+/).filter((w) => w && !SEARCH_FILLER.has(w)).map((w) => w.length > 3 ? w.replace(/s$/, "") : w);
+  const tipText = (sc) => sc.tpl.replace(/\{(\d)\|([^}]*)\}/g, (m, i, spec) => tipNum(sc.args[i][0], spec));
+  const lineTexts = new Map();
+  function itemTexts(it) {
+    let t = lineTexts.get(it.id);
+    if (!t) lineTexts.set(it.id, t = (it.lines || []).map(tipText).concat((it.skills || []).map((g) =>
+      g.type === "grantedSkill" ? `Grants ${g.name}` : g.type === "augmentMastery" ? `+${g.level} to all skills in ${g.name}` : `+${g.level} to ${g.name}`)));
+    return t;
+  }
+  const inOrder = (text, words) => { let at = 0; for (const w of words) { const i = text.indexOf(w, at); if (i < 0) return false; at = i + w.length; } return true; };
+  // the item's matching bonus line (shown under its name), "" for a name match, null for no match
+  function searchHit(it, q, words) {
+    if (!q || it.name.toLowerCase().includes(q)) return "";
+    if (!words.length) return null;
+    const conv = words.some((w) => w.startsWith("convert")), seq = words.filter((w) => !w.startsWith("convert"));
+    return itemTexts(it).find((t) => { t = t.toLowerCase(); return (!conv || t.includes("convert")) && inOrder(t, seq); }) ?? null;
+  }
   const SCROLLERS = [".ovl-center-scroll", ".ovl-equipped"];
   // a picker row's Level / Physique / Cunning / Spirit cells under the sort headings (red = the character falls short)
   function reqCellsHTML(it) {
@@ -1334,8 +1355,9 @@
     const list = panel.querySelector(".ovl-list");
     if (list) {
       const q = state.ovl.search.trim().toLowerCase();
-      const f = pickerFilter;
-      const items = sortPicker(slotPool(slot).filter((it) => (!q || it.name.toLowerCase().includes(q))
+      const f = pickerFilter, words = searchWords(q), hits = new Map();
+      const found = (it) => { const h = searchHit(it, q, words); hits.set(it.id, h); return h !== null; };
+      const items = sortPicker(slotPool(slot).filter((it) => found(it)
         && (!f.rarity || it.rarity === f.rarity)
         && (f.level !== "near" || (pickLv(it) <= state.level && pickLv(it) >= nearLevel()))
         && (f.level !== "mine" || pickLv(it) <= state.level)
@@ -1353,7 +1375,8 @@
             return `<div class="ovl-item${open ? " open" : ""}"><button class="ovl-row ${open ? "selected" : ""}" data-action="pick" data-id="${esc(it.id)}" aria-expanded="${open}">
               <span class="ovl-row-icon">${it.icon ? `<img src="assets/${esc(it.icon)}" alt="">` : ""}</span>
               <span class="ovl-row-title"><span class="ovl-row-name ${raritySlug(it.rarity)}">${esc(it.name)}</span>
-                ${itemKind(it) ? `<span class="ovl-row-type muted">${esc(itemKind(it))}</span>` : ""}</span>
+                ${itemKind(it) ? `<span class="ovl-row-type muted">${esc(itemKind(it))}</span>` : ""}
+                ${hits.get(it.id) ? `<span class="ovl-row-hit">${esc(hits.get(it.id))}</span>` : ""}</span>
               ${reqCellsHTML(it)}</button>
               ${open ? `<div class="ovl-expand">${itemPanelHTML(it)}<div class="ovl-expand-actions"><button data-action="confirm" data-id="${esc(it.id)}">Equip</button></div></div>` : ""}</div>`; }).join("")
         : `<p class="muted">No matching items.</p>`;
