@@ -678,7 +678,7 @@ def dual_variant(D, M, ids, r, R, gm):
     for s in R2["guide"]["secs"] if isinstance(R2["guide"], dict) and "secs" in R2["guide"] else ():
         if s["k"] == "gear":
             s["say"] = (f"Dual wield beats the shield here: with **{en[0]}** and two weapons the build deals {gain:.0f}% "
-                        f"more damage than with {oh.get('name', 'a shield')}, the same skills otherwise. ") + s["say"]
+                        f"more damage than with {oh.get('name', 'a shield')}, the same core skills and lanes. ") + s["say"]
     R2["_dual"] = en[0]
     return R2
 
