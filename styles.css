@@ -665,7 +665,9 @@ button:disabled, button:disabled:hover { border-image-source: var(--t-btn-off); 
 .mb-btn[data-action="mb-dec"], .mb-btn[data-action="attr-dec"], .tip-step[data-tip="-1"], .devo-zoom button[data-d="-1"] { background-image: var(--t-dec); }
 .mb-btn[data-action="attr-dec"]:hover, .mb-btn[data-action="mb-dec"]:hover, .tip-step[data-tip="-1"]:hover, .devo-zoom button[data-d="-1"]:hover { background-image: var(--t-dec-over); border-image: none; }
 .mb-btn[data-action="attr-inc"]:hover, .mb-btn[data-action="mb-inc"]:hover, .tip-step[data-tip="1"]:hover, .devo-zoom button[data-d="1"]:hover { background-image: var(--t-inc-over); border-image: none; }
-.mb-btn:disabled, .tip-step:disabled { opacity: .35; border-image: none; }
+/* disabled steppers stay their own −/+ art dimmed: no pointer events, so a tap can't leave the generic
+   button:disabled:hover frame (its 9-slice middle fill) stuck on them */
+.mb-btn:disabled, .tip-step:disabled { opacity: .35; border-image: none; pointer-events: none; }
 
 /* text fields and drop-downs: genericbox frame, the game's drop-down arrow */
 .ovl-search, .sb-input, .cp-level-input, .ovl-filters select, .craft-pick select, .devo-jump, .diff-select {

@@ -1659,10 +1659,8 @@
     if (!state.masteries.includes(cid)) return;
     const rank = state.skills[path] || 0;
     if (delta > 0) {
-      if (!tierUnlocked(cid, node.tier)) return flash("Requires mastery level " + (TIER_LEVELS[node.tier - 1]));
-      if (!skillReqMet(node)) return flash(`Requires ${reqText(node)} first`);
-      if (rank >= node.maxLevel) return;
-      if (skillPointsUsed() >= skillPointsAvailable()) return flash("No skill points remaining");
+      const why = addBlock(node, cid, rank);
+      if (why) return why === "max" ? undefined : flash(why);
       state.skills[path] = rank + 1;
     } else {
       if (rank <= 0) return;
@@ -1670,6 +1668,14 @@
       if (state.skills[path] <= 0) delete state.skills[path];
     }
     legalizeSkills(); persist(); renderSkillTree();
+  }
+  // why a rank can't be added right now ("" = it can; "max" = already full) — the tap handler and the skill card share it
+  function addBlock(node, cid, rank) {
+    if (!tierUnlocked(cid, node.tier)) return `Requires mastery level ${TIER_LEVELS[node.tier - 1]} (now ${masteryLevel(cid)})`;
+    if (!skillReqMet(node)) return `Requires ${reqText(node)} first`;
+    if (rank >= node.maxLevel) return "max";
+    if (skillPointsUsed() >= skillPointsAvailable()) return "No skill points remaining";
+    return "";
   }
   function setMasteryBar(cid, lvl) {
     if (!state.masteries.includes(cid)) return;
@@ -2002,6 +2008,7 @@
     const stats = node.lines ? node.lines : (node.scaling || []).filter((sc) => !TIP_HIDE.has(sc.field) && sc.conv !== "flag")
       .sort((a, b) => (TIP_CAT[a.cat] ?? 8) - (TIP_CAT[b.cat] ?? 8));
     const er = effRank(node, rank), gb = er - rank;
+    const why = view ? "" : addBlock(node, cid, rank);
     const line = (sc) => {
       const r = Math.max(er, 1), last = rank > 0 && rank < node.maxLevel && er < (node.ultimateLevel || node.maxLevel) && !sc.scalar;
       if (sc.tpl) return `<li>${tipLineHTML(sc, r, last ? r + 1 : null)}</li>`;
@@ -2030,7 +2037,8 @@
       ${view ? `<div class="tip-rank"><span>Rank <b>${view === "build" ? er : rank}</b> / ${node.maxLevel} <span class="muted">${view !== "build" ? "(top rank, as in the guide)"
         : rank ? `(your build${gb ? `: ${rank} + ${gb} from gear` : ""})` : "(no points in your build)"}</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${er}</b> / ${node.maxLevel}${gb ? ` <span class="tip-gear">(${rank} + ${gb} from gear)</span>` : node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
-        <button class="tip-step" data-tip="1" aria-label="Add a rank" ${rank >= node.maxLevel ? "disabled" : ""}>+</button></div>`}
+        <button class="tip-step" data-tip="1" aria-label="Add a rank" ${why ? "disabled" : ""}>+</button></div>
+      ${why && why !== "max" ? `<div class="tip-sub tip-warn">${esc(why)}</div>` : ""}`}
       ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
       ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
