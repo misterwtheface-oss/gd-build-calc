@@ -233,11 +233,12 @@ for _pp, _pr in PETS.items():
 PLAYER_SCALED = {p for p, cs in _spawn_cls.items() if cs == {"PetPlayerScaling"}}
 
 def pet_profile(paths):
-    hit, dot, rr, deb = set(), set(), [], set()
+    hit, dot, rr, deb, debv = set(), set(), [], set(), {}
     for p in paths:
         a = analyse(p)
         hit |= a["hit"]; dot |= a["dot"]; rr += a["rr"]; deb |= set(a["deb"])
-    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb), hit=hit, dot=dot)
+        for k, v in a["debv"].items(): debv[k] = max(debv.get(k, 0), v)
+    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb), debv=debv, hit=hit, dot=dot)
 
 def lanes_from(types):
     out = set()
@@ -338,6 +339,7 @@ def mastery_skills(cid):
             pp = s["pet"]
             s["hit"] |= pp["hit"]; s["dot"] |= pp["dot"]; s["rr"] = list(s["rr"]) + pp["rr"]
             s["deb"] = list(dict.fromkeys(list(s["deb"]) + pp["deb"]))
+            for k, v in pp["debv"].items(): s["debv"][k] = max(s["debv"].get(k, 0), v)   # values with the debuffs
             s["pet"] = None
     for s in out.values():
         par = out.get(s["parent"])
