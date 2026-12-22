@@ -112,14 +112,17 @@ MECH_BY_PATH = {
         _M("Whether the aura re-applying Rebuke to an enemy restarts its once-per-second timer", "aura refresh not "
            "traced", "open")],
     "records/skills/playerclass07/arcaneseal2_petmodifier.dbr": [
-        _M("Modifies Barrier, not Rebuke: its damage, +% and crit damage go to you and allies standing in the seal, "
-           "not to the seal's hits", "SkillManager::CreateAndLoadSkill @0x1043c0a0 (a pet modifier attaches to the "
-           "nearest plain skill before it: Barrier); record text 'Allies standing within the seal are empowered'")],
+        _M("Modifies Barrier, the buff on you and allies standing in the seal; that buff counts like gear: its +% all "
+           "and crit damage reach all your damage, Rebuke included (seal hits use your stats), its flat Pierce / "
+           "Elemental reach your weapon-damage attacks, plus Fire retaliation", "SkillManager::CreateAndLoadSkill "
+           "@0x1043c0a0 (a pet modifier attaches to the nearest plain skill before it: Barrier); "
+           "SkillManager::GetOffensiveModifierAttributes @0x1043c810 adds every active received buff (map +0x8c, "
+           "IsSkillBuffActive @0x10445440); Skill::CollectCombatParameters owner swap (PROCEDURAL_MAP §7)")],
     "records/skills/playerclass07/arcaneseal1b.dbr": [
         _M("Needs a two-handed weapon", "arcaneseal1b.dbr Axe2h / Mace2h / Ranged2h / Spear2h / Sword2h"),
-        _M("Its seal-side record (25% projectile deflect, -5% total damage, on Barrier) is reached only if the seal "
-           "gets a level in it; the player-side transmuter carries no petSkillName", "petskill_arcaneseal_transmuter.dbr; "
-           "PROCEDURAL_MAP §13", "open")],
+        _M("An unused seal-side record (25% projectile deflect, -5% total damage) is never levelled: the player-side "
+           "transmuter carries no petSkillName, and the in-game tooltip shows neither", "petskill_arcaneseal_transmuter.dbr; "
+           "PROCEDURAL_MAP §13")],
 }
 # hits per second of a node's own delivery at the player's base cast speed (1.25, no bonus; PROCEDURAL_MAP §13): a
 # debuff ticks on a fixed 1 s timer; the tether and the cone divide their timer by cast speed. A modifier without one
@@ -687,16 +690,19 @@ BRIEF = dict(
                  "how it shifts the unit's identity (e.g. Cold + Fire -> Elemental)",
                  "a transmuter: its new hit and damage-over-time sides and what the build then wants or stops wanting "
                  "(identity.withTransmuter: wantsBoost, wantsRR); a DoT left behind by a conversion keeps its lane's "
-                 "resistance cut but not the hit type's +%",
+                 "RR but not the hit type's +%",
+                 "a buff it grants (ally buff, aura) counts like gear on whoever stands in it: its +% reaches all their "
+                 "damage, their PetPlayerScaling summons too (seals, runes, totems hit with the owner's stats)",
                  "the build condition under which that matters, including its relations: consumer/producer ties "
                  "(it lowers a resistance another unit deals) are stronger than producer/producer (both deal a lane); "
                  "a tie through a conversion holds only with that conversion node (relations.needs)"]),
     stance=["The chain is assumed taken whole: every link should support the build, with only a little of what a "
-            "link carries going unused (e.g. resistance cuts for lanes the build lacks).",
+            "link carries going unused (e.g. RR for lanes the build lacks).",
             "Say which build the chain is for (buildFor: the damage it deals with its supports, or a conversion of it "
-            "into a lane its cuts serve).",
+            "into a lane its RR serves).",
             "chain-default node: dropping it must be justified; say what is lost (baseAlone, its area / duration / "
             "spread). fully optional node: say the condition to take it. transmuter: only when its change is wanted."],
+    style=["write resistance reduction as 'RR' (e.g. 'Pierce RR'), never 'cut' or 'lowers'"],
     mustNot=["judge worth or rank the unit against other units ('worth it', 'best', 'weak')",
              "put point costs or coefficients in prose: they live in the paired table",
              "split Elemental into Fire / Cold / Lightning where the record says Elemental (the reader knows)",

@@ -213,8 +213,9 @@ for _pr in PETS.values():
 
 def pet_mod_ally_buff(ps):
     """The pet skill name a pet-side modifier strengthens when that skill is a buff on allies (a toggled radius aura
-    whose buff is SkillBuff_Passive, e.g. Barrier), else None: its fields then go to allies inside the aura, not to
-    the pet's hits."""
+    whose buff is SkillBuff_Passive, e.g. Barrier), else None: its fields then go to allies inside the aura as a
+    buff that counts like gear; for the player that +% also reaches the summon's own hits, which use the owner's
+    stats (PROCEDURAL_MAP §7, §13), so it is never the summon's own added damage."""
     par = PET_MOD_PARENT.get(ps)
     pr = rec(par) if par else {}
     if pr.get("Class") == "Skill_BuffRadiusToggled" and rec(pr.get("buffSkillName")).get("Class") == "SkillBuff_Passive":
