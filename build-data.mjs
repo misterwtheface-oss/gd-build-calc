@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { tooltipLines, unprintedFields, unorderedFields } from "./tools/tooltip_lines.mjs";
+import { tooltipLines, unprintedFields, unorderedFields, setSkillNamer } from "./tools/tooltip_lines.mjs";
 
 // the game-UI kit first (gd-ui.css, fonts, frames, data/affinities.json); it fails the build on any unresolved piece
 execFileSync("python", [path.join("tools", "build_ui.py")], { stdio: "inherit" });
@@ -48,6 +48,8 @@ const labels     = readJSON(path.join(EXTRACT, "labels.json"));
 const formulas   = readJSON(path.join(TABLES, "game_formulas.json"));
 const uiLayout   = readJSON(path.join(TABLES, "ui_layout.json"));
 const skillsRaw  = readJSON(path.join(TABLES, "skills.json"));
+// lines that name another skill ("extend duration of Deadly Aim") take its display name
+setSkillNamer((p) => skillsRaw[p]?.name || null);
 const devoRaw    = readJSON(path.join(TABLES, "devotion.json"));
 const progression = readJSON(path.join(TABLES, "progression.json"));
 // weapon and off-hand type names, the game's own (text_en: tagOneHandedSword ... tagShield, tagOffHand)
@@ -618,10 +620,14 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       const isMod = /^(Skill_Modifier|SkillSecondary_PetModifier)$/.test(rec.Class || sRec.Class || "");
       // SkillSecondary_PetModifier::Load reads the wrapper's own cooldownTime (funcs_0013.c:42030): the change it makes to
       // the pet skill's recharge, printed with the basics ("-0.1 Second Skill Recharge", Artifact Handling)
-      const tipRec = rec.Class === "SkillSecondary_PetModifier" && rec.cooldownTime != null && sRec.skillCooldownTime == null
-        ? { ...sRec, skillCooldownTime: rec.cooldownTime } : sRec;
+      // the wrapper is a Skill too, so its own basics load from its record (cooldownCharges, funcs_0013.c:34429):
+      // "+1 Charges" on Artifact Handling
+      const petMod = rec.Class === "SkillSecondary_PetModifier";
+      const tipRec = { ...sRec,
+        ...(petMod && rec.cooldownTime != null && sRec.skillCooldownTime == null ? { skillCooldownTime: rec.cooldownTime } : {}),
+        ...(petMod && rec.cooldownCharges != null && sRec.cooldownCharges == null ? { cooldownCharges: rec.cooldownCharges } : {}) };
       const _lines = n.masteryBar ? [] : tooltipLines(tipRec, { ranks, skillClass: [rec.Class, sRec.Class], modifier: isMod,
-        tickRec: isMod && requires ? effectiveSkillRec(requires) : sRec });   // the game's tooltip lines (DAT-9)
+        tickRec: isMod && requires ? effectiveSkillRec(requires) : sRec, self: [n.skill, requires] });   // the game's tooltip lines (DAT-9)
       // classify from the record Class (drives the tooltip subtitle AND local-vs-global edge scope)
       const rc = String(sRec.Class || rec.Class || "");
       const kind = /Passive/.test(rc) ? "Passive"

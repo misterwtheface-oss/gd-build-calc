@@ -29,7 +29,7 @@ function gd(tag, args = []) {
   let s = TXT[tag];
   if (s == null) return null;
   s = String(s).replace(/\{\^[A-Za-z]\}/g, "");                           // colour codes
-  s = s.replace(/([+-]?)%([+-]?)(?:\.(\d))?([tfds])(\d)(%?)/g, (m, a, b, p, ty, ix, pc) => {
+  s = s.replace(/([+-]?)%([+-]?)(?:\.(\d))?([tfdsz])(\d)(%?)/g, (m, a, b, p, ty, ix, pc) => {
     const x = args[+ix];
     if (x == null) return "";
     if (typeof x === "string") return x + pc;
@@ -65,6 +65,12 @@ const SKILL_ATTR = [["skillCooldownReduction", "SkillCooldownReduction"], ["skil
   ["skillManaCostReduction", "SkillManaCostReduction"], ["skillManaCostReductionModifier", "SkillManaCostReductionModifier"],
   ["skillComboChargeSpendReduction", "SkillComboChargeSpendReduction"]];
 const CONV = { Poison: "Acid", Life: "Vitality" };
+// refresh triggers -> tagRefreshSkillCondition<NN> (the autocast trigger numbering, as build-data TRIGGER_TAG)
+const TRIGGER = { LowHealth: "01", LowMana: "02", HitByEnemy: "03", HitByMelee: "04", HitByProjectile: "05", CastBuff: "06",
+  AttackEnemy: "07", OnEquip: "08", HitByCrit: "09", AttackEnemyCrit: "10", Block: "11", OnKill: "12" };
+// a record path -> its skill name, for lines that name another skill (set by the caller: build-data has the skill table)
+let skillNamer = () => null;
+export const setSkillNamer = (fn) => { skillNamer = fn; };
 
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const unprinted = new Map();   // field -> count: fields with a value that no game tooltip code reads (for review)
@@ -75,12 +81,13 @@ const unprinted = new Map();   // field -> count: fields with a value that no ga
 const SEC = new Map(), SECTION = Object.fromEntries(TA.skillSections.map((s, i) => [s, i]));
 const BASIC_ORDER = ["skillChanceWeight", "lifeMonitorPercent", "skillManaCost", "skillActiveManaCost", "cooldownCharges",
   "skillCooldownTime", "skillActiveDuration", "projectileDuration", "skillTargetAngle", "skillTargetNumber", "projectileLaunchNumber",
-  "projectilePiercing", "beamNumber", "beamAngle", "skillTargetRadius", "explosionRadius", "projectileExplosionRadius", "waveDistance",
+  "projectilePiercing", "projectilePiercingChance", "beamNumber", "beamAngle", "skillTargetRadius", "explosionRadius", "projectileExplosionRadius", "waveDistance",
   "sparkMaxNumber", "projectileFragmentsLaunchNumberMin"];
 BASIC_ORDER.forEach((f, i) => SEC.set(f, [SECTION.basics, i]));
 ["weaponDamagePct", "skillLifePercent", "damageAbsorption", "damageAbsorptionPercent", "petLimit", "spawnObjectsTimeToLive"]
   .forEach((f, i) => SEC.set(f, [SECTION.specialized, i]));
 SEC.set("onHitActivationChance", [SECTION.activation, 0]);
+SEC.set("refreshDurationChance", [SECTION.refresh, 0]); SEC.set("refreshCooldownChance", [SECTION.refresh, 1]);
 for (const [store, o] of Object.entries(TA.skillStoreOrder)) {
   const s = SECTION[store];
   (o.fields || []).forEach((f, i) => SEC.set(f, [s, i]));
@@ -94,10 +101,10 @@ SEC.set("defensiveProtection", [SECTION.defense, 0]);        // armor: DefenseAt
 const TICK_CLASSES = new Set(["Skill_AttackSpellBeam", "Skill_AttackSpellCone", "Skill_AttackRadiusSpin", "Skill_AttackRadiusGrow"]);
 const PLAYER_SPEED = AA.playerBase.malepc01.characterSpellCastSpeed;
 
-// modifier: the skill is a Skill_Modifier / SkillSecondary_PetModifier, whose basics print signed when above zero
+// self: record paths of the skill and its base, which refresh lines do not name; modifier: the skill is a Skill_Modifier / SkillSecondary_PetModifier, whose basics print signed when above zero
 // ("+5 Energy Cost": the FormatMod tags, funcs_0012.c:13535 / 13463); tickRec: the record whose class and
 // timeBetweenAttacks set the energy tick (the skill itself, or a modifier's base)
-export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, modifier = false, tickRec = null } = {}) {
+export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, modifier = false, tickRec = null, self = [] } = {}) {
   const arr = (f) => { const v = rec[f]; if (v == null || typeof v === "string") return null;
     const a = Array.isArray(v) ? v.slice(0, ranks || v.length).map(N) : [N(v)];
     return a.every((x) => x === 0) ? null : a; };
@@ -135,6 +142,9 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
   const tr = tickRec || rec, tick = TICK_CLASSES.has(tr.Class) ? (N(tr.timeBetweenAttacks) || 100) * 0.001 / PLAYER_SPEED : 0;
   basic("skillManaCost", tick ? ["SkillCostFormat", "ManaCostPerSecond"] : ELSEWHERE.skillManaCost, "skill", tick ? 1 / tick : null);
   for (const b of TA.skillBasics) basic(b.field, b.tags);
+  // pass-through: the projectile loaders read "projectilePiercingChance" (funcs_0013.c:36739) besides the basics
+  // "projectilePiercing" (34437); same line (Chilling Rounds: "100% Chance to pass through Enemies")
+  basic("projectilePiercingChance", ["ProjectilePiercingChance"]);
   // fragments: FUN_10456690 (funcs_0013.c:36767) after the basics, "2 - 3 Fragments" (ProjectileFragmentsLaunchNumberMinMax)
   { const mn = arr("projectileFragmentsLaunchNumberMin"), mx = arr("projectileFragmentsLaunchNumberMax");
     ["projectileFragmentsLaunchNumberMin", "projectileFragmentsLaunchNumberMax"].forEach((f) => used.add(f));
@@ -224,6 +234,22 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
       // the chance prefix is the class's GetChanceTag: tagChanceOf, Freeze tagChanceTo (funcs_0005.c:1499)
       if (ch && t) t = gd(c.chanceTag || "tagChanceOf", [ph(ch)]) + t;
       return t;
+    });
+  }
+  // refresh lines (Skill::CreateUIParameterText section 12, funcs_0011.c:75286 / 75351; fields funcs_0013.c:34494-34502,
+  // trigger / skill funcs_0012.c:1104-1144): "3% Chance on Attack to extend duration by 0.8 Seconds". The chance part is
+  // SkillAutoCastController::GetRefreshTag, tagRefreshSkillCondition<trigger>; a Max adds "(Max N)", a named skill "of X"
+  for (const [kind, f] of [["Duration", "refreshDuration"], ["Cooldown", "refreshCooldown"]]) {
+    const ch = arr(f + "Chance"), amt = arr(f + "Amount"), mx = kind === "Duration" ? arr(f + "Max") : null;
+    [f + "Chance", f + "Amount", f + "Max"].forEach((x) => used.add(x));
+    const cond = TRIGGER[rec[f + "Trigger"]] || "07", ref = String(rec[f + "Skill"] || "").toLowerCase();
+    // the skill itself or a modifier's base is not named (Steel Resolve names Word of Renewal; the game prints "extend duration by")
+    const other = ref && !self.some((p) => p && p.toLowerCase() === ref) && skillNamer(rec[f + "Skill"]);
+    if (ch && amt) line(f + "Chance", "skill", [f + "Chance", f + "Amount", f + "Max"], (ph) => {
+      const t0 = gd(`tagRefreshSkillCondition${cond}`, [ph(ch)]).trim(), sec = word("tagSeconds");
+      const tag = `tagSkill${kind}Refresh${other ? "Name" : ""}${mx ? "Max" : ""}`;
+      const a = other ? [t0, other, ph(amt), sec] : [t0, ph(amt), sec];
+      return gd(tag, mx ? [...a, ph(mx), sec] : a);
     });
   }
   // racial bonuses: FUN_10362850 (funcs_0011.c:5018, fields loaded at funcs_0011.c:4708) prints each kind once per race
