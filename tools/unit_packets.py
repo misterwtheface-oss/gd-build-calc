@@ -102,10 +102,24 @@ MECH_BY_PATH = {
            "UseInitialSkillIfSet @0x100feb90; PROCEDURAL_MAP §13"),
         _M("A live rune never bursts on its own; it only explodes", "ChooseBestSkill @0x100f83d0", serve=False)],
     "records/skills/playerclass07/arcaneseal1.dbr": [
-        _M("Placed seal (max 3, 24 s): enemies within 3.8 m are debuffed and hit each second; allies inside get "
-           "absorption, elemental resistance and regeneration; hits with your own stats",
-           "Skill_BuffRadiusToggled::AutoActivateNow funcs_0012.c:68590; PROCEDURAL_MAP §7"),
-        _M("Rebuke's hit cadence and Barrier's numbers", "aura refresh not traced", "open")],
+        _M("Placed seal (max 3, 24 s), two auras over a 3.8 m circle: Barrier gives allies inside damage absorption, "
+           "maximum Fire / Cold / Lightning resistance and life regeneration; Rebuke debuffs enemies inside, a full hit "
+           "of its Fire damage each second (crits, your +%); hits with your own stats",
+           "Skill_BuffRadiusToggled::AutoActivateNow funcs_0012.c:68590; SkillBuff_Debuf::Update @0x10436ca0; "
+           "PROCEDURAL_MAP §7, §12"),
+        _M("Rebuke deals +30% damage to Aetherials, Chthonics, Aether Corruption and Eldritch foes",
+           "petskill_arcaneseal_offenseaura_buff.dbr:racialBonusPercentDamage / racialBonusRace"),
+        _M("Whether the aura re-applying Rebuke to an enemy restarts its once-per-second timer", "aura refresh not "
+           "traced", "open")],
+    "records/skills/playerclass07/arcaneseal2_petmodifier.dbr": [
+        _M("Modifies Barrier, not Rebuke: its damage, +% and crit damage go to you and allies standing in the seal, "
+           "not to the seal's hits", "SkillManager::CreateAndLoadSkill @0x1043c0a0 (a pet modifier attaches to the "
+           "nearest plain skill before it: Barrier); record text 'Allies standing within the seal are empowered'")],
+    "records/skills/playerclass07/arcaneseal1b.dbr": [
+        _M("Needs a two-handed weapon", "arcaneseal1b.dbr Axe2h / Mace2h / Ranged2h / Spear2h / Sword2h"),
+        _M("Its seal-side record (25% projectile deflect, -5% total damage, on Barrier) is reached only if the seal "
+           "gets a level in it; the player-side transmuter carries no petSkillName", "petskill_arcaneseal_transmuter.dbr; "
+           "PROCEDURAL_MAP §13", "open")],
 }
 # hits per second of a node's own delivery at the player's base cast speed (1.25, no bonus; PROCEDURAL_MAP §13): a
 # debuff ticks on a fixed 1 s timer; the tether and the cone divide their timer by cast speed. A modifier without one
@@ -156,7 +170,23 @@ def tooltip(path):
         if not ln.get("scalar"):
             row["r1"], row["ult"] = line_at(ln, 1), line_at(ln, ult)
         out.append(row)
+    for ab in (node.get("pet") or {}).get("abilities") or []:     # a summon's creature skills (Barrier, Rebuke)
+        src = pet_ability_path(path, ab["name"])
+        for ln in ab.get("lines") or []:
+            row = dict(field=ln["field"], ability=ab["name"], cite=cite(src, ln["field"]) if src else ab["name"],
+                       max=line_at(ln, mx))
+            if not ln.get("scalar"):
+                row["r1"], row["ult"] = line_at(ln, 1), line_at(ln, ult)
+            out.append(row)
     return out
+
+def pet_ability_path(path, name):
+    """The record behind a summon's named creature skill (its buff record when the name sits there)."""
+    for p in sorted(cd.PET_ABILITIES.get(path, [])):
+        for q, r in cd.chain(p):
+            if cd.TEXT.get(r.get("skillDisplayName")) == name:
+                return q
+    return None
 
 def debuff_rr(ms, s):
     """Negative defensive* on a modifier of a debuff skill lowers the enemy's resistance (the modifier merges into the
@@ -210,7 +240,8 @@ def dmg_chain(path):
     r = cd.rec(path)
     own = [ps for ps in sorted(cd.PET_ABILITIES.get(path, []))      # a modifier's pet skill counts under its own node
            if ps not in MOD_PET_SKILLS and cd.rec(ps).get("Class") != "Skill_Modifier"]
-    for ps in own + ([r["petSkillName"]] if r.get("petSkillName") else []):
+    mod = r.get("petSkillName")
+    for ps in own + ([mod] if mod and not cd.pet_mod_ally_buff(mod) else []):
         out += [x for x in cd.chain(ps) if x[0] not in dict(out)]
     return out
 
@@ -335,6 +366,9 @@ def node_facts(ms, s, base):
         c2 = cd.fam_cooldown(base["cd"], [kr])
         d["cooldown"] = dict(before=base["cd"], after=c2, crosses=cd.is_main(c2, base["dur"] or 0) !=
                              cd.is_main(base["cd"] or 0, base["dur"] or 0))
+    ally = cd.pet_mod_ally_buff(kr.get("petSkillName"))
+    if ally:                                  # strengthens the summon's ally buff, not its hits (PROCEDURAL_MAP §13)
+        d["allyBuff"] = ally
     if cd.top(kr.get("cooldownCharges")):     # extra charges on the base's cooldown (Artifact Handling, 2026-12-15 patch)
         d["charges"] = {k: at(kr["cooldownCharges"], rank(NODES[s["path"]])) for k, rank in LEVELS}
     # a modifier's skill values add to the base's (GetSkillModifierData + FUN_104527c0, PROCEDURAL_MAP §12)
@@ -607,7 +641,8 @@ def units(cid):
                 ("+% to the base's damage over time", bool(cd.lanes_from({t for t in k["dpct"]}) & base_l)),
                 ("+% total damage", "All" in local_pct(k["path"], NODES[k["path"]].get("maxLevel") or 1)),
                 ("shorter cooldown", top_neg(cd.rec(k["path"]).get("cooldownTime"))),
-                ("lower cooldown", bool(ld.get("cooldown"))), ("more charges", "charges" in ld)) if ok]
+                ("lower cooldown", bool(ld.get("cooldown"))), ("more charges", "charges" in ld),
+                ("strengthens the ally buff " + str(ld.get("allyBuff")), bool(ld.get("allyBuff")))) if ok]
             if n["optionality"] == "either-or" or k["role"] == "transmuter":
                 n["stance"] = dict(kind="transmuter", why="changes the skill; take it only when that change is wanted")
             elif strengthens:
@@ -678,10 +713,15 @@ def paired(P, n):
              tier=n["tier"], masteryLevel=n["masteryLevel"])
     wp = next((r["weaponDamagePct"] for _, r in dmg_chain("records/skills/" + n["record"]) if r.get("weaponDamagePct")), None)
     if wp: t["weaponDamagePct"] = " / ".join(f"{at(wp, k)}%" for k in (1, n["maxRank"], n["ultimateRank"]))
+    ally = (n.get("laneDelta") or {}).get("allyBuff")
     for x in n["tooltip"]:
-        if x["field"] in ("skillTargetRadius", "skillActiveDuration") or re.match(
-                r"offensive(Slow|Proj).*Min$|character|defensive|offensive.*Modifier$|projectileLaunchNumber|offensive(Freeze|Stun|Knockdown|Confusion|Fear)", x["field"]):
-            t[x["field"]] = " / ".join([x["r1"], x["max"], x["ult"]]) if "r1" in x else x["max"]
+        if x.get("ability") or x["field"] in ("skillTargetRadius", "skillActiveDuration", "cooldownCharges",
+                "skillManaCostReduction", "petLimit", "spawnObjectsTimeToLive") or re.match(
+                r"offensive(Slow|Proj).*Min$|character|defensive|offensive.*Modifier$|projectileLaunchNumber|offensive(Freeze|Stun|Knockdown|Confusion|Fear)|offensive\w*ReductionPercent", x["field"]) or (
+                ally and re.match(r"offensive\w+Min$|retaliation", x["field"])):
+            v = " / ".join([x["r1"], x["max"], x["ult"]]) if "r1" in x else x["max"]
+            k = f'{x["ability"]}: {x["field"]}' if x.get("ability") else x["field"]   # Barrier and Rebuke share fields
+            t[k] = t[k] + "; " + v if k in t else v
     if n.get("hitDamage"):
         t["perHitOwn"] = {k: v["byType"] for k, v in n["hitDamage"].items() if v["byType"]} or None
         dots = {k: v["dot"] for k, v in n["hitDamage"].items() if v.get("dot")}
@@ -710,7 +750,9 @@ def brief(P):
         if n.get("debuffs"): r["debuffs"] = n["debuffs"]
         keep = {"skillTargetRadius", "skillActiveDuration", "skillCooldownTime", "cooldownCharges"} | {
             t["field"] for t in n["tooltip"] if re.match(r"offensive.*Modifier$|character|offensiveSlow|offensiveProj", t["field"])}
-        r["tooltip"] = [t for t in n["tooltip"] if t["field"] in keep]
+        if (n.get("laneDelta") or {}).get("allyBuff"):          # what allies get is the node's whole content
+            keep |= {t["field"] for t in n["tooltip"] if re.match(r"offensive\w+Min$|retaliation", t["field"])}
+        r["tooltip"] = [t for t in n["tooltip"] if t["field"] in keep or t.get("ability")]
         if n.get("stance"): r["stance"] = n["stance"]
         r["paired"] = paired(P, n)
         return r

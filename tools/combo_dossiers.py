@@ -186,6 +186,7 @@ def analyse(path):
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
 PETS = jload(os.path.join(EXT, "data", "tables", "pets.json"))
+PET_MOD_CLASSES = ("Skill_Modifier", "Skill_Transmuter")
 PET_ABILITIES = defaultdict(set)   # summon skill path -> the pets' own class skill records
 PET_SKILL_OWNER = {}               # pet skill record -> summon skill path
 for _pp, _pr in PETS.items():
@@ -193,8 +194,33 @@ for _pp, _pr in PETS.items():
         for _ab in _pr.get("abilities") or []:
             ap_ = _ab.get("path") or ""
             if re.search(r"/playerclass\d+/pets/", ap_) and "/modifier_" not in ap_:
-                PET_ABILITIES[_sb["path"]].add(ap_)
+                if rec(ap_).get("Class") not in PET_MOD_CLASSES:   # a pet-side modifier is not the pet's own skill
+                    PET_ABILITIES[_sb["path"]].add(ap_)
                 PET_SKILL_OWNER.setdefault(ap_, _sb["path"])
+# A pet-side modifier modifies the nearest plain skill listed before it on the pet (SkillManager::LoadSkills walks
+# skillName1..N; CreateAndLoadSkill @0x1043c0a0 keeps the last non-modifier skill and attaches each Skill_Modifier to
+# it; PROCEDURAL_MAP §13). pets.json abilities keep that slot order. Arcane Empowerment -> Barrier (the seal's ally
+# buff), Artifact Handling -> each rune's burst.
+PET_MOD_PARENT = {}
+for _pr in PETS.values():
+    _last = None
+    for _ab in _pr.get("abilities") or []:
+        ap_ = _ab.get("path") or ""
+        if rec(ap_).get("Class") in PET_MOD_CLASSES:
+            if _last: PET_MOD_PARENT.setdefault(ap_, _last)
+        else:
+            _last = ap_
+
+def pet_mod_ally_buff(ps):
+    """The pet skill name a pet-side modifier strengthens when that skill is a buff on allies (a toggled radius aura
+    whose buff is SkillBuff_Passive, e.g. Barrier), else None: its fields then go to allies inside the aura, not to
+    the pet's hits."""
+    par = PET_MOD_PARENT.get(ps)
+    pr = rec(par) if par else {}
+    if pr.get("Class") == "Skill_BuffRadiusToggled" and rec(pr.get("buffSkillName")).get("Class") == "SkillBuff_Passive":
+        b = rec(pr["buffSkillName"])
+        return TEXT.get(b.get("skillDisplayName"), b.get("skillDisplayName"))
+    return None
 # A summon whose creatures are all PetPlayerScaling is not a pet build: Game.dll's PetPlayerScaling overrides every
 # Pet::ContributeMisc* with the plain Character one, so the owner's "to all pets" pool never reaches it, and
 # CreateUISummaryText @ 102dc480 drops the pet-bonus lines for it (runes, mines, totems, Wind Devil, Blade Spirit,
@@ -299,7 +325,8 @@ def mastery_skills(cid):
             s["pet"] = pet_profile(PET_ABILITIES.get(s["path"], []))
         elif s["role"] == "pet modifier":
             ps = rec(s["path"]).get("petSkillName")
-            s["pet"] = pet_profile([ps] if ps else [])
+            s["allyBuff"] = pet_mod_ally_buff(ps) if ps else None
+            s["pet"] = None if s["allyBuff"] else pet_profile([ps] if ps else [])
     # a player-scaled summon (PLAYER_SCALED) and its modifiers: the creatures' damage, RR and debuffs are the skill's own
     for s in out.values():
         par = out.get(s["parent"])
