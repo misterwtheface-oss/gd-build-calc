@@ -109,8 +109,8 @@ MECH_BY_PATH = {
            "PROCEDURAL_MAP §7, §12"),
         _M("Rebuke deals +30% damage to Aetherials, Chthonics, Aether Corruption and Eldritch foes",
            "petskill_arcaneseal_offenseaura_buff.dbr:racialBonusPercentDamage / racialBonusRace"),
-        _M("Whether the aura re-applying Rebuke to an enemy restarts its once-per-second timer", "aura refresh not "
-           "traced", "open")],
+        _M("Rebuke hits once per second whether or not the aura's reapplication restarts its timer", "user "
+           "2026-12-22; SkillBuff_Debuf::Update @0x10436ca0")],
     "records/skills/playerclass07/arcaneseal2_petmodifier.dbr": [
         _M("Modifies Barrier, the buff on you and allies standing in the seal; that buff counts like gear: its +% all "
            "and crit damage reach all your damage, Rebuke included (seal hits use your stats), its flat Pierce / "
