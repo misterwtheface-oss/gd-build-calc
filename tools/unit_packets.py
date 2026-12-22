@@ -743,7 +743,11 @@ BRIEF = dict(
             "Say which build the chain is for (buildFor: the damage it deals with its supports, or a conversion of it "
             "into a lane its RR serves).",
             "chain-default node: dropping it must be justified; say what is lost (baseAlone, its area / duration / "
-            "spread). fully optional node: say the condition to take it. transmuter: only when its change is wanted."],
+            "spread). fully optional node: say the condition to take it. transmuter: only when its change is wanted.",
+            "A base can be a one-point carrier (D-036): when its duration / reach does not grow with rank and a support "
+            "carries the value, say one point is enough and what more ranks add (Word of Renewal carries Steel Resolve).",
+            "Damage first (D-036): a node with no damage component is optional unless the build needs what it gives; "
+            "a refresh-on-attack chance (refreshDurationChance) is upkeep by attacking: fewer recasts."],
     style=["write resistance reduction as 'RR' (e.g. 'Pierce RR'), never 'cut' or 'lowers'"],
     mustNot=["judge worth or rank the unit against other units ('worth it', 'best', 'weak')",
              "put point costs or coefficients in prose: they live in the paired table",
