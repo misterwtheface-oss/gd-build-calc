@@ -423,6 +423,9 @@ table.player-xref { border-collapse: collapse; font-size: .9rem; }
 .tip-stats { list-style: none; margin: .4rem 0 0; padding: 0; }
 .tip-stats li { padding: 1px 0; color: #bfe0a0; }
 .tip-stats.tip-mech { margin-top: .3rem; }
+.tip-pet-head { margin-top: .5rem; color: var(--gd-skill-stats, #c9bfa6); }
+.tip-pet-abil { margin-top: .3rem; color: var(--gd-text, #e7f4d4); }
+.tip-stats.tip-pet-lines { margin-top: 0; padding-left: .8rem; }
 .tip-stats.tip-mech li { color: #c9bfa6; }
 .tip-stats b { color: #e7f4d4; font-weight: 700; }
 .tip-mech b { color: #f3e6c4; }

@@ -56,7 +56,7 @@ const CLASSES = Object.entries(TA.classes).filter(([, c]) => c.display && TXT[c.
   .sort((a, b) => famOf(a[0]) - famOf(b[0]));
 // printed by skill-specific code we have not traced; their game tags are known (text_en)
 const ELSEWHERE = { skillManaCost: ["SkillCostFormat", "ManaCost"], weaponDamagePct: ["SkillWeaponDamageFormat"], petLimit: ["SkillPetLimit"],
-  spawnObjectsTimeToLive: ["tagSkillPetTimeToLive"], skillLifePercent: ["SkillLifePercent"], skillLifeBonus: ["SkillLifeBonus"],
+  spawnObjectsTimeToLive: ["tagSkillPetTimeToLive"],
   damageAbsorption: ["SkillDamageAbsorption"], damageAbsorptionPercent: ["SkillDamageAbsorptionPercent"],
   // armor: GAME::DefenseAttribute_BaseProtectionAbsorption reads it (funcs_0006.c:5274); the tag name is assembled at run
   // time, so the item / bonus form is chosen here: "X Armor" on an item, "+X Armor" on a skill or devotion
@@ -69,7 +69,35 @@ const CONV = { Poison: "Acid", Life: "Vitality" };
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const unprinted = new Map();   // field -> count: fields with a value that no game tooltip code reads (for review)
 
-export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false } = {}) {
+// A skill tooltip's print order (Skill::CreateUIParameterText; _gd_extract tools/skill_tooltip_order.py, code-cited):
+// sections in a fixed order, and inside a store the order its Load creates the attributes. SEC maps a field to
+// [section, place]; the basics follow FUN_10452b40 (funcs_0013.c:34582), the "specialized" lines CreateUISpecializedText2.
+const SEC = new Map(), SECTION = Object.fromEntries(TA.skillSections.map((s, i) => [s, i]));
+const BASIC_ORDER = ["skillChanceWeight", "lifeMonitorPercent", "skillManaCost", "skillActiveManaCost", "cooldownCharges",
+  "skillCooldownTime", "skillActiveDuration", "projectileDuration", "skillTargetAngle", "skillTargetNumber", "projectileLaunchNumber",
+  "projectilePiercing", "beamNumber", "beamAngle", "skillTargetRadius", "explosionRadius", "projectileExplosionRadius", "waveDistance",
+  "sparkMaxNumber", "projectileFragmentsLaunchNumberMin"];
+BASIC_ORDER.forEach((f, i) => SEC.set(f, [SECTION.basics, i]));
+["weaponDamagePct", "skillLifePercent", "damageAbsorption", "damageAbsorptionPercent", "petLimit", "spawnObjectsTimeToLive"]
+  .forEach((f, i) => SEC.set(f, [SECTION.specialized, i]));
+SEC.set("onHitActivationChance", [SECTION.activation, 0]);
+for (const [store, o] of Object.entries(TA.skillStoreOrder)) {
+  const s = SECTION[store];
+  (o.fields || []).forEach((f, i) => SEC.set(f, [s, i]));
+  (o.classes || []).forEach((c, i) => Object.values((TA.classes[c] || {}).fields || {}).forEach((f) => SEC.has(f) || SEC.set(f, [s, i])));
+}
+SEC.set("defensiveProtection", [SECTION.defense, 0]);        // armor: DefenseAttribute_SkillProtectionAbsorption, first
+// channelled skills cost energy per tick; the game prints it per second: cost / tick, tick = timeBetweenAttacks (ms,
+// default 100) x 0.001 / the character's speed (Skill_AttackSpellBeam / Cone / RadiusSpin / RadiusGrow
+// ::GetSkillModifierData, funcs_0012.c:51343 / 48664 / 45839 / 43452), at the player's base speed 1.25 (Flames of
+// Ignaffar: 7 / (0.3 / 1.25) = 29.2 Energy Cost per Second, as in game); a modifier uses its base skill's tick
+const TICK_CLASSES = new Set(["Skill_AttackSpellBeam", "Skill_AttackSpellCone", "Skill_AttackRadiusSpin", "Skill_AttackRadiusGrow"]);
+const PLAYER_SPEED = AA.playerBase.malepc01.characterSpellCastSpeed;
+
+// modifier: the skill is a Skill_Modifier / SkillSecondary_PetModifier, whose basics print signed when above zero
+// ("+5 Energy Cost": the FormatMod tags, funcs_0012.c:13535 / 13463); tickRec: the record whose class and
+// timeBetweenAttacks set the energy tick (the skill itself, or a modifier's base)
+export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, modifier = false, tickRec = null } = {}) {
   const arr = (f) => { const v = rec[f]; if (v == null || typeof v === "string") return null;
     const a = Array.isArray(v) ? v.slice(0, ranks || v.length).map(N) : [N(v)];
     return a.every((x) => x === 0) ? null : a; };
@@ -99,12 +127,32 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
   }
   ord = 0;
   // skill basics, in the game's order
-  const basic = (f, tags, cat = "skill") => { const v = arr(f); used.add(f); if (!v) return;
-    line(f, cat, [f], (ph) => { const i = ph(v); return tags.length > 1 ? gd(tags[0], [i, word(tags[1])]) : gd(tags[0], [i]); }); };
-  basic("skillManaCost", ELSEWHERE.skillManaCost);
+  const signed = modifier && !item;
+  const basic = (f, tags, cat = "skill", scale = null) => { let v = arr(f); used.add(f); if (!v) return;
+    if (scale) v = v.map((x) => x * scale);
+    line(f, cat, [f], (ph) => { const i = ph(v); const t = tags.length > 1 ? gd(tags[0], [i, word(tags[1])]) : gd(tags[0], [i]);
+      return signed && cat === "skill" && SEC.get(f)?.[0] === SECTION.basics ? t.replace(new RegExp(`${OPEN}(\\d+)\\|(?!\\+)`, "g"), `${OPEN}$1|+`) : t; }); };
+  const tr = tickRec || rec, tick = TICK_CLASSES.has(tr.Class) ? (N(tr.timeBetweenAttacks) || 100) * 0.001 / PLAYER_SPEED : 0;
+  basic("skillManaCost", tick ? ["SkillCostFormat", "ManaCostPerSecond"] : ELSEWHERE.skillManaCost, "skill", tick ? 1 / tick : null);
   for (const b of TA.skillBasics) basic(b.field, b.tags);
+  // fragments: FUN_10456690 (funcs_0013.c:36767) after the basics, "2 - 3 Fragments" (ProjectileFragmentsLaunchNumberMinMax)
+  { const mn = arr("projectileFragmentsLaunchNumberMin"), mx = arr("projectileFragmentsLaunchNumberMax");
+    ["projectileFragmentsLaunchNumberMin", "projectileFragmentsLaunchNumberMax"].forEach((f) => used.add(f));
+    if (mn || mx) line("projectileFragmentsLaunchNumberMin", "skill", ["projectileFragmentsLaunchNumberMin", "projectileFragmentsLaunchNumberMax"],
+      (ph) => (mx && ranged(mn || [0], mx) ? gd("ProjectileFragmentsLaunchNumberMinMax", [ph(mn || [0]), ph(maxOf(mn || [0], mx))])
+        : gd("ProjectileFragmentsLaunchNumber", [ph(mn || mx)]))); }
+  // Chance of Activating (CreateUISpecializedText1: SkillActivationChance through SkillPercentFormat, funcs_0011.c:76661)
+  { const v = arr("onHitActivationChance"); used.add("onHitActivationChance");
+    if (v) line("onHitActivationChance", "skill", ["onHitActivationChance"], (ph) => gd("SkillPercentFormat", [ph(v), word("SkillActivationChance")])); }
+  // healing: CreateUISpecializedText2 picks tagBonusLifePercentAbs "Restores 6% + 250 Health" when both are set, else
+  // tagBonusLifePercent / tagBonusLifeAbs (string pushes 0x103b8fba-0x103b9494; fields at funcs_0013.c:34460-34470)
+  { const pc = arr("skillLifePercent"), ab = arr("skillLifeBonus"); used.add("skillLifePercent"); used.add("skillLifeBonus");
+    if (pc || ab) line("skillLifePercent", "skill", ["skillLifePercent", "skillLifeBonus"], (ph) =>
+      pc && ab ? gd("tagBonusLifePercentAbs", [ph(pc), ph(ab)]) : pc ? gd("tagBonusLifePercent", [ph(pc)]) : gd("tagBonusLifeAbs", [ph(ab)])); }
   // radius: the skill class names its tag (GetTargetRadiusTag / GetExplosionRadiusTag)
-  const rt = (TA.radiusTags[skillClass] || {}), base = TA.radiusTags.Skill || {};
+  // skillClass may list classes, outermost first: the tree's wrapper record (a toggled aura, a pet modifier) is the Skill
+  // object that prints the tooltip, so its radius tag wins (Aura of Censure: Skill_BuffRadiusToggled -> Meter Radius)
+  const rt = [].concat(skillClass || []).map((c) => TA.radiusTags[c]).find(Boolean) || {}, base = TA.radiusTags.Skill || {};
   basic("skillTargetRadius", ["SkillDistanceFormat", rt.GetTargetRadiusTag || base.GetTargetRadiusTag || "TargetRadius"]);
   for (const f of ["explosionRadius", "projectileExplosionRadius"])
     basic(f, ["SkillDistanceFormat", rt.GetExplosionRadiusTag || base.GetExplosionRadiusTag || "ExplosionRadius"]);
@@ -159,7 +207,9 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
         const tot = (a) => (dot && dur ? Array.from({ length: len(a, dur) }, (_, i) => at(a, i) * at(dur, i)) : a);
         const num = rng ? gd("DamageRangeFormat", [ph(tot(mn)), ph(tot(maxOf(mn, mx)))]) : gd("DamageSingleFormat", [ph(tot(mn))]);
         t = num + gd(c.display) + (dur ? gd(dot ? "DamageSingleFormatTime" : "DamageFixedSingleFormatTime", [ph(dur)]) : "");
-      } else if (/Reflex$/.test(fam) && mn) {                        // crowd control: "Stun target for N Seconds"
+      } else if ((/Reflex$/.test(fam) || /\w[^{]*\{%t0\}$/.test(String(TXT[c.display]).replace(/\{\^[A-Za-z]\}/g, ""))) && mn) {
+        // crowd control: "Stun target for N Seconds"; a tag ending in its time slot after the text (Disrupt, Confuse,
+        // Terrify, Control: DamageAttributeAbs_*) is the same timed form; "{%t0} Fire Damage" leads with its number
         const secs = rng ? gd("DamageFixedRangeFormatTime", [ph(mn), ph(maxOf(mn, mx))]) : gd("DamageFixedSingleFormatTime", [ph(mn)]);
         t = gd(c.display, [secs]);
       } else if (mn) {
@@ -171,14 +221,33 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false }
           t = (rng ? gd("DamageRangeFormat", [ph(mn), ph(maxOf(mn, mx))]) : gd("DamageSingleFormat", [ph(mn)])) + t;
       }
       if (dm) t += t ? gd("ImprovedTimeFormat", [ph(dm)]) : gd("IncreasedDuration", [ph(dm), ""]);
-      if (ch && t) t = gd("tagChanceOf", [ph(ch)]) + t;
+      // the chance prefix is the class's GetChanceTag: tagChanceOf, Freeze tagChanceTo (funcs_0005.c:1499)
+      if (ch && t) t = gd(c.chanceTag || "tagChanceOf", [ph(ch)]) + t;
       return t;
     });
   }
+  // racial bonuses: FUN_10362850 (funcs_0011.c:5018, fields loaded at funcs_0011.c:4708) prints each kind once per race
+  // in racialBonusRace, the race named by its plural tag (GameEngine::GetMonsterRaceTagPlural; InitializeMonsterRaceMap
+  // keys "Race%03u" to "tag" + it + "P", funcs_0007.c:61871): "+3% Damage to Chthonics", "2% Less Damage from Eldritch"
+  const races = [].concat(rec.racialBonusRace || []).filter((r) => typeof r === "string" && r);
+  ord = 10 + FAMILY.length;
+  for (const [f, tag] of [["racialBonusPercentDamage", "RacialBonusPercentDamage"], ["racialBonusAbsoluteDamage", "RacialBonusAbsoluteDamage"],
+    ["racialBonusPercentDefense", "RacialBonusPercentDefense"], ["racialBonusAbsoluteDefense", "RacialBonusAbsoluteDefense"]]) {
+    const v = arr(f); used.add(f);
+    if (v) for (const r of races) line(f, /Defense$/.test(f) ? "defense" : "offense", [f], (ph) => gd(tag, [ph(v), word(`tag${r}P`) || r]));
+  }
+  used.add("racialBonusRace");
   // anything left with a value is a field the game's tooltip code never reads
   for (const f of Object.keys(rec)) if (!used.has(f) && arr(f) && !TA.byField[f]) unprinted.set(f, (unprinted.get(f) || 0) + 1);
   if (item) out.sort((a, b) => a.ord - b.ord);       // stable: the game's order within a place
+  else {                                               // a skill: the game's section and store order (SEC)
+    const key = (l) => /^conversion/.test(l.field) ? [SECTION.conversion, +l.field.slice(10) || 0]
+      : /^racialBonus/.test(l.field) ? [SECTION.racial, 0] : SEC.get(l.field) || (unordered.add(l.field), [SECTION.refresh, 0]);
+    out.sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1]; });
+  }
   for (const l of out) delete l.ord;
   return out;
 }
+const unordered = new Set();   // printed skill fields with no place in the game's order (for review)
+export const unorderedFields = () => [...unordered].sort();
 export const unprintedFields = () => [...unprinted.entries()].sort((a, b) => b[1] - a[1]);

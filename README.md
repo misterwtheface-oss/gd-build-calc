@@ -35,6 +35,10 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
 - **Tooltips (DAT-9):** `tools/tooltip_lines.mjs` builds every skill, item and devotion-star line from the game's own
   rules (`data/model/tooltip_attributes.json` in the datamine, made by its `tools/tooltip_attrs.py` from the Game.dll
   decompile) and the game's format strings; raw `scaling` / `stats` stay for the totals.
+  Skill lines follow the game's print order (`skillSections` / `skillStoreOrder` in that file); a summon adds its
+  pet's "Attributes:" / "Abilities:" block (`petBlock()` in build-data). `node tools/dump_tooltips.mjs [--data <data.js>]
+  [--class <name>] [--rank N]` prints every skill tooltip as text: check it against in-game screenshots, or dump the
+  committed copy (`git show HEAD:data.js`) and diff to review a tooltip change game-wide.
 - **Hotbar split:** main attack = cooldown <= 2s after modifiers (a child's `skillCooldownTime` is added) and no
   `skillActiveDuration` (traps, pools, fields are cast and left: cooldown). A child that crosses the line gets its own
   listing (`cdOnly` / `cdWithout`); a 100% conversion child takes the skill out of the lane it drains (`without`).

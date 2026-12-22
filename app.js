@@ -1918,21 +1918,28 @@
   // the game emits one fixed stat order; labels.json `cat` approximates it (mechanical → offense → …)
   const TIP_CAT = { skill: 0, offense: 1, dot: 2, resist: 3, cc: 4, conversion: 5, defense: 6, support: 7, misc: 8, auto: 9 };
 
-  // clean the in-game format codes: {^n}/^n = break, ^o = break + accent note, {%…} value tokens
-  // are dropped (already substituted in our data), colour spans stripped, [ms]/[fs] → male form.
+  // the in-game format codes: {^n}/^n = break; any other ^X switches the text colour in place, no break (^o = the
+  // orange accent note, ^h / ^w back to the body colour; letters from Engine.dll, HL-5); {%…} value tokens are
+  // dropped (already substituted in our data), [ms]/[fs] → male form.
   function fmtDesc(raw) {
     if (!raw) return "";
-    let s = String(raw)
+    const s = String(raw)
       .replace(/\{%[^}]*\}/g, "")
-      .replace(/\{\^n\}|\^n/g, "@@BR@@")
-      .replace(/\^o/g, "@@BR@@@@NOTE@@")
       .replace(/\[ms\]([^\[]*)\[fs\][^~\]]*/g, "$1")
-      .replace(/\{\^[A-Za-z-]\}|\^[A-Za-z]/g, "")
+      .replace(/\{(\^[A-Za-z-])\}/g, "$1")
       .replace(/[{}]/g, "")
       .trim();
-    s = esc(s).replace(/@@BR@@/g, "<br>").replace(/@@NOTE@@/g, '<span class="tip-note">');
-    if (s.includes("tip-note")) s += "</span>";
-    return s;
+    let out = "", open = false;
+    for (const part of s.split(/(\^[A-Za-z-])/)) {
+      const m = /^\^([A-Za-z-])$/.exec(part);
+      if (!m) { out += esc(part); continue; }
+      const k = m[1].toLowerCase();
+      if (k === "n") { out += "<br>"; continue; }
+      if (open) { out += "</span>"; open = false; }
+      if (k === "o") { out += '<span class="tip-note">'; open = true; }
+      else if (k !== "h" && k !== "w" && k !== "-" && hlRGB[k.toUpperCase()]) { out += `<span style="color:${hlRGB[k.toUpperCase()]}">`; open = true; }
+    }
+    return open ? out + "</span>" : out;
   }
   // tidy a stat label: drop trailing "%"/"(%)", the internal " Min/Max" split, and a leading
   // "Offensive " on the auto-generated labels
@@ -1951,7 +1958,8 @@
   // cards, item cards and devotion stars. nextR adds the next-rank preview.
   function tipNum(v, spec) {
     const sign = spec[0] === "+" && v > 0 ? "+" : "", s = spec.replace("+", "");
-    const txt = s === "d" ? String(Math.round(v)) : s === "t" ? String(Math.round(v * 10) / 10) : v.toFixed(Number(s) || 0);
+    // the game drops a trailing zero from a fixed-decimal number: "{%.1f0}" prints 45 Energy Cost, 3.8 Meter Radius
+    const txt = s === "d" ? String(Math.round(v)) : s === "t" ? String(Math.round(v * 10) / 10) : String(Number(v.toFixed(Number(s) || 0)));
     return sign + txt;
   }
   function tipLineHTML(sc, r = 1, nextR = null) {
@@ -1960,7 +1968,9 @@
     const render = (rr, bold) => esc(sc.tpl).replace(/\{(\d)\|([^}]*)\}/g, (m, i, spec) => {
       const v = tipNum(vals(rr)[i], spec);
       return bold ? `<b>${v}</b>` : v;
-    }).replace(/(^|[^\d.])(1(?:\.0)?)(<\/b>)? Seconds/g, "$1$2$3 Second");   // the game says "1 Second"
+    }).replace(/(^|[^\d.])(1(?:\.0)?)(<\/b>)? Seconds/g, "$1$2$3 Second")   // the game says "1 Second"
+      // a range whose ends meet at this rank prints as one number (the game picks the range form only when max > min)
+      .replace(/(<b>)?(?<![\d.])(-?[\d.]+)(<\/b>)?( ?- ?)(<b>)?\2(<\/b>)?(?![\d.])/g, "$1$2$3");
     const specs = [...sc.tpl.matchAll(/\{(\d)\|([^}]*)\}/g)].reduce((o, m) => ((o[m[1]] = m[2]), o), {});
     const pv = (rr) => vals(rr).slice(0, sc.nx || 1).map((v, i) => tipNum(v, specs[i] || "t")).join("-");
     const more = nextR != null && pv(nextR) !== pv(r) ? ` <span class="tip-next">→ ${esc(pv(nextR))}</span>` : "";
@@ -1999,7 +2009,21 @@
       const nxt = last ? valAt(sc, r + 1) : null;
       return `<li>${tipStat(sc, cur)}${nxt != null && nxt !== cur ? ` <span class="tip-next">→ ${esc(String(nxt) + tipUnit(sc.conv))}</span>` : ""}</li>`;
     };
-    const mech = stats.filter((s) => s.cat === "skill"), eff = stats.filter((s) => s.cat !== "skill");
+    // a summon (build-data petBlock): "<Pet> Attributes:" takes its time to live, "<Pet> Abilities:" lists each named
+    // ability at the level the pet has at this rank (the game's SkillPetDescriptionHeading / tagSkillPetAbilities)
+    const pet = node.pet, pr = Math.max(er, 1), at = (a) => a[Math.min(pr, a.length) - 1];
+    const petName = pet ? at(pet.names) || "" : "";
+    const isPetAttr = (s) => !!pet && s.field === "spawnObjectsTimeToLive";
+    const showNext = rank > 0 && rank < node.maxLevel && er < (node.ultimateLevel || node.maxLevel);
+    const petHTML = !pet ? "" : `${stats.some(isPetAttr) ? `<div class="tip-pet-head">${esc(petName)} Attributes:</div>
+      <ul class="tip-stats tip-mech">${stats.filter(isPetAttr).map(line).join("")}</ul>` : ""}
+      ${pet.abilities.some((a) => at(a.lv)) ? `<div class="tip-pet-head">${esc(petName)} Abilities:</div>` : ""}
+      ${pet.abilities.map((a) => {
+        const lv = at(a.lv), nl = showNext ? a.lv[Math.min(pr + 1, a.lv.length) - 1] : null;
+        return lv ? `<div class="tip-pet-abil">${esc(a.name)}</div><ul class="tip-stats tip-pet-lines">${a.lines.map((sc) =>
+          `<li>${tipLineHTML(sc, lv, nl && nl !== lv && !sc.scalar ? nl : null)}</li>`).join("")}</ul>` : "";
+      }).join("")}`;
+    const mech = stats.filter((s) => s.cat === "skill" && !isPetAttr(s)), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
       ${weaponNeedText(node) ? `<div class="tip-sub ${skillQualifies(node) ? "" : "tip-warn"}">Needs ${esc(weaponNeedText(node))}${skillQualifies(node) ? "" : " (not equipped: inactive)"}</div>` : ""}
@@ -2011,6 +2035,7 @@
       ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
       ${eff.length ? `<ul class="tip-stats">${eff.map(line).join("")}</ul>` : ""}
+      ${petHTML}
       ${view ? "" : synergyHTML(node, cid)}`;
   }
   // DAT-3: this skill's links to the partner mastery on the focused channels, in plain words, partners grouped per line

@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { tooltipLines, unprintedFields } from "./tools/tooltip_lines.mjs";
+import { tooltipLines, unprintedFields, unorderedFields } from "./tools/tooltip_lines.mjs";
 
 // the game-UI kit first (gd-ui.css, fonts, frames, data/affinities.json); it fails the build on any unresolved piece
 execFileSync("python", [path.join("tools", "build_ui.py")], { stdio: "inherit" });
@@ -490,6 +490,31 @@ const isModCls = (cls) => /Modifier|Transmuter|SkillSecondary/.test(cls || "");
 // record that actually defines the skill. The mastery gate is code-verified as
 // skillMasteryTierLevel[skillTier-1] (SkillProfile::LoadProfile @ 0x44dda0); without this
 // resolution ~49 wrapper skills have no skillTier and would default to tier 1 (mis-gated).
+// A summon's tooltip (Skill_*SpawnPet) adds "<Pet> Attributes:" (its time to live) and "<Pet> Abilities:": each named
+// ability the pet spawned at that rank carries, at its level (SkillPetDescriptionHeading, tagSkillPetAbilities; in game:
+// Inquisitor Seal -> Arcane Seal Abilities: Barrier, Rebuke). names / lv are per skill rank; an unnamed ability
+// (immunities) is not listed.
+const petsRaw = readJSON(path.join(TABLES, "pets.json"));
+const petByPath = new Map(Object.values(petsRaw).map((p) => [String(p.path).toLowerCase(), p]));
+function petBlock(sRec, ranks) {
+  const pets = [].concat(sRec.spawnObjects || []).slice(0, ranks).map((p) => petByPath.get(String(p).toLowerCase()));
+  if (!pets.some(Boolean)) return undefined;
+  const abil = new Map();
+  // the name is the ability's display name (skillDisplayName, on the wrapper or its buff); pets.json falls back to the
+  // developer's FileDescription ("physical + bleed + MS slow"), which the game never prints
+  const shown = (pth) => (skillsRaw[pth] || {}).name || effectiveSkillRec(pth).name || "";
+  pets.forEach((p, i) => (p?.abilities || []).forEach((a) => {
+    const nm = shown(a.path);
+    if (!nm || !(a.level > 0)) return;
+    if (!abil.has(nm)) abil.set(nm, { name: nm, path: a.path, lv: Array(pets.length).fill(0) });
+    abil.get(nm).lv[i] = a.level;
+  }));
+  const abilities = [...abil.values()].map((a) => {
+    const w = skillsRaw[a.path] || {}, r = effectiveSkillRec(a.path);
+    return { name: a.name, lv: a.lv, lines: tooltipLines(r, { ranks: Math.max(...a.lv), skillClass: [w.Class, r.Class] }) };
+  });
+  return { names: pets.map((p) => p?.name || null), abilities };
+}
 function effectiveSkillRec(path, depth = 0) {
   const rec = skillsRaw[path] || skillsRaw[(path || "").toLowerCase()] || {};
   if (rec.skillTier != null || rec.skillMaxLevel != null || depth >= 5) return rec;
@@ -589,7 +614,14 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       }
       const ranks = N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1;
       const _scaling = n.masteryBar ? [] : skillScaling(sRec, ranks);
-      const _lines = n.masteryBar ? [] : tooltipLines(sRec, { ranks, skillClass: sRec.Class });   // the game's tooltip lines (DAT-9)
+      // a modifier (Skill_Modifier / SkillSecondary_PetModifier) prints its basics signed and takes its base's energy tick
+      const isMod = /^(Skill_Modifier|SkillSecondary_PetModifier)$/.test(rec.Class || sRec.Class || "");
+      // SkillSecondary_PetModifier::Load reads the wrapper's own cooldownTime (funcs_0013.c:42030): the change it makes to
+      // the pet skill's recharge, printed with the basics ("-0.1 Second Skill Recharge", Artifact Handling)
+      const tipRec = rec.Class === "SkillSecondary_PetModifier" && rec.cooldownTime != null && sRec.skillCooldownTime == null
+        ? { ...sRec, skillCooldownTime: rec.cooldownTime } : sRec;
+      const _lines = n.masteryBar ? [] : tooltipLines(tipRec, { ranks, skillClass: [rec.Class, sRec.Class], modifier: isMod,
+        tickRec: isMod && requires ? effectiveSkillRec(requires) : sRec });   // the game's tooltip lines (DAT-9)
       // classify from the record Class (drives the tooltip subtitle AND local-vs-global edge scope)
       const rc = String(sRec.Class || rec.Class || "");
       const kind = /Passive/.test(rc) ? "Passive"
@@ -614,6 +646,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         desc: sRec.desc || rec.desc || null,
         scaling: _scaling,
         lines: _lines,
+        pet: n.masteryBar ? undefined : petBlock(sRec, ranks),
       };
     }),
   };
@@ -884,6 +917,7 @@ execFileSync("python", [path.resolve("..", "tools", "app", "stamp_cache.py"), ".
 if (DATA_ONLY) { console.log("--data-only: guides and highlights not rebuilt"); process.exit(0); }
 // combo guides (DAT-4/5): one dossier per mastery pair, from the skill trees just written into data.js, with the
 // authored theorycraft (tools/dossier_notes.json); --strict fails on a theorycraft name not in the game data
+{ const uo = unorderedFields(); if (uo.length) console.log(`  tooltips: ${uo.length} skill fields have no place in the game's print order (shown last): ${uo.slice(0, 12).join(", ")}`); }
 { const up = unprintedFields(); if (up.length) console.log(`  tooltips: ${up.length} record fields have values no game tooltip code reads (not shown): ${up.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
 execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });
 // stat highlights (HL-1..HL-5): stat list, colour pairs and one list per guide route, from the dossiers just written
