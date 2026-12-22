@@ -335,6 +335,8 @@ def node_facts(ms, s, base):
         c2 = cd.fam_cooldown(base["cd"], [kr])
         d["cooldown"] = dict(before=base["cd"], after=c2, crosses=cd.is_main(c2, base["dur"] or 0) !=
                              cd.is_main(base["cd"] or 0, base["dur"] or 0))
+    if cd.top(kr.get("cooldownCharges")):     # extra charges on the base's cooldown (Artifact Handling, 2026-12-15 patch)
+        d["charges"] = {k: at(kr["cooldownCharges"], rank(NODES[s["path"]])) for k, rank in LEVELS}
     # a modifier's skill values add to the base's (GetSkillModifierData + FUN_104527c0, PROCEDURAL_MAP §12)
     dur = cd.top(kr.get("skillActiveDuration"))
     if dur and base["dur"]:
@@ -605,7 +607,7 @@ def units(cid):
                 ("+% to the base's damage over time", bool(cd.lanes_from({t for t in k["dpct"]}) & base_l)),
                 ("+% total damage", "All" in local_pct(k["path"], NODES[k["path"]].get("maxLevel") or 1)),
                 ("shorter cooldown", top_neg(cd.rec(k["path"]).get("cooldownTime"))),
-                ("lower cooldown", bool(ld.get("cooldown")))) if ok]
+                ("lower cooldown", bool(ld.get("cooldown"))), ("more charges", "charges" in ld)) if ok]
             if n["optionality"] == "either-or" or k["role"] == "transmuter":
                 n["stance"] = dict(kind="transmuter", why="changes the skill; take it only when that change is wanted")
             elif strengthens:
@@ -706,7 +708,7 @@ def brief(P):
         if served: r["mechanics"] = served
         if n.get("rr"): r["rr"] = n["rr"]
         if n.get("debuffs"): r["debuffs"] = n["debuffs"]
-        keep = {"skillTargetRadius", "skillActiveDuration", "skillCooldownTime"} | {
+        keep = {"skillTargetRadius", "skillActiveDuration", "skillCooldownTime", "cooldownCharges"} | {
             t["field"] for t in n["tooltip"] if re.match(r"offensive.*Modifier$|character|offensiveSlow|offensiveProj", t["field"])}
         r["tooltip"] = [t for t in n["tooltip"] if t["field"] in keep]
         if n.get("stance"): r["stance"] = n["stance"]
