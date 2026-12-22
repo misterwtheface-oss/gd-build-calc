@@ -135,7 +135,10 @@ def analyse(path):
     cd = mana = dur = 0
     petb = False                                       # a petBonusName: the skill also buffs every pet
     hands = 0
+    pctall = 0                                         # '+% to All Damage' (user 2026-12-22: all damage counts)
     for p, r in recs:
+        if not r.get("offensiveTotalDamageModifierChance"):
+            pctall = max(pctall, top(r.get("offensiveTotalDamageModifier")))
         is_debuf = "Debuf" in str(r.get("Class", "")) or "debuf" in p.lower()
         for f, v in r.items():
             m = RE_DMG.match(f)
@@ -183,7 +186,8 @@ def analyse(path):
         dur = dur or top(r.get("skillActiveDuration"))
     rr = sorted({(t, k, v, p) for t, k, v, p in rr}, key=lambda x: (x[0], x[1]))
     return dict(hit=hit, dot=dot, pct=pct, dpct=dpct, rr=rr, deb=sorted(set(deb)), debv=debv, conv=conv, weap=weap,
-                rrdur=rrdur, pctv=pctv, weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb, hands=hands)
+                rrdur=rrdur, pctv=pctv, weapon_pct=weapon_pct, cd=cd, mana=mana, dur=dur, petb=petb, hands=hands,
+                pctall=pctall)
 
 # ---------------------------------------------------------------- pets (pets.json: abilities + summonedBy)
 PETS = jload(os.path.join(EXT, "data", "tables", "pets.json"))
@@ -264,6 +268,7 @@ def amp_types(s):
     if not s.get("global", s["role"] in GLOBAL_ROLES):
         return set()
     ts = set(s["pct"]) | set(s["dpct"]) | ((s["hit"] | s["dot"]) if s.get("buff") else set())
+    if s.get("pctall"): ts |= {t for t in LANE if t != "Elemental"}   # +% to all damage raises every type
     return {y for t in ts for y in ({"Fire", "Cold", "Lightning"} if t == "Elemental" else {t})}
 
 def partial_amps(s):
@@ -380,7 +385,9 @@ def lanes_of(s):
     return ls
 
 def amps_of(s):
-    out = lanes_from(s["pct"] | s["dpct"]) if s.get("global", s["role"] in GLOBAL_ROLES) else set()
+    glob = s.get("global", s["role"] in GLOBAL_ROLES)
+    out = lanes_from(s["pct"] | s["dpct"]) if glob else set()
+    if glob and s.get("pctall"): out |= set(LANES)               # +% to all damage boosts every lane
     return out | (lanes_from(s["hit"] | s["dot"]) if s.get("buff") else set())
 
 def rr_lanes(t):
@@ -491,13 +498,16 @@ def build(*ids):
     deal = {c: defaultdict(list) for c in M}
     amp = {c: defaultdict(list) for c in M}
     amppart = defaultdict(dict)                       # booster name -> {lane: types raised}, for part-lane boosts
+    ampall = defaultdict(set)                         # booster name -> lanes it reaches only through +% to all damage
     rrs = {c: defaultdict(list) for c in M}
     for c, ms in M.items():
         for s in ms.values():
             part = partial_amps(s)
+            typed = amps_of({**s, "pctall": 0}) if s.get("pctall") else None
             for l in amps_of(s):
                 amp[c][l].append(s["name"])
                 if l in part: amppart[s["name"]][l] = part[l]
+                if typed is not None and l not in typed: ampall[s["name"]].add(l)
             for t, k, v, _ in s["rr"]:
                 for l in rr_lanes(t):
                     rrs[c][l].append(s["name"])
@@ -518,7 +528,9 @@ def build(*ids):
     dealt = expand({t for c in M for s in M[c].values() if not s.get("buff") for t in s["hit"] | s["dot"]}
                    | {t for c in M for s in M[c].values() if not s.get("global") for t in s["pct"] | s["dpct"]})
     def strength(c, l):   # a part-lane boost (+% Fire, +% Burn) counts only where the build deals that side
-        return len(deal[c][l]) + 0.5 * sum(1 for n in amp[c][l] if l not in amppart.get(n, {}) or amppart[n][l] & dealt)
+        # a +% to all damage boost supports every lane but gives a tree no stake in one it does not deal (D-041)
+        return len(deal[c][l]) + 0.5 * sum(1 for n in amp[c][l] if l not in ampall.get(n, ())
+                                           and (l not in amppart.get(n, {}) or amppart[n][l] & dealt))
     if single:   # the tree's own lanes, ranked by its stake (RR breaks ties)
         scored = sorted(((strength(a, l) + 0.5 * len(set(rrs[a][l])), l) for l in LANES if strength(a, l)), reverse=True)
     else:

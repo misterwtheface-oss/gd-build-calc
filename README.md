@@ -78,6 +78,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   skills and suggested fill against its gear loadout and lists switched-off skills, weapon clashes, more than one main
   attack and weapon pool skills beside a main attack that does not trigger them (DAT-28; exit 1 on any); run it after
   editing `dossier_notes.json` routes, the fill or the gear planner.
+- **Unit packets and write-ups (DAT-51 / DAT-52):** `python tools/unit_packets.py <Mastery> [--unit "<name>"]` writes
+  each chain / standalone node's facts packet, brief and served table to `docs/units/<mastery>/` (plus the shared
+  `docs/units/GLOSSARY.json`); `python tools/unit_writeup.py <Mastery> [--check | --stale]` turns
+  `docs/units/<mastery>/drafts.json` into the write-ups and a phone `REVIEW.md`, checking length limits, wording and
+  coverage, or lists write-ups whose packet changed. Both folders stay private (`docs/` is ignored).
 
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 
