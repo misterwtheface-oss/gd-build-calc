@@ -69,7 +69,8 @@ RE_CONV = re.compile(r"^conversionInType(\d*)$")
 CONV_NAME = {"Physical": "Physical", "Pierce": "Pierce", "Fire": "Fire", "Cold": "Cold", "Lightning": "Lightning",
              "Poison": "Acid", "Life": "Vitality", "Aether": "Aether", "Chaos": "Chaos", "Bleeding": "Bleeding",
              "Elemental": "Elemental"}
-DEF_RES = re.compile(r"^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)$")
+# defensiveElementalResistance is its own field (Aura of Censure's debuff: -30% Elemental at soft cap)
+DEF_RES = re.compile(r"^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)(?:Resistance)?$")
 DEBUFFS = [  # field -> plain label (enemy debuffs other than resist reduction)
     ("offensiveTotalDamageReductionPercentMin", "-% enemy damage"),
     ("offensiveSlowOffensiveAbilityMin", "-enemy Offensive Ability"),
@@ -347,12 +348,29 @@ def mastery_skills(cid):
         s["global"] = s["role"] in GLOBAL_ROLES or bool(par and s["role"] in CHILD_ROLES and par["role"] in GLOBAL_ROLES)
         # a buff/aura/passive (or a modifier on one) adds its flat damage to every attack: a boost, not a hit
         s["buff"] = s["role"] in BUFF_ROLES or bool(par and s["role"] in CHILD_ROLES and par["role"] in BUFF_ROLES)
+        # an aura whose buff is a debuff on enemies (Aura of Censure: SkillBuff_Debuf, a hit each second, PROCEDURAL_MAP
+        # §12) deals its damage; it is not a boost
+        if s["buff"] and is_debuff_aura(s["path"]): s["buff"] = False
+        # negative defensive* on a modifier of a debuff skill lowers the enemy's resistance: the modifier merges into
+        # the base's SkillBuff_Debuf (MergeDefense @0x100d96f0); analyse() reads them only where the Class says Debuf
+        # (Death Sentence, Vulnerability, Night's Chill, Absolute Zero; gap 419427e3)
+        if par and s["role"] in CHILD_ROLES and any("Debuf" in str(r.get("Class")) for _, r in chain(par["path"])):
+            have = {(t, k) for t, k, _, _ in s["rr"]}
+            for p_, r in chain(s["path"]):
+                for f, v in r.items():
+                    m = DEF_RES.match(f)
+                    if m and top(v) < 0 and (CONV_NAME[m.group(1)], "flat (debuff)") not in have:
+                        s["rr"] = list(s["rr"]) + [(CONV_NAME[m.group(1)], "flat (debuff)", -top(v), p_)]
     for s in out.values():
         s["children"] = []
     for s in out.values():
         if s["parent"] and s["parent"] in out:
             out[s["parent"]]["children"].append(s["path"])
     return out
+
+def is_debuff_aura(path):
+    r = rec(path)
+    return r.get("Class") == "Skill_BuffRadiusToggled" and "Debuf" in str(rec(r.get("buffSkillName")).get("Class", ""))
 
 def lanes_of(s):
     """Lanes a skill puts damage into (hit, DoT, or a local % bonus on an attack)."""

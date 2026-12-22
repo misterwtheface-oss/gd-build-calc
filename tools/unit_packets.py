@@ -118,6 +118,23 @@ MECH_BY_PATH = {
            "@0x1043c0a0 (a pet modifier attaches to the nearest plain skill before it: Barrier); "
            "SkillManager::GetOffensiveModifierAttributes @0x1043c810 adds every active received buff (map +0x8c, "
            "IsSkillBuffActive @0x10445440); Skill::CollectCombatParameters owner swap (PROCEDURAL_MAP §7)")],
+    "records/skills/playerclass07/passive02.dbr": [
+        _M("Fires on your critical hits (100%): a buff on yourself for 5 s; a crit while it runs does nothing (no "
+           "refresh); the next crit after it ends fires it again, so steady crits keep it up (the 5 s cooldown matches "
+           "the duration to stop mid-buff refresh, not to force a gap)", "Skill_PassiveOnHitBuffSelf::OnHitActivation "
+           "@0x104183d0 (buff timer +0x404 < 1, never reads the cooldown); ReceiveActiveUpdate @0x10418590; user "
+           "2026-12-22 (PROCEDURAL_MAP §15)")],
+    "records/skills/playerclass07/wpattack01.dbr": [
+        _M("With two pistols both guns fire on a proc as one fireball carrying both guns' damage",
+           "user in-game 2026-12-21; PROCEDURAL_MAP §10.6 (1)")],
+    "records/skills/playerclass07/wpattack02.dbr": [
+        _M("With two pistols both guns fire on a proc: two independent projectiles",
+           "user in-game 2026-12-21; PROCEDURAL_MAP §10.6 (1); combo_dossiers.DUAL_WPS_PROJ")],
+    "records/skills/playerclass07/wpattack03.dbr": [
+        _M("A fan of 3 projectiles (4 from rank 7) over 24-30 degrees", "wpattack03.dbr projectileLaunchNumber / "
+           "projectileLaunchRotation"),
+        _M("Projectile count with two pistols (both guns fire on a proc)", "not yet seen in game; counted as one "
+           "volley (PROCEDURAL_MAP §10.6 (1))", "open")],
     "records/skills/playerclass07/arcaneseal1b.dbr": [
         _M("Needs a two-handed weapon", "arcaneseal1b.dbr Axe2h / Mace2h / Ranged2h / Spear2h / Sword2h"),
         _M("An unused seal-side record (25% projectile deflect, -5% total damage) is never levelled: the player-side "
@@ -190,25 +207,6 @@ def pet_ability_path(path, name):
             if cd.TEXT.get(r.get("skillDisplayName")) == name:
                 return q
     return None
-
-def debuff_rr(ms, s):
-    """Negative defensive* on a modifier of a debuff skill lowers the enemy's resistance (the modifier merges into the
-    base's SkillBuff_Debuf; graph_input.json cites MergeDefense @ 0x100d96f0). cd.analyse() reads these only on a
-    record whose Class says Debuf, so a modifier's are missed there: returned here with that flag."""
-    par = ms.get(s["parent"])
-    if not par or not any("Debuf" in str(r.get("Class")) for _, r in cd.chain(par["path"])):
-        return []
-    have = {(t, k) for t, k, _, _ in s["rr"]}
-    out = []
-    for p, r in cd.chain(s["path"]):
-        for f, v in r.items():
-            m = cd.DEF_RES.match(f)
-            if m and cd.top(v) < 0:
-                t = cd.CONV_NAME[m.group(1)]
-                if (t, "flat (debuff)") not in have:
-                    out.append(dict(type=t, kind="flat (debuff)", value=-cd.top(v), cite=cite(p, f),
-                                    note="missed by combo_dossiers.analyse (record Class is Skill_Modifier)"))
-    return out
 
 def graph_effects(path):
     """The synergy graph's reading of the node (graph_input.json), for cross-checking the packet."""
@@ -335,7 +333,7 @@ def node_facts(ms, s, base):
     else:
         f["optionality"] = "optional"
     if s["needs"]: f["needs"] = [ms[p]["name"] if p in ms else p for p in s["needs"]]
-    rr = [dict(type=t, kind=k, value=v, cite=cite(p, "")) for t, k, v, p in s["rr"]] + debuff_rr(ms, s)
+    rr = [dict(type=t, kind=k, value=v, cite=cite(p, rr_field(p, t))) for t, k, v, p in s["rr"]]
     deb = [dict(effect=d, value=s["debv"].get(d)) for d in s["deb"]]
     if s is base:
         f["lanes"] = sorted(cd.lanes_of(s))
@@ -344,6 +342,22 @@ def node_facts(ms, s, base):
         f["rr"], f["debuffs"] = rr, deb
         f["mechanics"] = [m for _, r in cd.chain(s["path"])[1:] for m in MECHANICS.get((s["cls"], r.get("Class")), [])]
         f["mechanics"] += MECH_BY_PATH.get(s["path"], [])
+        r0 = cd.rec(s["path"])
+        if s["role"] == "WPS":
+            f["mechanics"] += [_M("Weapon pool skill: each default attack rolls once; its chance fires it instead of the "
+                                  "default attack (all pool chances share that roll, capped at 100%), at default attack "
+                                  "speed, from your weapon", "SkillManager::SelectWeaponPoolSkill @0x10442120 "
+                                  "(PROCEDURAL_MAP §10.5, §10.6 (3))")]
+        if r0.get("dualRangedOrAllRangedOnly") == 1:
+            f["mechanics"] += [_M("An on/off switch: with a ranged weapon (one or two) all its bonuses join the "
+                                  "character-wide pool like gear (+% for every skill, spells too; flat damage by weapon "
+                                  "damage %), without one it gives nothing; it also lets you dual-wield ranged weapons",
+                                  s["path"].split("skills/")[-1] + ":dualRangedOrAllRangedOnly; Skill::SetAvailability "
+                                  "@0x103c12e0, QualifyingHandState @0x103c06d0, Skill_Passive collectors gate on "
+                                  "IsSkillEnabled (PROCEDURAL_MAP §15)")]
+        if s.get("exclusive"):
+            f["mechanics"] += [_M("Exclusive: a character runs one Exclusive skill across both masteries",
+                                  "skill tree exclusive flag (data.js); DAT-15")]
         if s["dot"] or any(ms[c]["dot"] for c in s["children"]): f["mechanics"] += DOT_FACTS
         # global flat damage (gear, devotions, buffs) reaches a skill only through its weapon damage % (§14)
         if s["role"] in ("attack", "debuff", "WPS", "summon"):
@@ -518,6 +532,14 @@ def rr_sources(ms, s, nodes):
             for l in cd.rr_lanes(r["type"]): out.setdefault(l, []).append(n["name"])
     return out
 
+def rr_field(p, t):
+    """The record field a resistance reduction of type t was read from (cd.analyse keeps only the record)."""
+    for f, v in cd.rec(p).items():
+        m = cd.DEF_RES.match(f) or cd.RE_RR.match(f)
+        if m and cd.top(v) and t in (cd.CONV_NAME.get(m.group(1), m.group(1)), m.group(1).replace("Total", "All")):
+            return f
+    return ""
+
 def units(cid):
     ms = cd.mastery_skills(cid)
     bases = [s for s in ms.values() if not (s["role"] in cd.CHILD_ROLES and s["parent"] in ms)]
@@ -611,6 +633,23 @@ def units(cid):
                 rel.append(dict(unit=o["name"], kind="producer/consumer", lane=l, ours=[f"{a} ({h})" for a, h in mine[l]],
                                 theirs=their_rr[l], needs=sorted({a for a, h in mine[l] if h == "conversion"}) or None))
         P["relations"] = [{k: v for k, v in r.items() if v} for r in rel]
+        # a boost (buff / aura / passive, user 2026-12-22): deals nothing itself; its flat damage reaches only the units
+        # with weapon damage % (scaled by it), its +% every unit dealing that lane (PROCEDURAL_MAP §14)
+        if s.get("buff"):
+            fam = [s] + [k for k in kids if not is_tm(k)]   # what its modifiers add rides the same buff (Steel Resolve)
+            flat = cd.lanes_from(set().union(*[k["hit"] | k["dot"] for k in fam]))
+            pct = cd.lanes_from(set().union(*[k["pct"] | k["dpct"] for k in fam]))
+            P["identity"] = dict(boost=dict(flat=sorted(flat), pct=sorted(pct)), note="a boost: it deals no damage "
+                                 "itself; flat damage reaches weapon-damage attacks only, +% every skill of that lane")
+            rel = []
+            for o in bases:
+                if o is s or o.get("buff"): continue
+                theirs = lane_sources(ms, o)
+                for l in sorted((flat | pct) & set(theirs)):
+                    rel.append(dict(unit=o["name"], kind="booster/producer", lane=l,
+                                    ours=[x for x, on in (("flat", l in flat and bool(o["weapon_pct"])), ("+%", l in pct)) if on],
+                                    theirs=[f"{a} ({h})" for a, h in theirs[l]]))
+            P["relations"] = [r for r in rel if r["ours"]]
         # outside conversion (user 2026-12-21): gear that converts all of this unit's damage into a lane it lowers
         # resistance for (e.g. two items at 50% Elemental -> Aether / Chaos) makes its own cut raise its own damage, and
         # makes it a producer of that lane beside the units that reach it through a transmuter: then the cut benefits
@@ -664,7 +703,8 @@ def units(cid):
                                   dotPerApplication=[alone["soft"].get("dotPerApplication"), full["soft"].get("dotPerApplication")],
                                   area=[ld_["area"]["soft"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "area" in ld_],
                                   duration=[ld_["duration"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "duration" in ld_])
-        P["buildFor"] = dict(deals=P["identity"]["withSupports"],
+        P["buildFor"] = dict(boosts=sorted(set(P["identity"]["boost"]["flat"]) | set(P["identity"]["boost"]["pct"])),
+                             orConvertsTo=None) if "boost" in P["identity"] else dict(deals=P["identity"]["withSupports"],
                              orConvertsTo=sorted(P.get("ifConverted") or []) or None)
         P["hash"] = hashlib.sha1(json.dumps(P, sort_keys=True).encode()).hexdigest()[:12]
         yield P
@@ -683,6 +723,8 @@ BRIEF = dict(
                  "area kind and size (e.g. 3 m circle centred on the target)",
                  "damage identity as one set (e.g. Cold + Fire), never lane by lane",
                  "the damage split as a ratio (spreads, base alone)",
+                 "a boost (identity.boost) deals nothing itself: say what it raises and which units it reaches "
+                 "(relations booster/producer: its flat damage only units with weapon damage %, its +% all of the lane)",
                  "whether gear flat damage reaches it (weapon damage %), above all when that cuts against its kind: "
                  "a spell that still wants gear damage (Flames of Ignaffar), an attack that takes none"],
         support=["what it changes on the base (damage added, +%, area, duration, debuffs, resistance reduction)",

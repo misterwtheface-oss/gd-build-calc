@@ -107,7 +107,7 @@
   "watch": [
    "Bleeding is the only real shared lane. Fire appears only through **Cadence** with **Discord** and **Sigil of Consumption** with **Destruction**, which is too thin to build on.",
    "**Possession** and the two Soldier Exclusives boost entirely different damage types, so pick your lane first and the Exclusive follows from it.",
-   "Neither tree lowers Acid/Poison, Vitality or Chaos resistance beyond **Terrify**, so an Occultist caster here must find that resistance reduction in gear or devotions such as **Solael's Witchblade**.",
+   "**Terrify** lowers every resistance, and **Vulnerability** lowers Acid/Poison, Chaos, Elemental and Vitality resistance, so an Occultist caster here has resistance reduction in both trees.",
    "**Consecrated Blade** moves part of **Solael's Witchfire** into Chaos, which helps a Chaos build but does nothing for Bleeding or Physical."
   ]
  },
@@ -306,7 +306,7 @@
   ],
   "watch": [
    "**Aura of Conviction** and **Oleron's Rage** boost the same two lanes and only one Exclusive can run, so pick one.",
-   "Neither tree lowers Fire, Lightning or Cold resistance beyond **Terrify**, so elemental Inquisitor builds here must find it elsewhere.",
+   "**Terrify** lowers every resistance, and **Aura of Censure** lowers Elemental resistance, so elemental Inquisitor builds here have resistance reduction in both trees.",
    "**Tainted Flame** and **Allagast's Arcane Net** move **Flames of Ignaffar** and **Storm Box of Elgoloth** out of the shared Fire and Lightning lanes, into Chaos and Aether.",
    "A two-handed ranged weapon loses **Forcewave**, **Blitz** and **Blade Arc**, which need melee weapons or a shield."
   ]
@@ -876,7 +876,7 @@
    "Nothing in the tree is locked to a weapon, so the weapon and off-hand are free. The Exclusive is easy: **Possession** is the only one and it boosts every main lane. The first real decision is the lane: Vitality with **Doom Bolt** and **Sigil of Consumption**, Acid/Poison with **Dreeg's Evil Eye** and **Black Death**, or Chaos with **Destruction**. **Summon Familiar** and **Summon Hellhound** are the pets, and a pet build can put its points there instead."
   ],
   "watch": [
-   "The tree lowers no Vitality, Chaos or Acid/Poison resistance. **Curse of Frailty** helps only Bleeding and Physical, so plan devotions or gear for the reduction.",
+   "**Vulnerability** lowers Acid/Poison, Chaos, Elemental and Vitality resistance. **Curse of Frailty** lowers Bleeding and Physical, and **Focused Gaze** lowers Physical. The tree lowers no Aether or Pierce resistance, so plan devotions or gear for those.",
    "The Chaos lane has no main attack in the tree. It needs a weapon attack or a weapon pool skill from gear.",
    "**Destruction** adds Fire to **Sigil of Consumption**, which the tree does not boost.",
    "Several chest and shoulder pieces pull damage out of the lanes: **Ascended Vestment** and **Dreadchill Grasp** move Vitality out, and **Incendiary Shoulderplates** moves Chaos to Fire."
@@ -926,7 +926,7 @@
    }
   ],
   "watch": [
-   "Neither tree lowers Vitality or Acid/Poison resistance in this data, so **Murmur, Mistress of Rumors**, **Rattosh, the Veilwarden** and **Scales of Ulcama** must cover it.",
+   "Both trees lower Vitality and Acid/Poison resistance: **Vulnerability** in Occultist and **Night's Chill** in Nightblade. **Murmur, Mistress of Rumors**, **Rattosh, the Veilwarden** and **Scales of Ulcama** can add more.",
    "**Ring of Frost** turns **Phantasmal Blades** to Cold, out of every shared lane.",
    "**Possession** boosts Acid, Chaos and Vitality but not Bleeding, so a Bleeding build gets little from the only Exclusive.",
    "**Shadow Strike** needs a melee weapon, so a ranged caster loses it."
@@ -1057,7 +1057,7 @@
      "Word of Pain",
      "Ranged Expertise"
     ],
-    "text": "Keep **Flames of Ignaffar** in Fire and run **Aura of Censure**, which boosts Fire and weakens nearby enemies. **Word of Pain** adds Fire and Cold damage and slows enemy attacks, and **Ranged Expertise** boosts Fire. Occultist is support: **Summon Hellhound** taunts, and **Sigil of Consumption** with **Destruction** adds some Fire. Neither tree lowers Fire resistance, so take **Solael's Witchblade** or **Rhowan's Crown**."
+    "text": "Keep **Flames of Ignaffar** in Fire and run **Aura of Censure**, which deals Fire to nearby enemies, lowers their Elemental resistance and weakens them. **Word of Pain** adds Fire and Cold damage and slows enemy attacks, and **Ranged Expertise** boosts Fire. Occultist is support: **Summon Hellhound** taunts, and **Sigil of Consumption** with **Destruction** adds some Fire. **Aura of Censure** and the Occultist's **Vulnerability** both lower Fire resistance, and **Solael's Witchblade** or **Rhowan's Crown** can add more."
    },
    {
     "name": "Occultist caster, Inquisitor tools",
@@ -1217,11 +1217,11 @@
  },
  "04": {
   "overview": [
-   "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Amarasta's Blade Burst** is the main attack. **Blade Trap** lingers, so it is cast and left, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. The tree lowers no enemy resistances at all, so every point of reduction must come from gear and devotions such as **Assassin's Blade**, **Huntress**, **Rhowan's Crown** or **Murmur, Mistress of Rumors**.",
+   "Nightblade alone carries Pierce, Cold and Bleeding, with Acid/Poison and Vitality behind them. **Amarasta's Blade Burst** is the main attack. **Blade Trap** lingers, so it is cast and left, and **Phantasmal Blades**, **Ring of Steel** and **Shadow Strike** are the cooldown hitters. Four weapon pool skills, **Belgothian's Shears**, **Amarasta's Quick Cut**, **Whirling Death** and **Execution**, add damage on the default weapon attack. **Night's Chill** lowers Acid/Poison, Cold, Pierce and Vitality resistance. The tree lowers no Bleeding or Physical resistance, so those come from gear and devotions.",
    "Only **Shadow Strike** is locked to a weapon, and it needs a melee weapon. So the first decision is melee or not, and then the lane: Pierce, Cold through **Ring of Frost** and **Amarasta's Blade Burst**, or Bleeding through **Circle of Slaughter**. There is no Exclusive skill. **Blade Spirit** is the tree's one summon; it uses your own damage bonuses, not pet bonuses, and deals Bleeding, Cold and Pierce."
   ],
   "watch": [
-   "The tree lowers no enemy resistances. Every build needs reduction from devotions or gear.",
+   "**Night's Chill** lowers Acid/Poison, Cold, Pierce and Vitality resistance. The tree lowers no Bleeding or Physical resistance, so those need devotions or gear.",
    "**Ring of Frost** turns all of **Phantasmal Blades**' Pierce into Cold, and **Nidalla's Hidden Hand** turns most of **Belgothian's Shears**' Pierce into Acid. Both drain Pierce.",
    "**Shadow Strike** needs a melee weapon, so a ranged build loses it.",
    "**Demonslayer's Hat** gives Nightblade skills but turns Cold into Vitality. **Bonescythe** and **Blaze Herald** pull Pierce out of the lane."
@@ -1371,7 +1371,7 @@
   ],
   "watch": [
    "Inquisitor's rounds need a ranged weapon and **Shadow Strike** needs a melee weapon, so no setup gets both.",
-   "Neither tree lowers Pierce or Cold resistance, so devotions and gear must supply it.",
+   "**Night's Chill** lowers Pierce and Cold resistance, and **Death Sentence** on **Word of Pain** also lowers Pierce.",
    "**Ring of Frost** and **Nidalla's Hidden Hand** move Pierce into Cold and Acid; take them only if you follow that type.",
    "**Tainted Flame** and **Allagast's Arcane Net** reshape Inquisitor's spells into Chaos and Aether, types Nightblade does not support."
   ]
@@ -1472,7 +1472,7 @@
   "watch": [
    "**Path of the Three** turns part of your Fire and Physical into Acid, so it works against a Fire or Physical build.",
    "**Volcanic Might** turns **Vire's Might** fully into Fire, and **Scion of Dreeg** changes what the Guardian deals, so check that each modifier matches your lane.",
-   "Neither tree lowers Acid/Poison or Bleeding resistance through skills, so a devotion has to fill that gap.",
+   "**Night's Chill** lowers Acid/Poison resistance, and **Celestial Presence** on **Summon Guardian of Empyrion** lowers Bleeding resistance.",
    "**Aegis of Menhir** and **Safeguard** need a shield, which rules out a two-handed weapon for that part of the build."
   ]
  },
@@ -1805,7 +1805,7 @@
    }
   ],
   "watch": [
-   "Neither tree lowers Lightning or Physical resistance, so a devotion or gear piece has to cover it.",
+   "**Aura of Censure** lowers Lightning resistance along with Fire and Cold. Neither tree lowers Physical resistance, so a devotion or gear piece has to cover it.",
    "**Stormcaller's Pact** turns part of your Physical into Lightning, so it works against a Physical build.",
    "**Corrupted Storm**, **Allagast's Arcane Net** and **Tainted Flame** each move a Lightning skill into another type, which drains the shared lane.",
    "A two-handed melee weapon turns off **Storm Spread**, **Bursting Round** and **Chilling Rounds**, and a one-handed gun turns off Shaman's two-handed skills."
@@ -1963,11 +1963,11 @@
  },
  "07": {
   "overview": [
-   "Inquisitor on its own deals Lightning, Fire and Pierce, with lighter Cold and Physical. **Flames of Ignaffar** and **Storm Box of Elgoloth** are the casting attacks. Pierce has no main attack in the tree. It comes from **Chilling Rounds** and **Storm Spread** on default attacks, plus **Horn of Gandarr**. The tree lowers no enemy resistances at all. Every point of resistance reduction must come from gear and devotions, such as **Rhowan's Crown**, **Solael's Witchblade**, **Assassin's Blade** and **Manticore**. What it does offer is defence through debuffs: **Aura of Censure**, **Horn of Gandarr** and **Word of Pain** weaken enemy attacks.",
-   "First pick caster or gunslinger. A caster leans on **Flames of Ignaffar** or **Storm Box of Elgoloth**. A gunslinger uses a pistol, rifle or crossbow so **Bursting Round**, **Chilling Rounds** and **Storm Spread** fire. Then pick the Exclusive. **Aura of Censure** boosts Fire and lowers enemy damage. **Aura of Conviction** boosts Physical and Pierce. **Ranged Expertise** boosts Cold, Fire, Lightning and Pierce, so it fits every route. The tree also has three summons: **Inquisitor Seal**, **Rune of Kalastor** and **Rune of Hagarrad**."
+   "Inquisitor on its own deals Lightning, Fire and Pierce, with lighter Cold and Physical. **Flames of Ignaffar** and **Storm Box of Elgoloth** are the casting attacks. Pierce has no main attack in the tree. It comes from **Chilling Rounds** and **Storm Spread** on default attacks, plus **Horn of Gandarr**. **Aura of Censure** lowers Elemental resistance, and **Death Sentence** on **Word of Pain** lowers Aether, Chaos and Pierce. Physical resistance reduction must come from gear and devotions. It also offers defence through debuffs: **Aura of Censure**, **Horn of Gandarr** and **Word of Pain** weaken enemy attacks.",
+   "First pick caster or gunslinger. A caster leans on **Flames of Ignaffar** or **Storm Box of Elgoloth**. A gunslinger uses a pistol, rifle or crossbow so **Bursting Round**, **Chilling Rounds** and **Storm Spread** fire. Then pick the Exclusive aura. **Aura of Censure** deals Fire, lowers Elemental resistance and lowers enemy damage. **Aura of Conviction** boosts Physical and Pierce. Outside the Exclusives, **Ranged Expertise** boosts Cold, Fire, Lightning and Pierce for every skill while a ranged weapon is equipped, and gives nothing without one. The tree also has three summons: **Inquisitor Seal**, **Rune of Kalastor** and **Rune of Hagarrad**."
   ],
   "watch": [
-   "The tree lowers no enemy resistance in any lane. Every build needs resistance reduction from gear or devotions.",
+   "**Aura of Censure** lowers Elemental resistance, and **Death Sentence** on **Word of Pain** lowers Aether, Chaos and Pierce. The tree lowers no Physical resistance, so Physical builds need it from gear or devotions.",
    "**Tainted Flame** turns all of **Flames of Ignaffar**'s Fire and Lightning into Chaos. **Allagast's Arcane Net** turns all of **Storm Box of Elgoloth**'s Lightning into Aether. Take them only for those lanes.",
    "**Bursting Round**, **Chilling Rounds** and **Storm Spread** need a pistol, rifle or crossbow. They do nothing for a caster that never uses default attacks.",
    "Neither Exclusive boosts Lightning. **Aura of Censure** boosts Fire, and **Aura of Conviction** boosts only Physical and Pierce."
@@ -2067,7 +2067,7 @@
    }
   ],
   "watch": [
-   "Neither tree lowers Fire or Lightning resistance, so that has to come from gear or devotions.",
+   "**Aura of Censure** and **Celestial Presence** on **Summon Guardian of Empyrion** both lower Fire and Lightning resistance.",
    "**Tainted Flame**, **Path of the Three**, **Aegis of Thorns** and **Dreeg's Reproach** all move damage out of Fire.",
    "**Eye of Reckoning** needs a melee weapon and Inquisitor's weapon pool skills need a gun, so they never run together.",
    "Lightning is almost all Inquisitor; Oathkeeper only touches it through **Soulfire**."
