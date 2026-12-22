@@ -745,7 +745,10 @@ BRIEF = dict(
             "chain-default node: dropping it must be justified; say what is lost (baseAlone, its area / duration / "
             "spread). fully optional node: say the condition to take it. transmuter: only when its change is wanted.",
             "A base can be a one-point carrier (D-036): when its duration / reach does not grow with rank and a support "
-            "carries the value, say one point is enough and what more ranks add (Word of Renewal carries Steel Resolve).",
+            "carries damage, name it as one viable path beside full ranks (points better spent elsewhere), never as "
+            "the main reason to take the chain (Word of Renewal + Steel Resolve).",
+            "Defence: capped resistances are the main defensive focus; do not weigh Defensive Ability or health against "
+            "them in prose (D-036).",
             "Damage first (D-036): a node with no damage component is optional unless the build needs what it gives; "
             "a refresh-on-attack chance (refreshDurationChance) is upkeep by attacking: fewer recasts."],
     style=["write resistance reduction as 'RR' (e.g. 'Pierce RR'), never 'cut' or 'lowers'"],
