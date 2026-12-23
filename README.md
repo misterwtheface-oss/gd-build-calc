@@ -83,6 +83,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `docs/units/GLOSSARY.json`); `python tools/unit_writeup.py <Mastery> [--check | --stale]` turns
   `docs/units/<mastery>/drafts.json` into the write-ups and a phone `REVIEW.md`, checking length limits, wording and
   coverage, or lists write-ups whose packet changed. Both folders stay private (`docs/` is ignored).
+- **Tooltip parity (C8):** `python tools/tip_dump.py <out.json> [--rank 0]` renders every skill node's card with the
+  app's own `buildTooltipHTML` in headless Chrome (in-memory page, nothing written into the app) as plain text lines;
+  `python tools/tip_compare.py <out.json> <dir> [--out report.md]` diffs it against in-game transcripts
+  (`<dir>/game_<Mastery>.json`, one entry per rank-1 screenshot), factoring out the character's own damage bonuses,
+  and lists game-only / app-only / sign / value lines per skill.
 
 The datamine (`_gd_extract`) is a **sibling** and is never committed here.
 
