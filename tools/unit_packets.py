@@ -167,6 +167,35 @@ MECH_BY_PATH = {
         _M("Held while energy is reserved: adds its retaliation; when you are hit it may fire a strike at every foe "
            "within 5 m around you, with its weapon damage %", "counterstrike1.dbr Class Skill_OnHitAttackRadius, "
            "characterManaLimitReserve, skillTargetRadius")],
+    "records/skills/playerclass02/blackwater1.dbr": [
+        _M("Burning ground: the impact is one full hit, then the ground hits every foe in it once per second until its "
+           "duration (whole seconds) ends, each hit re-applying the Burn and the 3 s debuffs; overlapping grounds each "
+           "hit, so direct hits add up while Burn and debuffs merge",
+           "molotovN_aoe_projectile01 ProjectileAreaEffect targetInterval 1000; ProjectileAreaEffect::UpdateSelf "
+           "@0x10345840 (PROCEDURAL_MAP §20)")],
+    "records/skills/playerclass02/thermitemines1.dbr": [
+        _M("Each mine's flame jet is a debuff aura: a full Fire hit once per second on every foe within its radius, plus "
+           "Burn and the RR; no explosion. Mines covering the same foe give it one debuff (one hit per second, the RR "
+           "once): more mines widen the area, not the damage on one foe",
+           "thermitemine_skill_flare1.dbr Skill_BuffRadiusToggled + SkillBuff_Debuf (PROCEDURAL_MAP §12); "
+           "CreateUpdateSkillBuff @0x1045d250 matches by buff record (§19)")],
+    "records/skills/playerclass02/mortartrap1.dbr": [
+        _M("A cast never fails: over the limit the oldest mortar is removed, so with a 2.5 s cooldown and 24 s life the "
+           "limit is the steady count: 1 mortar at ranks 1-16, 2 at 17-23, 3 at 24-26",
+           "Skill_TargetedSpawnPet::SpawnPet @0x1041f0a0; mortartrap1.dbr petLimit (PROCEDURAL_MAP §18)"),
+        _M("\"The Big One\" is each mortar's timed special attack: first about 3 s after it finds an enemy, then every "
+           "7 s, about 3 per 24 s life; recasting early restarts it",
+           "mortartrap01..26.dbr specialAttackTimeout 3 / specialAttackDelay 7; ChooseBestSkill @0x100f83d0 "
+           "(PROCEDURAL_MAP §18)"),
+        _M("About 1 shell per second per mortar: a 2-frame (0.067 s) attack animation plus a fixed 0.94 s pause that "
+           "attack speed does not scale; a Big One takes a shell's place",
+           "controller_trapmortar.dbr min/maxSwingPause 0.94, ResetSwingTimer @0x100fce20; mortartrap01a_attack_a01.anm "
+           "2 frames @ 30 fps (PROCEDURAL_MAP §18)")],
+    "records/skills/playerclass02/vindictiveflame1.dbr": [
+        _M("Held while energy is reserved: adds its health regeneration, total speed and Fire retaliation; when you are "
+           "hit it fires a burst at every foe within its radius around you, at most once per cooldown",
+           "vindictiveflame1.dbr Class Skill_OnHitAttackRadius (as Counter Strike), characterManaLimitReserve, "
+           "onHitActivationChance, skillCooldownTime, skillTargetRadius")],
     "records/skills/playerclass01/willtolive1.dbr": [
         _M("How the heal splits between instant and over time (skillLifePercent with skillLifePercentBuffDuration, "
            "skillActiveDuration 10 s)", "only the generic loader FUN_10452240 reads the fields; Ghidra round needed", "open")],
@@ -442,6 +471,11 @@ def node_facts(ms, s, base):
                                   s["path"].split("skills/")[-1] + ":dualRangedOrAllRangedOnly; Skill::SetAvailability "
                                   "@0x103c12e0, QualifyingHandState @0x103c06d0, Skill_Passive collectors gate on "
                                   "IsSkillEnabled (PROCEDURAL_MAP §15)")]
+        if any(r.get("projectileFragmentsName") for _, r in cd.chain(s["path"])):
+            f["mechanics"] += [_M("Fragments: after the main blast, each fragment explodes in the same radius for the "
+                                  "full skill hit (all types, no cut); one foe can take the blast and several fragments",
+                                  "ProjectileBase::ProcessFragmentation @0x10349330, ProcessExplosion @0x10349080 "
+                                  "(PROCEDURAL_MAP §17)")]
         if s.get("exclusive"):
             f["mechanics"] += [_M("Exclusive: a character runs one Exclusive skill across both masteries",
                                   "skill tree exclusive flag (data.js); DAT-15")]
@@ -468,11 +502,18 @@ def node_facts(ms, s, base):
                          for k, rank in LEVELS}
     elif cd.top(kr.get("skillCooldownTime")) or cd.top(kr.get("skillCooldownReduction")):
         c2 = cd.fam_cooldown(base["cd"], [kr])
-        d["cooldown"] = dict(before=base["cd"], after=c2, crosses=cd.is_main(c2, base["dur"] or 0) !=
+        if c2 != base["cd"]: d["cooldown"] = dict(before=base["cd"], after=c2, crosses=cd.is_main(c2, base["dur"] or 0) !=
                              cd.is_main(base["cd"] or 0, base["dur"] or 0))
     ally = cd.pet_mod_ally_buff(kr.get("petSkillName"))
     if ally:                                  # strengthens the summon's ally buff, not its hits (PROCEDURAL_MAP §13)
         d["allyBuff"] = ally
+    if kr.get("conversionInType") and not kr.get("conversionOutType"):   # converted into nothing: Quick Jacks drops the stun
+        d["removes"] = dict(effect=kr["conversionInType"], pct=cd.top(kr.get("conversionPercentage")),
+                            cite=cite(s["path"], "conversionInType"))
+    if cd.top(kr.get("skillCooldownReductionChance")):   # a chance on use to cut the cooldown (Ulzuin's Chosen: 100%)
+        d["cooldownResetChance"] = dict(chance=cd.top(kr["skillCooldownReductionChance"]),
+                                        cutPct=cd.top(kr.get("skillCooldownReduction")),
+                                        cite=cite(s["path"], "skillCooldownReductionChance"))
     if cd.top(kr.get("cooldownCharges")):     # extra charges on the base's cooldown (Artifact Handling, 2026-12-15 patch)
         d["charges"] = {k: at(kr["cooldownCharges"], rank(NODES[s["path"]])) for k, rank in LEVELS}
     # a modifier's skill values add to the base's (GetSkillModifierData + FUN_104527c0, PROCEDURAL_MAP §12)
@@ -655,6 +696,10 @@ def units(cid):
     for k in ms.values():
         ps = cd.rec(k["path"]).get("petSkillName")
         homes = sorted(o for o in owners.get(ps, ()) if o in ms)
+        # a modifier any one of several skills unlocks modifies each of them (Ulzuin's Chosen: skillDependancy lists
+        # Stun Jacks, Grenado and Canister Bomb; record text "Affects ... and requires one to unlock")
+        if k["role"] in cd.CHILD_ROLES and len(homes) < 2 and not k["needsAll"]:
+            homes = sorted(n for n in k["needs"] if n in ms and ms[n]["role"] not in cd.CHILD_ROLES)
         if k["role"] in cd.CHILD_ROLES and len(homes) > 1:
             shared[k["path"]] = homes
             for h in homes:
@@ -819,6 +864,7 @@ def units(cid):
                 ("+% total damage", "All" in local_pct(k["path"], NODES[k["path"]].get("maxLevel") or 1)),
                 ("shorter cooldown", top_neg(cd.rec(k["path"]).get("cooldownTime"))),
                 ("lower cooldown", bool(ld.get("cooldown"))), ("more charges", "charges" in ld),
+                ("chance to reset the cooldown", "cooldownResetChance" in ld),
                 ("strengthens the ally buff " + str(ld.get("allyBuff")), bool(ld.get("allyBuff")))) if ok]
             if n["optionality"] == "either-or" or k["role"] == "transmuter":
                 n["stance"] = dict(kind="transmuter", why="changes the skill; take it only when that change is wanted")
@@ -860,8 +906,9 @@ BRIEF = dict(
                  "the damage split as a ratio (spreads, base alone)",
                  "a boost (identity.boost) deals nothing itself: say what it raises and which units it reaches "
                  "(relations booster/producer: its flat damage only units with weapon damage %, its +% all of the lane)",
-                 "whether gear flat damage reaches it (weapon damage %), above all when that cuts against its kind: "
-                 "a spell that still wants gear damage (Flames of Ignaffar), an attack that takes none"],
+                 "that gear flat damage reaches it, only when it has weapon damage %, above all when that cuts against "
+                 "its kind (a spell that still wants gear damage: Flames of Ignaffar); never write that a skill without "
+                 "weapon damage % takes no flat damage, the glossary's 'Flat damage' says so (D-043)"],
         support=["what it changes on the base (damage added, +%, area, duration, debuffs, resistance reduction)",
                  "the new damage split with it (spreads: its +% applied, its added damage averaged)",
                  "how it shifts the unit's identity (e.g. Cold + Fire -> Elemental)",
@@ -924,6 +971,7 @@ def paired(P, n):
                 # retaliation, absorption, heals, a share of current health, energy cost
                 r"|offensive\w*ResistanceReduction\w*Min$|conversion|skillTargetAngle|skillTargetNumber|projectilePiercing"
                 r"|waveDistance|offensivePercentCurrentLife|damageAbsorption|retaliation|refreshDuration|skillLifePercent"
+                r"|(projectile)?[eE]xplosionRadius|projectileFragmentsLaunchNumberMin"   # thrown skills' blast and fragments (Demolitionist)
                 r"|onHitActivationChance|lifeMonitorPercent|skillChanceWeight|offensive(Disruption|Taunt)|skillManaCost$", x["field"]) or (
                 ally and re.match(r"offensive\w+Min$|retaliation", x["field"])):
             v = " / ".join([x["r1"], x["max"], x["ult"]]) if "r1" in x else x["max"]
@@ -942,58 +990,23 @@ def paired(P, n):
     if n.get("reach"): t["reach"] = n["reach"]
     for k in ("duration", "area", "cooldown"):
         if n.get("laneDelta", {}).get(k): t[k] = n["laneDelta"][k]
+    rm = n.get("laneDelta", {}).get("removes")
+    if rm: t["removes"] = f'{rm["pct"]}% of the base\'s {rm["effect"]} removed'
+    rc = n.get("laneDelta", {}).get("cooldownResetChance")
+    if rc: t["cooldownResetChance"] = f'{rc["chance"]}% chance on use to cut the cooldown by {rc["cutPct"]}%'
     if n.get("cooldown"): t["cooldown"] = f'{n["cooldown"]} s' 
     return t
 
 # One glossary served once with the whole set of briefs (user 2026-12-22; docs/units/GLOSSARY.json): the prose names
-# the term, the glossary carries its function, so texts stay short and read the same across two masteries
-GLOSSARY = {
-    "Exclusive": "A character runs one Exclusive skill at a time across both masteries; taking one rules out every "
-                 "other Exclusive (skill tree exclusive flag, DAT-15).",
-    "Weapon": "A lane: a node with weapon damage % deals whatever the equipped weapon carries and takes gear and other "
-              "skills' flat damage scaled by that %, so it takes on their lanes (D-038).",
-    "Retaliation": "A lane: damage dealt back to attackers when you are hit; +% retaliation raises every retaliation "
-                   "source, gear and other skills included (D-038).",
-    "RR": "Resistance reduction: lowers an enemy resistance so every hit and damage over time of that lane deals more.",
-    # OA / DA two-stage reading (user 2026-12-22), numbers from combatformulas.dbr: _gd_extract/code/PROCEDURAL_MAP.md §3
-    "Offensive Ability": "Two stages. (1) Hit chance up to the target: misses end once OA is about 350 above the "
-                         "enemy's DA (about 2,700 to 3,000 OA against endgame heroes and bosses); below that every "
-                         "miss loses the whole hit. (2) Crit chance beyond it, with no cap: crits land on 22% of hits "
-                         "at about 900 OA over the enemy's DA and 34% at about 1,700 over, so it is worth more on "
-                         "Critical builds that stack crit damage.",
-    "Defensive Ability": "Two stages. (1) Fewer crits taken up to the target: enemies stop landing crits once DA is "
-                         "about the same as their OA (about 3,000 DA against endgame bosses). (2) More avoidance "
-                         "beyond it: more attacks miss and the hits that land do less damage, down to a floor of 55% "
-                         "hit chance at 0.79x damage (about 3,700 to 4,250 DA), so it is worth more on builds that "
-                         "expect to take damage on purpose, such as Retaliation.",
-    # defensive terms (user 2026-12-22, Field Command pass): _gd_extract/code/PROCEDURAL_MAP.md §4
-    "Armor": "Physical hits only: each hit is reduced by Armor Absorption's share of it, up to the armor value; no "
-             "chance involved (DesignerCalculatePhysicalDamageDefense).",
-    "Armor Absorption": "The share of a Physical hit that armor takes, 70% by default; +% raises the share "
-                        "(protectionAbsorption / protection).",
-    "Damage Absorption": "Taken off every hit after resistances and armor: a % share first, then a flat pool that "
-                         "drains until it is empty (ApplyDamage absorption shields).",
-    "Shield Block": "A shield's chance to block a hit; a blocked hit loses up to the shield's block value, and the "
-                    "shield needs its recovery time before it blocks again (DesignerCalculateShieldBlockDamageReduction).",
-    # attributes (user 2026-12-22, Military Conditioning pass): _gd_extract/code/PROCEDURAL_MAP.md §3, §8, §9;
-    # OFFENSIVE_DAMAGE_ASSEMBLY.md §6 (attribute family)
-    "Physique": "Attribute every build needs: each point gives 2.5 health and 0.5 Defensive Ability, and gear "
-                "requirements read it. +% Physique multiplies all of it: base, bought points, gear and skills alike; "
-                "requirements count the multiplied total.",
-    "Cunning": "Attribute: each point gives 1 health and 0.5 Offensive Ability, and scales Physical, Pierce, Bleeding "
-               "and Internal Trauma damage; gear requirements read it.",
-    "Spirit": "Attribute: each point gives 1.5 health and 2 energy, and scales Fire, Cold, Lightning, Acid, Vitality, "
-              "Aether and Chaos damage and their damage over time; gear requirements read it.",
-    "Constitution": "A second health pool, the yellow bar over health (300 base; +% Constitution raises its size): "
-                    "out of combat it rapidly refills missing health and drains as it does; food rations, Vital "
-                    "Essence, a level up or dying refill it. Between-fight upkeep, not combat defence (size: "
-                    "Character::GetConstitutionLimit, malepc01.dbr characterConstitution; behaviour from the game's "
-                    "tutorial text tagTutorialTip45, drain not yet traced in code).",
-    "Aura": "A held skill (energy reserved) that buffs you, your pets and allies within its radius; the buff counts "
-            "like gear on each of them, so its +% reaches their damage too. Pets get little support elsewhere, so an "
-            "aura that reaches them is pet support (pets take their owner's faction, so the aura's friend test passes: "
-            "_gd_extract/code/PROCEDURAL_MAP.md §16).",
-}
+# the term, the glossary carries its function, so texts stay short and read the same across two masteries. The terms
+# live in the game's general glossary, tools/ctx/glossary/gd.json, flagged "units" (user 2026-12-23: the prompt hook
+# surfaces them in any session, and other brief packages wire them from there).
+CTX_GLOSSARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "ctx", "glossary", "gd.json")
+
+
+def unit_glossary():
+    with open(CTX_GLOSSARY, encoding="utf-8") as f:
+        return {k: t["def"] for k, t in json.load(f)["terms"].items() if t.get("units")}
 
 def brief(P):
     def row(n):
@@ -1068,5 +1081,5 @@ if __name__ == "__main__":
             json.dump(brief(P), f, indent=1, ensure_ascii=False)
         n += 1
     with open(os.path.join(OUT, "GLOSSARY.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(dict(brief="glossary", note="served once with the set of unit briefs", terms=GLOSSARY), f, indent=1)
+        json.dump(dict(brief="glossary", note="served once with the set of unit briefs", terms=unit_glossary()), f, indent=1, ensure_ascii=False)
     print(f"wrote {n} unit packet(s) to {d}")

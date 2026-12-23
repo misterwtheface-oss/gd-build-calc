@@ -22,15 +22,49 @@ def load(d, slug, ext):
     p = os.path.join(d, slug + ext)
     return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None
 
+def digest(b):
+    """One unit's brief facts without the per-rank spreads and full relation lists (drafting aid)."""
+    t, j = b["table"], lambda x: json.dumps(x, ensure_ascii=False)
+    idt = t["identity"]
+    print(f"=== {b['unit']}  points {t['pointsAll']}  ML {t['masteryLevelAll']}  packet {b['packet']}")
+    print(" identity:", j({k: v for k, v in idt.items() if k not in ("sides", "withTransmuter", "note")}))
+    for k, s in (idt.get("sides") or {}).items(): print(f"  side {k}:", j(s))
+    for k, s in (idt.get("withTransmuter") or {}).items(): print(f"  transmuter {k}:", j(s))
+    for k in ("buildFor", "baseAlone"):
+        if t.get(k): print(f" {k}:", j(t[k]))
+    for lane, c in (t.get("ifConverted") or {}).items():
+        print(f" ifConverted {lane}: cut {c['cut']} joins {[x['unit'] for x in c['joins']]} gear {c['gearSources']}")
+    full = t["spreads"][-1] if t["spreads"] else None
+    if full: print(" spread all nodes", full["nodes"], "soft:", j(full["soft"].get("ratio")), full["soft"].get("total"),
+                   "dot:", j(full["soft"].get("dotPerApplication")))
+    rel = {}
+    for r in t["relations"]: rel.setdefault((r["kind"], r["unit"]), []).append(r["lane"] + ("*" if r.get("needs") or r.get("notWith") else ""))
+    print(" relations:", "; ".join(f"{k[0]} {k[1]}: {','.join(v)}" for k, v in rel.items()))
+    if b["open"]: print(" open:", j(b["open"]))
+    for n in t["nodes"]:
+        p = {k: v for k, v in n["paired"].items() if k not in ("perHitOwn", "spread")}
+        print(f" - {n['node']} [{n['optionality']}{'/' + n['stance']['kind'] if n.get('stance') else ''}"
+              f"{' reach ' + n['reach'] if n.get('reach') else ''}] {j(p)}")
+        if n.get("stance"): print("    stance:", j(n["stance"]))
+        if n.get("laneDelta"): print("    laneDelta:", j(n["laneDelta"]))
+        hd = n.get("hitDamage", {}).get("soft")
+        if hd: print("    soft hit:", j(hd))
+        for m in n.get("mechanics", []): print("    mech:", m[:200])
+    print()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mastery")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--stale", action="store_true")
+    ap.add_argument("--digest", action="store_true", help="print each brief's facts compactly, for drafting")
     a = ap.parse_args()
     d = os.path.join(up.OUT, up.cd.slug(a.mastery))
     briefs = {b["unit"]: b for b in (json.load(open(os.path.join(d, f), encoding="utf-8"))
                                       for f in sorted(os.listdir(d)) if f.endswith(".brief.json"))}
+    if a.digest:
+        for u, b in briefs.items(): digest(b)
+        return
     if a.stale:
         for u, b in briefs.items():
             w = load(d, up.cd.slug(u), ".writeup.json")
@@ -67,6 +101,12 @@ def main():
             rev += [f"- **{s['node']}** ({nodes.get(s['node'], {}).get('optionality', '?')}): {s['text']}"]
         if b["open"]: rev += ["", "Open: " + "; ".join(f"{o['node']}: {o['fact']}" for o in b["open"])]
         rev.append("")
+    # a packet that changed under an unchanged draft is not current: say so before the re-stamp hides it
+    for u, w in out.items():
+        old = load(d, up.cd.slug(u), ".writeup.json")
+        if old and old["packet"] != w["packet"] and old.get("draft") == w["draft"]:
+            print(f"warning: {u}: packet changed ({old['packet']} -> {w['packet']}) under draft {w['draft']}; "
+                  f"review the texts and bump the draft")
     if errs:
         print("\n".join(errs)); sys.exit(1)
     if a.check:

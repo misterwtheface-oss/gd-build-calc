@@ -239,12 +239,12 @@ for _pp, _pr in PETS.items():
 PLAYER_SCALED = {p for p, cs in _spawn_cls.items() if cs == {"PetPlayerScaling"}}
 
 def pet_profile(paths):
-    hit, dot, rr, deb, debv = set(), set(), [], set(), {}
+    hit, dot, pct, dpct, rr, deb, debv = set(), set(), set(), set(), [], set(), {}
     for p in paths:
         a = analyse(p)
-        hit |= a["hit"]; dot |= a["dot"]; rr += a["rr"]; deb |= set(a["deb"])
+        hit |= a["hit"]; dot |= a["dot"]; pct |= a["pct"]; dpct |= a["dpct"]; rr += a["rr"]; deb |= set(a["deb"])
         for k, v in a["debv"].items(): debv[k] = max(debv.get(k, 0), v)
-    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb), debv=debv, hit=hit, dot=dot)
+    return dict(lanes=lanes_from(hit | dot), rr=rr, deb=sorted(deb), debv=debv, hit=hit, dot=dot, pct=pct, dpct=dpct)
 
 def lanes_from(types):
     out = set()
@@ -345,6 +345,19 @@ def mastery_skills(cid):
         if s.get("scaled") and s["pet"]:
             pp = s["pet"]
             s["hit"] |= pp["hit"]; s["dot"] |= pp["dot"]; s["rr"] = list(s["rr"]) + pp["rr"]
+            # a pet-side modifier's +% is local to the creature skill it attaches to (Heavy Ordnance, Hellfire Mine)
+            s["pct"] = set(s["pct"]) | pp["pct"]; s["dpct"] = set(s["dpct"]) | pp["dpct"]
+            # its negative defensive* merge into that skill's debuff like a modifier of a debuff skill (MergeDefense
+            # @0x100d96f0): Hellfire Mine's Chaos / Aether RR rides the Thermite Mine flare's SkillBuff_Debuf
+            ps = rec(s["path"]).get("petSkillName") if s["role"] == "pet modifier" else None
+            if ps and par and any("Debuf" in str(r.get("Class")) for a_ in PET_ABILITIES.get(par["path"], [])
+                                  for _, r in chain(a_)):
+                have = {(t, k) for t, k, _, _ in s["rr"]}
+                for p_, r in chain(ps):
+                    for f, v in r.items():
+                        m = DEF_RES.match(f)
+                        if m and top(v) < 0 and (CONV_NAME[m.group(1)], "flat (debuff)") not in have:
+                            s["rr"] = list(s["rr"]) + [(CONV_NAME[m.group(1)], "flat (debuff)", -top(v), p_)]
             s["deb"] = list(dict.fromkeys(list(s["deb"]) + pp["deb"]))
             for k, v in pp["debv"].items(): s["debv"][k] = max(s["debv"].get(k, 0), v)   # values with the debuffs
             s["pet"] = None
