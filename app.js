@@ -720,7 +720,7 @@
   // "Light / Heavy / Caster" armour, a weapon type, or nothing
   const itemKind = (it) => it.wtype || (it.aclass ? `${it.aclass} armor` : "");
   function itemStatsHTML(item) {
-    if (item.lines && item.lines.length) return `<ul class="tip-stats">${item.lines.map((l) => `<li>${tipLineHTML(l)}</li>`).join("")}</ul>`;
+    if (item.lines && item.lines.length) return `<ul class="tip-stats">${item.lines.map((l) => `<li>${tipLineHTML(l)}</li>`).join("")}</ul>${petBonusHTML(item.petBonus)}`;
     let rows = "";
     for (const m of DATA.statMeta) {
       const v = Number((item.stats || {})[m.field] || 0);
@@ -1584,8 +1584,15 @@
       const r = Math.max(2, Math.min(9, Math.abs(dy) / 2, mleft - midX));
       return `M${bx},${by} H${midX - r} Q${midX},${by} ${midX},${by + sy * r} V${my - sy * r} Q${midX},${my} ${midX + r},${my} H${mleft}`;
     };
-    const links = named.filter((n) => n.requires && bySkill.has(n.requires)).map((n) => {
-      const p = bySkill.get(n.requires);
+    // only the lines the game draws: a base's connector spans `conn` 80-unit grid columns to its right; a modifier
+    // beyond it (Ulzuin's Chosen, unlocked by any of three skills) stands alone, as in game
+    // a line belongs to the base whose connector passes the node: Nidalla's Hidden Hand (requires any of three) sits
+    // on Dual Blades' row line
+    const reaches = (p, n) => p && p.conn && n.x > p.x && n.x <= p.x + 80 * p.conn + 4;
+    const owner = (n) => { const p = bySkill.get(n.requires); if (reaches(p, n)) return p;
+      return named.find((q) => Math.abs(q.y - n.y) < 4 && reaches(q, n)) || null; };
+    const links = named.filter((n) => n.requires && owner(n)).map((n) => {
+      const p = owner(n);
       const on = (state.skills[n.requires] > 0) && tierUnlocked(cid, n.tier);
       return `<path class="st-link ${on ? "on" : ""}" d="${branch(ccx(p), ccy(p), ccx(n), n.x, ccy(n))}" fill="none" vector-effect="non-scaling-stroke" />`;
     }).join("");
@@ -1968,7 +1975,35 @@
     const txt = s === "d" ? String(Math.round(v)) : s === "t" ? String(Math.round(v * 10) / 10) : String(Number(v.toFixed(Number(s) || 0)));
     return sign + txt;
   }
+  // "Bonus to All Pets" (tagPetBonusNameAllPets): what a skill or item gives every pet the player owns, its own block
+  function petBonusHTML(lines, line = (l) => `<li>${tipLineHTML(l)}</li>`) {
+    return lines && lines.length ? `<div class="tip-pet-head">Bonus to All Pets</div><ul class="tip-stats">${lines.map(line).join("")}</ul>` : "";
+  }
+  // a pet attribute equation from the game data ("((charLevel*21.3)^1.29)+35"): arithmetic over charLevel only
+  function evalPetEq(eq, level) {
+    if (!/^[\d.\s+\-*/()^a-zA-Z]+$/.test(eq) || /[a-zA-Z]/.test(eq.replace(/charLevel/g, ""))) return null;
+    try { return Function("charLevel", `return (${eq.replace(/\^/g, "**")});`)(level); } catch { return null; }
+  }
+  // the game appends this to an Exclusive skill's description, in orange (text_en tagExclusiveSkill)
+  const EXCLUSIVE_NOTE = " ^oExclusive Skill - Only one Exclusive Skill can be active at any one time.";
+  // the equipped main-hand weapon's base damage range (its leading damage lines, before Armor Piercing), for the
+  // game's "% Main Hand Damage (min - max)" (SkillWeaponDamageMainhandFormat); null with no weapon
+  function mainHandRange() {
+    const mh = byId.get(state.build.mainhand);
+    if (!mh || !mh.lines) return null;
+    let lo = 0, hi = 0;
+    for (const l of mh.lines) {
+      if (!/^offensive\w+Min$/.test(l.field) || /Slow|Modifier/.test(l.field)) break;
+      const a = l.args.map((x) => x[0]);
+      lo += a[0]; hi += a.length > 1 ? a[1] : a[0];
+    }
+    return hi ? [Math.round(lo), Math.round(hi)] : null;
+  }
   function tipLineHTML(sc, r = 1, nextR = null) {
+    if (sc.field === "weaponDamagePct" && / Weapon Damage$/.test(sc.tpl)) {
+      const mr = mainHandRange();
+      if (mr) sc = { ...sc, tpl: sc.tpl.replace(/ Weapon Damage$/, ` Main Hand Damage (${mr[0]} - ${mr[1]})`) };
+    }
     const argAt = (a, rr) => a[Math.min(Math.max(rr, 1), a.length) - 1];
     const vals = (rr) => sc.args.map((a) => argAt(a, rr));
     const render = (rr, bold) => esc(sc.tpl).replace(/\{(\d)\|([^}]*)\}/g, (m, i, spec) => {
@@ -2022,8 +2057,15 @@
     const petName = pet ? at(pet.names) || "" : "";
     const isPetAttr = (s) => !!pet && s.field === "spawnObjectsTimeToLive";
     const showNext = rank > 0 && rank < node.maxLevel && er < (node.ultimateLevel || node.maxLevel);
-    const petHTML = !pet ? "" : `${stats.some(isPetAttr) ? `<div class="tip-pet-head">${esc(petName)} Attributes:</div>
-      <ul class="tip-stats tip-mech">${stats.filter(isPetAttr).map(line).join("")}</ul>` : ""}
+    // the pet's Health / Energy from its own equations at the player's level (build-data petBlock eq)
+    // shown for a level-scaled, permanent pet only (in game: Hellhound yes; Thermite Mine, totems, runes with fixed stats
+    // and timed Blade Spirit / Guardian of Empyrion no)
+    const petEq0 = pet && pet.eq ? at(pet.eq) : null;
+    const petEq = petEq0 && !stats.some(isPetAttr) && /charLevel/.test(`${petEq0.life} ${petEq0.mana}`) ? petEq0 : null;
+    const petStat = (e, nm) => { const v = e && evalPetEq(e, state.level); return v ? `<li><b>${Math.round(v)}</b> ${nm}</li>` : ""; };
+    const petAttr = stats.filter(isPetAttr).map(line).join("") + (petEq ? petStat(petEq.life, "Health") + petStat(petEq.mana, "Energy") : "");
+    const petHTML = !pet ? "" : `${petAttr ? `<div class="tip-pet-head">${esc(petName)} Attributes:</div>
+      <ul class="tip-stats tip-mech">${petAttr}</ul>` : ""}
       ${pet.abilities.some((a) => at(a.lv)) ? `<div class="tip-pet-head">${esc(petName)} Abilities:</div>` : ""}
       ${pet.abilities.map((a) => {
         const lv = at(a.lv), nl = showNext ? a.lv[Math.min(pr + 1, a.lv.length) - 1] : null;
@@ -2033,17 +2075,17 @@
     const mech = stats.filter((s) => s.cat === "skill" && !isPetAttr(s)), eff = stats.filter((s) => s.cat !== "skill");
     return `<div class="tip-head">${esc(node.name || "")}</div>
       <div class="tip-sub">${esc(cname)} · ${esc(type)} · Requires Mastery ${tierReq}${baseName ? ` · ${/Modifier|Transmuter/.test(type) ? "Modifies" : "Requires"} ${esc(baseName)}` : ""}</div>
-      ${weaponNeedText(node) ? `<div class="tip-sub ${skillQualifies(node) ? "" : "tip-warn"}">Needs ${esc(weaponNeedText(node))}${skillQualifies(node) ? "" : " (not equipped: inactive)"}</div>` : ""}
+      ${weaponNeedText(node) && !skillQualifies(node) ? `<div class="tip-sub tip-warn">Needs ${esc(weaponNeedText(node))} (not equipped: inactive)</div>` : ""}
       ${view ? `<div class="tip-rank"><span>Rank <b>${view === "build" ? er : rank}</b> / ${node.maxLevel} <span class="muted">${view !== "build" ? "(top rank, as in the guide)"
         : rank ? `(your build${gb ? `: ${rank} + ${gb} from gear` : ""})` : "(no points in your build)"}</span></span></div>` : `<div class="tip-rank"><button class="tip-step" data-tip="-1" aria-label="Remove a rank" ${rank <= 0 ? "disabled" : ""}>−</button>
         <span>Rank <b>${er}</b> / ${node.maxLevel}${gb ? ` <span class="tip-gear">(${rank} + ${gb} from gear)</span>` : node.ultimateLevel > node.maxLevel ? ` <span class="muted">(${node.ultimateLevel} w/ +skills)</span>` : ""}</span>
         <button class="tip-step" data-tip="1" aria-label="Add a rank" ${why ? "disabled" : ""}>+</button></div>
       ${why && why !== "max" ? `<div class="tip-sub tip-warn">${esc(why)}</div>` : ""}`}
-      ${node.exclusive ? `<div class="tip-note">Exclusive Skill — only one may be active at a time</div>` : ""}
-      ${node.desc ? `<p class="tip-desc">${fmtDesc(node.desc)}</p>` : ""}
+            ${node.desc || node.exclusive ? `<p class="tip-desc">${fmtDesc((node.desc || "") + (node.exclusive ? EXCLUSIVE_NOTE : ""))}</p>` : ""}
       ${mech.length ? `<ul class="tip-stats tip-mech">${mech.map(line).join("")}</ul>` : ""}
       ${eff.length ? `<ul class="tip-stats">${eff.map(line).join("")}</ul>` : ""}
       ${petHTML}
+      ${petBonusHTML(node.petBonus, line)}
       ${view ? "" : synergyHTML(node, cid)}`;
   }
   // DAT-3: this skill's links to the partner mastery on the focused channels, in plain words, partners grouped per line

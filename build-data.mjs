@@ -48,6 +48,11 @@ const labels     = readJSON(path.join(EXTRACT, "labels.json"));
 const formulas   = readJSON(path.join(TABLES, "game_formulas.json"));
 const uiLayout   = readJSON(path.join(TABLES, "ui_layout.json"));
 const skillsRaw  = readJSON(path.join(TABLES, "skills.json"));
+// "Bonus to All Pets" (tagPetBonusNameAllPets): the stats a petBonusName record gives every pet the player owns, printed
+// as its own block on skill and item cards (in game: Bonds of Bysmiel, Manipulation; _gd_extract tools/build_petbonus.py)
+const petBonusRaw = readJSON(path.join(TABLES, "petbonus.json"));
+const petBonusLines = (p, ranks = 0) => { const r = p && petBonusRaw[String(p).toLowerCase()];
+  const ls = r ? tooltipLines(r, { ranks, item: ranks === 0 }) : []; return ls.length ? ls : undefined; };
 // lines that name another skill ("extend duration of Deadly Aim") take its display name
 setSkillNamer((p) => skillsRaw[p]?.name || null);
 const devoRaw    = readJSON(path.join(TABLES, "devotion.json"));
@@ -283,7 +288,7 @@ function buildItem(recPath, rec, slotId) {
     traits: deriveTraits(rec),
     conflicts: [],                      // separate channel; unused in P0 (kept for the house model)
     stats,
-    lines: tooltipLines(rec, { item: true }),   // the game's tooltip lines for the card (DAT-9); stats stay for totals
+    lines: tooltipLines(rec, { item: true }), petBonus: petBonusLines(rec.petBonusName),   // the game's tooltip lines for the card (DAT-9); stats stay for totals
     skills,
     set: rec.itemSetName ? String(rec.itemSetName).replace(/^records.*[\/\\]/, "").replace(/\.dbr$/, "") : null,
     cls: rec.Class,                     // which components / augments fit it (CRAFT-1)
@@ -513,9 +518,12 @@ function petBlock(sRec, ranks) {
   }));
   const abilities = [...abil.values()].map((a) => {
     const w = skillsRaw[a.path] || {}, r = effectiveSkillRec(a.path);
-    return { name: a.name, lv: a.lv, lines: tooltipLines(r, { ranks: Math.max(...a.lv), skillClass: [w.Class, r.Class] }) };
+    return { name: a.name, lv: a.lv, lines: tooltipLines(r, { ranks: Math.max(...a.lv), skillClass: [w.Class, r.Class], pet: true }) };
   });
-  return { names: pets.map((p) => p?.name || null), abilities };
+  // "<Pet> Attributes:" also prints the pet's Health and Energy from its own equations at the player's level (in game:
+  // Hellhound at character level 2 = ((2*21.3)^1.29)+35 = 161 Health, ((2*5)^1.27)+60 = 79 Energy, 2026-12-23)
+  const eq = pets.map((p) => p ? { life: p.attributeEquations?.characterLife || null, mana: p.attributeEquations?.characterMana || null } : null);
+  return { names: pets.map((p) => p?.name || null), abilities, ...(eq.some((e) => e && (e.life || e.mana)) ? { eq } : {}) };
 }
 function effectiveSkillRec(path, depth = 0) {
   const rec = skillsRaw[path] || skillsRaw[(path || "").toLowerCase()] || {};
@@ -617,7 +625,8 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
       const ranks = N(sRec.skillUltimateLevel) || N(sRec.skillMaxLevel) || 1;
       const _scaling = n.masteryBar ? [] : skillScaling(sRec, ranks);
       // a modifier (Skill_Modifier / SkillSecondary_PetModifier) prints its basics signed and takes its base's energy tick
-      const isMod = /^(Skill_Modifier|SkillSecondary_PetModifier)$/.test(rec.Class || sRec.Class || "");
+      // a transmuter prints its basics signed too ("+3.8 Second Skill Recharge" on High Potency, in game 2026-12-23)
+      const isMod = /^(Skill_Modifier|SkillSecondary_PetModifier|Skill_Transmuter)$/.test(rec.Class || sRec.Class || "");
       // SkillSecondary_PetModifier::Load reads the wrapper's own cooldownTime (funcs_0013.c:42030): the change it makes to
       // the pet skill's recharge, printed with the basics ("-0.1 Second Skill Recharge", Artifact Handling)
       // the wrapper is a Skill too, so its own basics load from its record (cooldownCharges, funcs_0013.c:34429):
@@ -627,7 +636,8 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         ...(petMod && rec.cooldownTime != null && sRec.skillCooldownTime == null ? { skillCooldownTime: rec.cooldownTime } : {}),
         ...(petMod && rec.cooldownCharges != null && sRec.cooldownCharges == null ? { cooldownCharges: rec.cooldownCharges } : {}) };
       const _lines = n.masteryBar ? [] : tooltipLines(tipRec, { ranks, skillClass: [rec.Class, sRec.Class], modifier: isMod,
-        tickRec: isMod && requires ? effectiveSkillRec(requires) : sRec, self: [n.skill, requires] });   // the game's tooltip lines (DAT-9)
+        tickRec: isMod && requires ? effectiveSkillRec(requires) : sRec, self: [n.skill, requires],
+        pet: /SpawnPet|PetModifier/.test(`${rec.Class} ${sRec.Class}`) });   // the game's tooltip lines (DAT-9)
       // classify from the record Class (drives the tooltip subtitle AND local-vs-global edge scope)
       const rc = String(sRec.Class || rec.Class || "");
       const kind = /Passive/.test(rc) ? "Passive"
@@ -641,6 +651,9 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         skill: n.skill,
         name: n.name || sRec.name || rec.name || null,
         icon, x: n.x, y: n.y, circular: !!n.circular, masteryBar: !!n.masteryBar,
+      // grid columns the game's connector runs to the right of this skill (skillConnectionOn; stub pieces join a
+      // transmuter and take no column): a modifier past it gets no line (Ulzuin's Chosen)
+      ...((n.connector || []).length ? { conn: n.connector.filter((p) => !/stub/.test(p)).length } : {}),
         tier: N(sRec.skillTier) || 1,
         kind,
         cls: n.masteryBar ? undefined : rec.Class || undefined,   // the record class a celestial power binds by (UX-26)
@@ -652,6 +665,7 @@ for (const [cid, rawNodes] of Object.entries(stSrc.classes)) {
         desc: sRec.desc || rec.desc || null,
         scaling: _scaling,
         lines: _lines,
+      petBonus: n.masteryBar ? undefined : petBonusLines(rec.petBonusName || sRec.petBonusName, ranks),
         pet: n.masteryBar ? undefined : petBlock(sRec, ranks),
       };
     }),

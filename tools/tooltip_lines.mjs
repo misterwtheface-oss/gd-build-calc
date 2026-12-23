@@ -55,7 +55,9 @@ const famOf = (cls) => { const f = cls.split("_")[0]; const i = FAMILY.indexOf(f
 const CLASSES = Object.entries(TA.classes).filter(([, c]) => c.display && TXT[c.display] != null)
   .sort((a, b) => famOf(a[0]) - famOf(b[0]));
 // printed by skill-specific code we have not traced; their game tags are known (text_en)
-const ELSEWHERE = { skillManaCost: ["SkillCostFormat", "ManaCost"], weaponDamagePct: ["SkillWeaponDamageFormat"], petLimit: ["SkillPetLimit"],
+const ELSEWHERE = { skillManaCost: ["SkillCostFormat", "ManaCost"], weaponDamagePct: ["SkillWeaponDamageFormat"],
+  // "15% of Retaliation Damage added to Attack" (SkillRetaliationDamageFormat; in game on Shattering Blast, Counter Strike)
+  retaliationDamagePct: ["SkillRetaliationDamageFormat"], petLimit: ["SkillPetLimit"],
   spawnObjectsTimeToLive: ["tagSkillPetTimeToLive"],
   damageAbsorption: ["SkillDamageAbsorption"], damageAbsorptionPercent: ["SkillDamageAbsorptionPercent"],
   // armor: GAME::DefenseAttribute_BaseProtectionAbsorption reads it (funcs_0006.c:5274); the tag name is assembled at run
@@ -64,7 +66,7 @@ const ELSEWHERE = { skillManaCost: ["SkillCostFormat", "ManaCost"], weaponDamage
 const SKILL_ATTR = [["skillCooldownReduction", "SkillCooldownReduction"], ["skillCooldownReductionModifier", "SkillCooldownReductionModifier"],
   ["skillManaCostReduction", "SkillManaCostReduction"], ["skillManaCostReductionModifier", "SkillManaCostReductionModifier"],
   ["skillComboChargeSpendReduction", "SkillComboChargeSpendReduction"]];
-const CONV = { Poison: "Acid", Life: "Vitality" };
+const CONV = { Poison: "Acid", Life: "Vitality", Pierce: "Piercing" };   // in game: "100% Piercing Damage converted to Chaos Damage"
 // refresh triggers -> tagRefreshSkillCondition<NN> (the autocast trigger numbering, as build-data TRIGGER_TAG)
 const TRIGGER = { LowHealth: "01", LowMana: "02", HitByEnemy: "03", HitByMelee: "04", HitByProjectile: "05", CastBuff: "06",
   AttackEnemy: "07", OnEquip: "08", HitByCrit: "09", AttackEnemyCrit: "10", Block: "11", OnKill: "12" };
@@ -84,7 +86,7 @@ const BASIC_ORDER = ["skillChanceWeight", "lifeMonitorPercent", "skillManaCost",
   "projectilePiercing", "projectilePiercingChance", "beamNumber", "beamAngle", "skillTargetRadius", "explosionRadius", "projectileExplosionRadius", "waveDistance",
   "sparkMaxNumber", "projectileFragmentsLaunchNumberMin"];
 BASIC_ORDER.forEach((f, i) => SEC.set(f, [SECTION.basics, i]));
-["weaponDamagePct", "skillLifePercent", "damageAbsorption", "damageAbsorptionPercent", "petLimit", "spawnObjectsTimeToLive"]
+["weaponDamagePct", "retaliationDamagePct", "petBurstSpawn", "skillLifePercent", "damageAbsorption", "damageAbsorptionPercent", "petLimit", "spawnObjectsTimeToLive"]
   .forEach((f, i) => SEC.set(f, [SECTION.specialized, i]));
 SEC.set("onHitActivationChance", [SECTION.activation, 0]);
 SEC.set("refreshDurationChance", [SECTION.refresh, 0]); SEC.set("refreshCooldownChance", [SECTION.refresh, 1]);
@@ -104,7 +106,8 @@ const PLAYER_SPEED = AA.playerBase.malepc01.characterSpellCastSpeed;
 // self: record paths of the skill and its base, which refresh lines do not name; modifier: the skill is a Skill_Modifier / SkillSecondary_PetModifier, whose basics print signed when above zero
 // ("+5 Energy Cost": the FormatMod tags, funcs_0012.c:13535 / 13463); tickRec: the record whose class and
 // timeBetweenAttacks set the energy tick (the skill itself, or a modifier's base)
-export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, modifier = false, tickRec = null, self = [] } = {}) {
+export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, modifier = false, tickRec = null, self = [],
+  pet = false } = {}) {
   const arr = (f) => { const v = rec[f]; if (v == null || typeof v === "string") return null;
     const a = Array.isArray(v) ? v.slice(0, ranks || v.length).map(N) : [N(v)];
     return a.every((x) => x === 0) ? null : a; };
@@ -133,12 +136,15 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
       `${OPEN}${ph(pc)}|0${CLOSE}% ${CONV[from] || from} Damage converted to ${CONV[to] || to} Damage`);
   }
   ord = 0;
-  // skill basics, in the game's order
+  // skill basics, in the game's order. A modifier or transmuter prints every basic signed, and its Energy Reserved
+  // (in-game screenshots 2026-12-23: Brimstone "+3 Energy Cost", Focused Gaze "+4 Second Skill Recharge" / "+5 Meter
+  // Radius", Temper "+22 Energy Reserved", Undead Legion "+1 Summon Limit")
   const signed = modifier && !item;
+  const plus = (t) => t.replace(new RegExp(`(?<!\\+)${OPEN}(\\d+)\\|(?!\\+)`, "g"), `${OPEN}$1|+`);   // a "+" tag keeps its own
   const basic = (f, tags, cat = "skill", scale = null) => { let v = arr(f); used.add(f); if (!v) return;
     if (scale) v = v.map((x) => x * scale);
     line(f, cat, [f], (ph) => { const i = ph(v); const t = tags.length > 1 ? gd(tags[0], [i, word(tags[1])]) : gd(tags[0], [i]);
-      return signed && cat === "skill" && SEC.get(f)?.[0] === SECTION.basics ? t.replace(new RegExp(`${OPEN}(\\d+)\\|(?!\\+)`, "g"), `${OPEN}$1|+`) : t; }); };
+      return signed && cat === "skill" ? plus(t) : t; }); };
   const tr = tickRec || rec, tick = TICK_CLASSES.has(tr.Class) ? (N(tr.timeBetweenAttacks) || 100) * 0.001 / PLAYER_SPEED : 0;
   basic("skillManaCost", tick ? ["SkillCostFormat", "ManaCostPerSecond"] : ELSEWHERE.skillManaCost, "skill", tick ? 1 / tick : null);
   for (const b of TA.skillBasics) basic(b.field, b.tags);
@@ -166,9 +172,20 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
   basic("skillTargetRadius", ["SkillDistanceFormat", rt.GetTargetRadiusTag || base.GetTargetRadiusTag || "TargetRadius"]);
   for (const f of ["explosionRadius", "projectileExplosionRadius"])
     basic(f, ["SkillDistanceFormat", rt.GetExplosionRadiusTag || base.GetExplosionRadiusTag || "ExplosionRadius"]);
-  for (const [f, tags] of Object.entries(ELSEWHERE)) if (f !== "skillManaCost")
-    basic(f, f === "defensiveProtection" && item ? ["DefenseAbsorptionProtection"] : tags,
-      f === "weaponDamagePct" ? "offense" : f === "defensiveProtection" ? "defense" : "skill");
+  // weapon damage: a pet's attack prints "% Pet Basic Attack Damage" (SkillWeaponDamagePetFormat); the player's prints
+  // "% Main Hand Damage (min - max)" with the equipped weapon's range (SkillWeaponDamageMainhandFormat, in game
+  // 2026-12-23); the card fills WMIN / WMAX, or falls back to the plain "% Weapon Damage" form with no weapon
+  const wtag = pet ? ["SkillWeaponDamagePetFormat"] : ["SkillWeaponDamageFormat"];
+  // "Summons 3" per cast (SkillPetBurstSpawn; a modifier "+1 Summons", SkillPetBurstSpawnsMod; in game: Thermite Mine,
+  // Raise Skeletons, Wind Devil, 2026-12-23)
+  if (signed || (arr("petBurstSpawn") || []).some((x) => x > 1)) basic("petBurstSpawn", [signed ? "SkillPetBurstSpawnsMod" : "SkillPetBurstSpawn"]);
+  used.add("petBurstSpawn");
+  // a plain summon with a limit of 1 prints no limit; a modifier's "+1 Summon Limit" does (in game 2026-12-23: Summon
+  // Hellhound has none, Undead Legion "+1 Summon Limit")
+  if (!signed && (arr("petLimit") || []).every((x) => x === 1)) used.add("petLimit");
+  for (const [f, tags] of Object.entries(ELSEWHERE)) if (f !== "skillManaCost" && !(f === "petLimit" && used.has(f)))
+    basic(f, f === "defensiveProtection" && item ? ["DefenseAbsorptionProtection"] : f === "weaponDamagePct" ? wtag : tags,
+      /^(weapon|retaliation)DamagePct$/.test(f) ? "offense" : f === "defensiveProtection" ? "defense" : "skill");
   // skill cost / cooldown cuts (DAT-30): GAME::SkillAttributeVal_* / SkillAttributeMod_* read a value and a chance field
   // and print the display tag the ctor names (SkillAttributeVal_CooldownReduction @ 0x10430050, funcs_0013.c:2858;
   // _ManaCostReduction @ 0x10430080; _ComboChargeSpendReduction @ 0x104300e0; anchors.txt:427-525). With a chance the
@@ -216,7 +233,10 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
         const dot = DOT_DAMAGE.has(kind);
         const tot = (a) => (dot && dur ? Array.from({ length: len(a, dur) }, (_, i) => at(a, i) * at(dur, i)) : a);
         const num = rng ? gd("DamageRangeFormat", [ph(tot(mn)), ph(tot(maxOf(mn, mx)))]) : gd("DamageSingleFormat", [ph(tot(mn))]);
-        t = num + gd(c.display) + (dur ? gd(dot ? "DamageSingleFormatTime" : "DamageFixedSingleFormatTime", [ph(dur)]) : "");
+        // a 1-second damage over time reads "per Second" (tagPerSecond; in game: Bloody Pox "6 Bleeding Damage per
+        // Second", Iskandra's "6 Energy Leech per Second", 2026-12-23)
+        const perSec = dot && dur && dur.every((x) => x === 1);
+        t = num + gd(c.display) + (perSec ? gd("tagPerSecond") : dur ? gd(dot ? "DamageSingleFormatTime" : "DamageFixedSingleFormatTime", [ph(dur)]) : "");
       } else if ((/Reflex$/.test(fam) || /\w[^{]*\{%t0\}$/.test(String(TXT[c.display]).replace(/\{\^[A-Za-z]\}/g, ""))) && mn) {
         // crowd control: "Stun target for N Seconds"; a tag ending in its time slot after the text (Disrupt, Confuse,
         // Terrify, Control: DamageAttributeAbs_*) is the same timed form; "{%t0} Fire Damage" leads with its number
@@ -232,7 +252,10 @@ export function tooltipLines(rec, { ranks = 0, skillClass = null, item = false, 
       }
       if (dm) t += t ? gd("ImprovedTimeFormat", [ph(dm)]) : gd("IncreasedDuration", [ph(dm), ""]);
       // the chance prefix is the class's GetChanceTag: tagChanceOf, Freeze tagChanceTo (funcs_0005.c:1499)
+      // a taunt prints "Generate Additional Threat" in a skill tooltip (DamageThreat; in game on Ember Claw, 2026-12-23)
+      if (F.min === "offensiveTauntMin" && pet) t = gd("DamageThreat");   // the player's own skills keep "Taunt target" (War Cry)
       if (ch && t) t = gd(c.chanceTag || "tagChanceOf", [ph(ch)]) + t;
+      if (signed && own.includes("characterManaLimitReserve")) t = plus(t);
       return t;
     });
   }

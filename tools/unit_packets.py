@@ -31,7 +31,7 @@ MECHANICS = {
         dict(fact="While the debuff lasts it deals its damage as a full hit once per second, the first at once: each "
                   "hit can crit and takes the caster's +% and conversions; it is not a Burn / Frostburn-type damage over time",
              cite="SkillBuff_Debuf::Update @0x10436ca0; Skill::CollectCombatParameters @0x103c6e10",
-             status="closed", serve=True),
+             status="closed", serve=True, dealsOnly=True),
         dict(fact="skillActiveDuration is the debuff's lifetime", cite="Skill_AttackBuff::TargetResult field +0x20; "
              "SkillBuff::Update funcs_0013.c:7538", status="closed", serve=False),
         dict(fact="A modifier's skill values add to the base's: its duration lengthens the debuff, its radius widens "
@@ -42,6 +42,22 @@ MECHANICS = {
         dict(fact="Modifiers are copied into the debuff: their resistance and character fields land on the enemy and "
                   "lower its own resistance", cite="SkillBuff_Debuf::CollectPassiveCharAttributes; "
              "SkillBuff::CollectPassiveDefenseAttributes", status="closed", serve=False),
+    ],
+    # Bloody Pox (PROCEDURAL_MAP §22): a SkillBuff_Debuf with a spread step on top
+    ("Skill_AttackBuff", "SkillBuff_Contageous"): [
+        dict(fact="Cast on one enemy: the debuff deals its damage as a full hit once per second, the first at once "
+                  "(crits, the caster's +% and conversions), not a Burn / Frostburn-type damage over time",
+             cite="SkillBuff_Contageous::Update @0x10436320 calls SkillBuff_Debuf::Update @0x10436ca0",
+             status="closed", serve=True),
+        dict(fact="Contagious: every 0.7 s, and when its host dies, the debuff spreads to up to 3 more enemies within "
+                  "4 m",
+             cite="SkillBuff_Contageous::Update @0x10436320 (GetContagionInterval / Radius / Limit; host-death "
+                  "check); pox1_buff.dbr contagionInterval 0.7, contagionLimit 3, contagionRadius 4",
+             status="closed", serve=True),
+        dict(fact="Spreading stops after contagionMaxSpread (30) passes", cite="SkillBuff_Contageous +0x444 counter "
+             "decremented per spread, read by GetContagionMaxSpread @0x10451210", status="open", serve=False),
+        dict(fact="No cooldown; a recast refreshes the debuff, never stacks it",
+             cite="CreateUpdateSkillBuff @0x1045d250", status="closed", serve=True),
     ],
 }
 
@@ -173,6 +189,11 @@ MECH_BY_PATH = {
            "hit, so direct hits add up while Burn and debuffs merge",
            "molotovN_aoe_projectile01 ProjectileAreaEffect targetInterval 1000; ProjectileAreaEffect::UpdateSelf "
            "@0x10345840 (PROCEDURAL_MAP §20)")],
+    "records/skills/playerclass03/sigilofdestruction1.dbr": [
+        _M("Sigil on the ground: every foe in it takes a full hit once per second while it lasts, each hit re-applying "
+           "the Vitality Decay; part of the damage returns to you as health (offensiveLifeLeechMin, 30% at rank 12)",
+           "fx/skillclass03/sigilofdestruction_projectilefx01 ProjectileAreaEffect targetInterval 1000; "
+           "ProjectileAreaEffect::UpdateSelf @0x10345840 (PROCEDURAL_MAP §20)")],
     "records/skills/playerclass02/thermitemines1.dbr": [
         _M("Each mine's flame jet is a debuff aura: a full Fire hit once per second on every foe within its radius, plus "
            "Burn and the RR; no explosion. Mines covering the same foe give it one debuff (one hit per second, the RR "
@@ -454,7 +475,9 @@ def node_facts(ms, s, base):
         f["cooldown"] = s["cd"]; f["lasts"] = s["dur"] or 0
         f["main"] = cd.is_main(s["cd"] or 0, s["dur"] or 0) if s["role"] in ("attack", "debuff") else None
         f["rr"], f["debuffs"] = rr, deb
-        f["mechanics"] = [m for _, r in cd.chain(s["path"])[1:] for m in MECHANICS.get((s["cls"], r.get("Class")), [])]
+        f["mechanics"] = [{k: v for k, v in m.items() if k != "dealsOnly"}
+                      for _, r in cd.chain(s["path"])[1:] for m in MECHANICS.get((s["cls"], r.get("Class")), [])
+                      if not m.get("dealsOnly") or s["hit"] or s["dot"]]   # a damage-free curse never hits (Curse of Frailty)
         f["mechanics"] += MECH_BY_PATH.get(s["path"], [])
         f["mechanics"] += weapon_mech(s)
         f["reach"] = reach_of(s["path"])
@@ -628,9 +651,11 @@ def all_pct(path):
     """'+% to All Damage' a node grants at its top rank (offensiveTotalDamageModifier; one bucket with 'Total Damage
     Modified by', DAT-39), chance-gated ones left out. The shared lane model reads typed +% only (RE_DMG), so the boost
     side of +% all is counted here (user 2026-12-22: all damage counts)."""
-    recs = [r for _, r in dmg_chain(path)]
+    pet = pet_node(path)
+    recs = [r for _, r in (cd.chain(path) if pet else dmg_chain(path))]
     ps = cd.rec(path).get("petSkillName")       # a pet modifier's buff sits on its pet skill (Arcane Empowerment)
-    if ps: recs.append(cd.rec("records/skills/" + ps.split("records/skills/")[-1]))
+    if ps and not (pet and not cd.pet_mod_ally_buff(ps)):
+        recs.append(cd.rec("records/skills/" + ps.split("records/skills/")[-1]))
     return max((cd.top(r.get("offensiveTotalDamageModifier")) for r in recs
                 if not r.get("offensiveTotalDamageModifierChance")), default=0)
 
@@ -638,8 +663,10 @@ def lane_sources(ms, s):
     """lane -> [(node name, how)] for one unit: what its base deals, what each support adds or converts into."""
     src = {}
     for l in cd.lanes_of(s): src.setdefault(l, []).append((s["name"], "base"))
+    for l in cd.lanes_from(set().union(*pet_types(s))): src.setdefault(l, []).append((s["name"], "pet"))
     for k in (ms[c] for c in s["children"]):
         for l in cd.lanes_from(k["hit"] | k["dot"]): src.setdefault(l, []).append((k["name"], "adds"))
+        for l in cd.lanes_from(set().union(*pet_types(k))): src.setdefault(l, []).append((k["name"], "pet"))
         for fr, to, pc in k["conv"]:
             for l in cd.lanes_from({to}): src.setdefault(l, []).append((k["name"], "conversion"))
     return {l: list(dict.fromkeys(v)) for l, v in src.items()}
@@ -649,6 +676,40 @@ def top_neg(v):
 
 def is_tm(k):
     return k["role"] == "transmuter" or k["exclusive"]
+
+# A real pet (Hellhound, Familiar; not PetPlayerScaling) deals its own damage, scaled by pet bonuses, not the
+# owner's +% (user 2026-12-23, Occultist pass): its creatures' skills are its lanes, and their innate passives
+# (petskill_raven_innate1 +% total damage) are the pet's own stats, never a boost to the owner's skills.
+PET_OWN_SKILLS = {ps for p, pss in cd.PET_ABILITIES.items() if p not in cd.PLAYER_SCALED for ps in pss}
+
+def pet_node(path):
+    r = cd.rec(path)
+    if path in cd.PET_ABILITIES: return path not in cd.PLAYER_SCALED
+    ps = r.get("petSkillName")
+    return bool(ps) and "records/skills/" + ps.split("records/skills/")[-1] in PET_OWN_SKILLS
+
+def raw_rec(path):
+    """A record skills.json leaves out (petbonus records), read from the raw .dbr; the last expansion wins."""
+    out = cd.rec(path)
+    if out: return out
+    for layer in ("base", "gdx1", "gdx2", "gdx3"):
+        p = os.path.join(cd.EXT, "data", "raw", layer, *path.split("/"))
+        if not os.path.exists(p): continue
+        for line in open(p, encoding="utf-8", errors="ignore"):
+            k, _, v = line.rstrip("\n").partition(",")
+            v = v.rstrip(",")
+            try: out[k] = [float(x) for x in v.split(";")] if ";" in v else float(v)
+            except ValueError: out[k] = v
+    return out
+
+def reached(src, reach):
+    """A buff's view of a unit's lanes: a pet-only lane counts only when the buff reaches pets (party; D-039 (5))."""
+    return src if reach == "party" else {l: v for l, v in src.items() if any(h != "pet" for _, h in v)}
+
+def pet_types(k):
+    """(hit, dot) types a real pet deals through this node; empty for player-scaled summons and ally buffs."""
+    p = k.get("pet") if not k.get("scaled") else None
+    return (set(p["hit"]), set(p["dot"])) if p else (set(), set())
 
 def transmuted(s, kids, t):
     """Lanes the base family deals with transmuter t taken: its full conversions applied (a DoT stays put toward Chaos,
@@ -714,7 +775,8 @@ def units(cid):
         nodes = sorted(facts[s["path"]], key=lambda n: (n["optionality"] != "core", n["tier"]))
         _, fam_l = cd.family(ms, s)
         rr_t = sorted({r["type"] for n in nodes for r in (n.get("rr") or (n.get("laneDelta") or {}).get("rr") or [])})
-        wpn = any((at(r.get("weaponDamagePct"), 1) or 0) > 0 for _, r in dmg_chain(s["path"]))
+        # a real pet's weapon damage % is its own claws, not your gear: no Weapon lane (user 2026-12-23)
+        wpn = not pet_node(s["path"]) and any((at(r.get("weaponDamagePct"), 1) or 0) > 0 for _, r in dmg_chain(s["path"]))
         ret = retal_of(s["path"])[0]
         P = dict(unit=s["name"], mastery=cd.mname(cid), kind="chain" if kids else "standalone", nodes=nodes,
                  identity=dict(primary=" + ".join(x for x in (["Weapon"] if wpn else []) + [identity(cd.lanes_of(s))] if x) or None,
@@ -770,6 +832,8 @@ def units(cid):
             if o is s: continue
             theirs, their_rr = lane_sources(ms, o), rr_sources(ms, o, facts[o["path"]])
             for l in sorted(set(mine) & set(theirs)):
+                # a pet's lane shares no +% with the owner's skills (pet bonuses apart); RR still serves both
+                if all(h == "pet" for _, h in mine[l]) or all(h == "pet" for _, h in theirs[l]): continue
                 rel.append(dict(unit=o["name"], kind="producer/producer", lane=l,
                                 ours=[f"{a} ({h})" for a, h in mine[l]], theirs=[f"{a} ({h})" for a, h in theirs[l]],
                                 notWith=sorted(set(cd.drains(ms, s).get(l, []) + cd.drains(ms, o).get(l, []))) or None))
@@ -784,12 +848,20 @@ def units(cid):
         # a boost (buff / aura / passive, user 2026-12-22): deals nothing itself; its flat damage reaches only the units
         # with weapon damage % (scaled by it), its +% every unit dealing that lane (PROCEDURAL_MAP §14)
         # a proc or passive that deals nothing but grants +% (Fighting Spirit) is a boost too (user 2026-12-22)
-        own_dmg = s["hit"] or s["dot"] or s["weapon_pct"]
+        own_dmg = s["hit"] or s["dot"] or s["weapon_pct"] or any(pet_types(s))
+        if any(pet_types(s)):
+            P["identity"]["dealtBy"] = ("pet: its damage scales with pet bonuses (gear, devotions, auras that reach "
+                                        "pets), not your own +%; enemy RR serves it like any of your skills")
         if s.get("buff") or (not own_dmg and (s["pct"] or s["dpct"] or all_pct(s["path"]))):
             fam = [s] + [k for k in kids if not is_tm(k)]   # what its modifiers add rides the same buff (Steel Resolve)
             flat = cd.lanes_from(set().union(*[k["hit"] | k["dot"] for k in fam]))
             pct = cd.lanes_from(set().union(*[k["pct"] | k["dpct"] for k in fam]))
             if any(all_pct(k["path"]) for k in fam): pct = pct | {"All"}
+            # petBonusName (Bonds of Bysmiel / Manipulation): a bonus on every pet you own, +% all damage reaching only
+            # the real pets' lanes (user 2026-12-23)
+            pb = [raw_rec(b) for k in fam for b in [cd.rec(k["path"]).get("petBonusName")] if b]
+            pet_all = any(cd.top(r.get("offensiveTotalDamageModifier")) for r in pb)
+            if pet_all: pct = pct | {"All (pets)"}
             rd = [retal_of(k["path"]) for k in fam]
             if any(d for d, _ in rd): flat = flat | {"Retaliation"}
             if any(b for _, b in rd): pct = pct | {"Retaliation"}
@@ -799,7 +871,7 @@ def units(cid):
             rel = []
             for o in bases:
                 if o is s or o.get("buff"): continue
-                theirs = lane_sources(ms, o)
+                theirs = reached(lane_sources(ms, o), reach_of(s["path"]))
                 if retal_of(o["path"])[0]: theirs = {**theirs, "Retaliation": [(o["name"], "base")]}
                 for l in sorted((flat | pct) & set(theirs)):
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane=l,
@@ -808,6 +880,10 @@ def units(cid):
                 if "All" in pct and theirs:   # +% to all damage reaches every lane the unit deals
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane="All", ours=["+%"],
                                     theirs=sorted(theirs)))
+                pet_l = sorted(l for l, v in lane_sources(ms, o).items() if any(h == "pet" for _, h in v))
+                if pet_all and pet_l:
+                    rel.append(dict(unit=o["name"], kind="booster/producer", lane="All (pets)", ours=["+%"],
+                                    theirs=pet_l))
             P["relations"] = [r for r in rel if r["ours"]]
         else:
             # a buff inside a damage chain (Deadly Momentum under Cadence) counts like gear: its +% reaches the
@@ -816,12 +892,16 @@ def units(cid):
                 party_mod = k["role"] == "pet modifier" and (reach_of(k["path"]) or reach_of(s["path"])) == "party"
                 if is_tm(k) or not (k.get("buff") or party_mod): continue
                 kflat, kpct = cd.lanes_from(k["hit"] | k["dot"]), cd.lanes_from(k["pct"] | k["dpct"])
+                ps = cd.rec(k["path"]).get("petSkillName")
+                if party_mod and ps and not k.get("scaled"):   # a real pet's aura (Hellfire): its +% sits on the pet skill
+                    pp = cd.pet_profile(["records/skills/" + ps.split("records/skills/")[-1]])
+                    kpct = kpct | cd.lanes_from(pp["pct"] | pp["dpct"])
                 if all_pct(k["path"]): kpct = kpct | {"All"}
                 if not (kflat or kpct): continue
                 P.setdefault("selfBoosts", []).append(dict(node=k["name"], flat=sorted(kflat), pct=sorted(kpct)))
                 for o in bases:
                     if o is s or o.get("buff"): continue
-                    theirs = lane_sources(ms, o)
+                    theirs = reached(lane_sources(ms, o), "party" if party_mod else reach_of(k["path"]))
                     if not theirs: continue
                     ls = sorted(set(theirs)) if "All" in kpct else sorted((kflat | kpct) & set(theirs))
                     for l in ls:
@@ -850,12 +930,13 @@ def units(cid):
         # dropping a link must be justified. A support that strengthens what the base already does (its lanes, +% on
         # them, its area or duration) is chain-default; one whose only effects sit outside the base's lanes is fully
         # optional; a transmuter is taken only when its change is wanted.
-        base_l = set(cd.lanes_of(s))
+        base_l = set(cd.lanes_of(s)) | cd.lanes_from(set().union(*pet_types(s)))
         for n in nodes[1:]:
             ld = n.get("laneDelta") or {}
             k = ms[next(c for c in s["children"] if ms[c]["name"] == n["name"])]
+            k_l = cd.lanes_from(k["hit"] | k["dot"] | set().union(*pet_types(k)))
             strengthens = [x for x, ok in (
-                ("deals damage in the base's lanes", bool(cd.lanes_from(k["hit"] | k["dot"]) & base_l)),
+                ("deals damage in the base's lanes", bool(k_l & base_l)),
                 ("+% to the base's damage", bool(cd.lanes_from(set(ld.get("boosts") or [])) & base_l)),
                 ("longer duration", "duration" in ld), ("wider area", "area" in ld),
                 ("lowers enemy Defensive Ability (more hits and crits for the base)",
@@ -908,7 +989,9 @@ BRIEF = dict(
                  "(relations booster/producer: its flat damage only units with weapon damage %, its +% all of the lane)",
                  "that gear flat damage reaches it, only when it has weapon damage %, above all when that cuts against "
                  "its kind (a spell that still wants gear damage: Flames of Ignaffar); never write that a skill without "
-                 "weapon damage % takes no flat damage, the glossary's 'Flat damage' says so (D-043)"],
+                 "weapon damage % takes no flat damage, the glossary's 'Flat damage' says so (D-043)",
+                 "a pet unit (identity.dealtBy): the pet deals its damage, raised by pet bonuses and by auras that "
+                 "reach pets, not by your own +%; enemy RR serves it like your own skills (user 2026-12-23)"],
         support=["what it changes on the base (damage added, +%, area, duration, debuffs, resistance reduction)",
                  "the new damage split with it (spreads: its +% applied, its added damage averaged)",
                  "how it shifts the unit's identity (e.g. Cold + Fire -> Elemental)",

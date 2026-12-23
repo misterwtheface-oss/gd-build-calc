@@ -64,7 +64,10 @@ LANE = {"Physical": "Physical", "Internal Trauma": "Physical", "Pierce": "Pierce
 RE_DMG = re.compile(r"^offensive(Slow)?(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)"
                     r"(Min|Max|Modifier)$")
 RE_RR = re.compile(r"^offensive(Total|Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)"
-                   r"(?:Resistance)?Reduction(Absolute|Percent)Min$")
+                   r"ResistanceReduction(Absolute|Percent)Min$")
+# offensive<Type>ReductionPercentMin without 'Resistance' lowers the enemy's damage of that type, not its resistance
+# (Game.dll tooltip order: Dur_PhysicalReductionPercent sits with Dur_TotalDamageReductionPercent, apart from
+# Dur_PhysicalResistanceReductionPercent; SKILL_TOOLTIP_ORDER.md #84-#90): Focused Gaze, Nullification
 RE_CONV = re.compile(r"^conversionInType(\d*)$")
 CONV_NAME = {"Physical": "Physical", "Pierce": "Pierce", "Fire": "Fire", "Cold": "Cold", "Lightning": "Lightning",
              "Poison": "Acid", "Life": "Vitality", "Aether": "Aether", "Chaos": "Chaos", "Bleeding": "Bleeding",
@@ -73,6 +76,8 @@ CONV_NAME = {"Physical": "Physical", "Pierce": "Pierce", "Fire": "Fire", "Cold":
 DEF_RES = re.compile(r"^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|Elemental)(?:Resistance)?$")
 DEBUFFS = [  # field -> plain label (enemy debuffs other than resist reduction)
     ("offensiveTotalDamageReductionPercentMin", "-% enemy damage"),
+    ("offensivePhysicalReductionPercentMin", "-% enemy Physical damage"),
+    ("offensiveElementalReductionPercentMin", "-% enemy Elemental damage"),
     ("offensiveSlowOffensiveAbilityMin", "-enemy Offensive Ability"),
     ("offensiveSlowDefensiveAbilityMin", "-enemy Defensive Ability"),
     ("offensiveSlowAttackSpeedMin", "-enemy attack speed"),
