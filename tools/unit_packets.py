@@ -1082,14 +1082,14 @@ def paired(P, n):
 
 # One glossary served once with the whole set of briefs (user 2026-12-22; docs/units/GLOSSARY.json): the prose names
 # the term, the glossary carries its function, so texts stay short and read the same across two masteries. The terms
-# live in the game's general glossary, tools/ctx/glossary/gd.json, flagged "units" (user 2026-12-23: the prompt hook
-# surfaces them in any session, and other brief packages wire them from there).
-CTX_GLOSSARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "ctx", "glossary", "gd.json")
+# live in the game's glossary, the extract lexicon _gd_extract/LEXICON.json, tagged "units" (user 2026-12-23: the prompt
+# hook surfaces them in any session, and other brief packages wire them from there).
+CTX_GLOSSARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "_gd_extract", "LEXICON.json")
 
 
 def unit_glossary():
     with open(CTX_GLOSSARY, encoding="utf-8") as f:
-        return {k: t["def"] for k, t in json.load(f)["terms"].items() if t.get("units")}
+        return {k: t["def"] for k, t in json.load(f)["terms"].items() if "units" in t.get("tags", [])}
 
 def brief(P):
     def row(n):
