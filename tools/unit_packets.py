@@ -316,6 +316,14 @@ def tooltip(path):
             if not ln.get("scalar"):
                 row["r1"], row["ult"] = line_at(ln, 1), line_at(ln, ult)
             out.append(row)
+    # "Bonus to All Pets" (petBonusName): what the node gives every pet you own, transmuters too (Consecrated Blade);
+    # the app card's own block (build-data.mjs petBonusLines), served beside the node's lines (user 2026-12-23)
+    for ln in node.get("petBonus") or []:
+        row = dict(field=ln["field"], ability="Bonus to All Pets", cite=cite(cd.rec(path).get("petBonusName") or path,
+                   ln["field"]), max=line_at(ln, mx))
+        if not ln.get("scalar"):
+            row["r1"], row["ult"] = line_at(ln, 1), line_at(ln, ult)
+        out.append(row)
     return out
 
 def pet_ability_path(path, name):
@@ -884,6 +892,26 @@ def units(cid):
                 if pet_all and pet_l:
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane="All (pets)", ours=["+%"],
                                     theirs=pet_l))
+            # a node's pet bonus that adds or converts into a lane (Consecrated Blade: Physical -> Chaos plus flat Chaos
+            # on every pet) ties the base to each real pet unit through that node (user 2026-12-23)
+            for k in kids:
+                r = raw_rec(cd.rec(k["path"]).get("petBonusName") or "") if cd.rec(k["path"]).get("petBonusName") else {}
+                # the raw .dbr lists every field, most at zero: only the non-zero ones count
+                add = cd.lanes_from({t for f in r for m in [re.match(r"offensive(?!Slow)(\w+)Min$", f)]
+                                     if m and isinstance(r[f], (int, float, list)) and cd.top(r[f]) > 0
+                                     for t in [{"Life": "Vitality"}.get(m.group(1), m.group(1))] if t in cd.LANE})
+                conv = (cd.lanes_from({r["conversionOutType"]}) if r.get("conversionOutType") in cd.LANE
+                        and cd.top(r.get("conversionPercentage") or 0) > 0 else set())
+                for o in bases:
+                    if o is s: continue
+                    pet_l = sorted(l for l, v in lane_sources(ms, o).items() if any(h == "pet" for _, h in v))
+                    if not pet_l: continue
+                    for l in sorted(add | conv):
+                        ours = (["pet flat"] if l in add else []) + (
+                            [f'pet conversion {r["conversionInType"]} -> {l} {cd.top(r["conversionPercentage"]):g}%']
+                            if l in conv and r["conversionInType"] in pet_l else [])
+                        if ours: rel.append(dict(unit=o["name"], kind="booster/producer", lane=l, ours=ours,
+                                                 theirs=pet_l, needs=[k["name"]]))
             P["relations"] = [r for r in rel if r["ours"]]
         else:
             # a buff inside a damage chain (Deadly Momentum under Cadence) counts like gear: its +% reaches the
