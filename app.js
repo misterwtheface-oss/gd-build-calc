@@ -1580,7 +1580,9 @@
     const branch = (bx, by, mcx, mleft, my) => {
       const dy = my - by;
       if (Math.abs(dy) < 2 || mcx <= bx) return `M${bx},${by} L${mleft},${my}`;
-      const midX = (bx + mcx) / 2, sy = Math.sign(dy);
+      // the game's onbranch piece splits mid-gap just left of the modifier's column, not halfway between the two
+      // skills: Fevered Rage sits two columns past Bloody Pox, and a halfway turn ran up through Focused Gaze
+      const gap = mleft - (80 - bw) / 2, midX = gap > bx ? gap : (bx + mcx) / 2, sy = Math.sign(dy);
       const r = Math.max(2, Math.min(9, Math.abs(dy) / 2, mleft - midX));
       return `M${bx},${by} H${midX - r} Q${midX},${by} ${midX},${by + sy * r} V${my - sy * r} Q${midX},${my} ${midX + r},${my} H${mleft}`;
     };
