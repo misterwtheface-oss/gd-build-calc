@@ -235,34 +235,54 @@ def grants(r, src, n=1):
                                       **({"conversion": conversions(pb, g["path"])} if conversions(pb, g["path"]) else {})))
     return {k: v for k, v in G.items() if v}
 
-_REACH = None
-def mastery_reach(m):
-    """Units in a mastery: how many skills a + to the whole mastery can raise (every one you invest in)."""
-    global _REACH
-    if _REACH is None:
+_INVEST = None
+def mastery_invest(m):
+    """How many of a mastery's nodes a + to the whole mastery raises: it adds ranks only to nodes with points, so the
+    real value follows the build's investment (user 2026-12-24). typical = median nodes the combo plans invest in that
+    mastery (dossiers.js combos[].plans[].skills, the route planner's core + suggested fill); ceiling = every node."""
+    global _INVEST
+    if _INVEST is None:
+        import statistics
         links("")
-        _REACH = defaultdict(set)
-        for us in _IDX.values():
-            for u in us: _REACH[u["mastery"]].add(u["unit"])
-    return len(_REACH.get(m, ())) or 1
+        node_m, nodes = defaultdict(set), defaultdict(set)
+        for p, us in _IDX.items():
+            for u in us:
+                if "via" not in u: node_m[u["node"]].add(u["mastery"]); nodes[u["mastery"]].add(p)
+        js = open(os.path.join(cd.APP, "dossiers.js"), encoding="utf-8").read()
+        D = json.loads(js[js.index("{"):js.rstrip().rstrip(";").rindex("}") + 1])
+        per = defaultdict(list)
+        for c in D["combos"].values():
+            for plan in c.get("plans") or []:
+                cnt = defaultdict(int)
+                for nm in plan.get("skills") or []:
+                    for x in node_m.get(nm, ()): cnt[x] += 1
+                for x, v in cnt.items(): per[x].append(v)
+        _INVEST = {x: dict(typical=statistics.median(per[x]) if per[x] else None, ceiling=len(nodes[x]),
+                           plans=len(per[x])) for x in nodes}
+    return _INVEST.get(m) or dict(typical=None, ceiling=None, plans=0)
 
 MOD_WEIGHT = 2   # a skill modifier changes one skill: more than a rank, far less than a whole mastery
 
 def combos(G):
     """Which masteries and mastery pairs the item points at. A + to a whole mastery names the main mastery (D-049):
-    it raises every skill invested in, so it weighs level x the mastery's unit count (its ceiling, all invested);
+    it adds its level to every node with points, so it weighs level x the typical nodes a build invests there
+    (mastery_invest; the ceiling, every node, is shown beside it but never reached);
     a + to one skill weighs its level, a modifier MOD_WEIGHT. Pairs rank by signal (both masteries boosted, then
     main mastery + skills from the other, then skills from both), then weight."""
     by = defaultdict(lambda: defaultdict(int))
     wt = defaultdict(int)
+    ranks = {}
     for m in G.get("masteries", []):
+        inv = mastery_invest(m["mastery"])
         by[m["mastery"]]["mastery bonus"] += m["level"]
-        wt[m["mastery"]] += m["level"] * mastery_reach(m["mastery"])
+        wt[m["mastery"]] += m["level"] * (inv["typical"] or 1)
+        ranks[m["mastery"]] = dict(typical=m["level"] * (inv["typical"] or 1), ceiling=m["level"] * (inv["ceiling"] or 1),
+                                   basis=f"median {inv['typical']} of {inv['ceiling']} nodes invested over {inv['plans']} combo plans")
     for s in G.get("skills", []):
         if s["mastery"]: by[s["mastery"]]["+ skills"] += 1; wt[s["mastery"]] += s["level"]
     for s in G.get("modifiers", []):
         if s["mastery"]: by[s["mastery"]]["modifiers"] += 1; wt[s["mastery"]] += MOD_WEIGHT
-    touched = {m: dict(v, weight=wt[m]) for m, v in sorted(by.items(), key=lambda kv: (-wt[kv[0]], kv[0]))}
+    touched = {m: dict(v, weight=wt[m], **({"masteryRanks": ranks[m]} if m in ranks else {})) for m, v in sorted(by.items(), key=lambda kv: (-wt[kv[0]], kv[0]))}
     main = [m for m in touched if "mastery bonus" in touched[m]]
     ids = {cd.mname(c): c for c in cd.MASTERY_IDS}
     SIG = ["both masteries boosted", "main mastery + skills from the other", "skills from both"]
