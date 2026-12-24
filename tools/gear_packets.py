@@ -235,27 +235,47 @@ def grants(r, src, n=1):
                                       **({"conversion": conversions(pb, g["path"])} if conversions(pb, g["path"]) else {})))
     return {k: v for k, v in G.items() if v}
 
+_REACH = None
+def mastery_reach(m):
+    """Units in a mastery: how many skills a + to the whole mastery can raise (every one you invest in)."""
+    global _REACH
+    if _REACH is None:
+        links("")
+        _REACH = defaultdict(set)
+        for us in _IDX.values():
+            for u in us: _REACH[u["mastery"]].add(u["unit"])
+    return len(_REACH.get(m, ())) or 1
+
+MOD_WEIGHT = 2   # a skill modifier changes one skill: more than a rank, far less than a whole mastery
+
 def combos(G):
-    """Which mastery pairs the item points at: masteries touched and how (mastery bonus, + skills, modifiers)."""
+    """Which masteries and mastery pairs the item points at. A + to a whole mastery names the main mastery (D-049):
+    it raises every skill invested in, so it weighs level x the mastery's unit count (its ceiling, all invested);
+    a + to one skill weighs its level, a modifier MOD_WEIGHT. Pairs rank by signal (both masteries boosted, then
+    main mastery + skills from the other, then skills from both), then weight."""
     by = defaultdict(lambda: defaultdict(int))
-    for m in G.get("masteries", []): by[m["mastery"]]["mastery bonus"] += 1
+    wt = defaultdict(int)
+    for m in G.get("masteries", []):
+        by[m["mastery"]]["mastery bonus"] += m["level"]
+        wt[m["mastery"]] += m["level"] * mastery_reach(m["mastery"])
     for s in G.get("skills", []):
-        if s["mastery"]: by[s["mastery"]]["+ skills"] += 1
+        if s["mastery"]: by[s["mastery"]]["+ skills"] += 1; wt[s["mastery"]] += s["level"]
     for s in G.get("modifiers", []):
-        if s["mastery"]: by[s["mastery"]]["modifiers"] += 1
-    touched = {m: dict(v) for m, v in sorted(by.items())}
+        if s["mastery"]: by[s["mastery"]]["modifiers"] += 1; wt[s["mastery"]] += MOD_WEIGHT
+    touched = {m: dict(v, weight=wt[m]) for m, v in sorted(by.items(), key=lambda kv: (-wt[kv[0]], kv[0]))}
+    main = [m for m in touched if "mastery bonus" in touched[m]]
     ids = {cd.mname(c): c for c in cd.MASTERY_IDS}
+    SIG = ["both masteries boosted", "main mastery + skills from the other", "skills from both"]
     pairs = []
     ms = sorted(touched)
     for i, a in enumerate(ms):
         for b in ms[i + 1:]:
             if a in ids and b in ids:
-                both_bar = all("mastery bonus" in touched[x] for x in (a, b))
-                pairs.append(dict(combo=cd.combo_name(ids[a], ids[b]), masteries=[a, b],
-                                  signal="both masteries boosted" if both_bar else "skills from both",
-                                  weight=sum(touched[a].values()) + sum(touched[b].values())))
-    pairs.sort(key=lambda p: (p["signal"] != "both masteries boosted", -p["weight"], p["combo"]))
-    return touched, pairs
+                bars = sum(x in main for x in (a, b))
+                pairs.append(dict(combo=cd.combo_name(ids[a], ids[b]), masteries=[a, b], signal=SIG[2 - bars],
+                                  weight=wt[a] + wt[b]))
+    pairs.sort(key=lambda p: (SIG.index(p["signal"]), -p["weight"], p["combo"]))
+    return touched, pairs, main
 
 # ---------------------------------------------------------------- one record -> facts
 def facts(r, src, n=1):
@@ -265,7 +285,8 @@ def facts(r, src, n=1):
     if x := retaliation(r, src, n): F["retaliation"] = x
     if x := racial(r, src, n): F["racial"] = x
     if x := profile(r, src, n): F["profile"] = x
-    touched, pairs = combos(G)
+    touched, pairs, main = combos(G)
+    if main: F["mainMastery"] = main
     if touched: F["masteriesTouched"] = touched
     if pairs: F["combos"] = pairs
     return F
@@ -359,13 +380,14 @@ def set_unit(sp, sr):
     bonuses, prev = [], None
     for n in range(1, (max(lens) if lens else len(members)) + 1):
         F = facts(sr, sp, n)
-        F.pop("combos", None); F.pop("masteriesTouched", None)
+        for k in ("combos", "masteriesTouched", "mainMastery"): F.pop(k, None)
         key = json.dumps(F, sort_keys=True)
         if F and key != prev: bonuses.append(dict(pieces=n, **F))
         prev = key
     allG = {k: [g for b in bonuses for g in b.get(k, [])] for k in ("masteries", "skills", "modifiers")}
-    touched, pairs = combos(allG)
+    touched, pairs, main = combos(allG)
     P = dict(unit=name, kind="set", group="set", record=short(sp), members=members, bonuses=bonuses)
+    if main: P["mainMastery"] = main
     if touched: P["masteriesTouched"] = touched
     if pairs: P["combos"] = pairs
     return P
