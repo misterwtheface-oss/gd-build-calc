@@ -69,13 +69,26 @@ def main():
         # packets rebuilt in memory from today's data, not read from disk: a data.js rebuild (tooltip work) changes
         # them without anyone re-running unit_packets.py (user 2026-12-23)
         cid = next(c for c in up.cd.MASTERY_IDS if up.cd.mname(c).lower() == a.mastery.lower())
-        fresh = {P["unit"]: P["hash"] for P in up.units(cid)}
+        packets = {P["unit"]: P for P in up.units(cid)}
+        fresh = {u: P["hash"] for u, P in packets.items()}
         old = [u for u, b in briefs.items() if fresh.get(u) != b["packet"]]
         if old: print(f"packets on disk out of date for {old}: run python tools/unit_packets.py {a.mastery}")
         for u in fresh:
             w = load(d, up.cd.slug(u), ".writeup.json")
             print(f"{u}: " + ("no write-up" if not w else "current" if w["packet"] == fresh[u] else
                               f"stale (written on {w['packet']}, packet now {fresh[u]})"))
+            if w and w["packet"] != fresh[u]:
+                # what moved in each node's paired table since the text was written; a stale unit with no
+                # line here changed only outside the tables (relations, spreads, mechanics)
+                P = packets[u]
+                now = {n["name"]: up.paired(P, n) for n in P["nodes"]}
+                was = {P["nodes"][0]["name"]: w["primary"]["table"], **{s["node"]: s["table"] for s in w["supports"]}}
+                for node in now:
+                    o, n = was.get(node) or {}, now[node]
+                    for k in sorted(set(o) | set(n)):
+                        if o.get(k) != n.get(k):
+                            print(f"    {node} / {k}: {json.dumps(o.get(k), ensure_ascii=False)} -> "
+                                  f"{json.dumps(n.get(k), ensure_ascii=False)}")
         return
     drafts = json.load(open(os.path.join(d, "drafts.json"), encoding="utf-8"))
     errs, out, rev = [], {}, [f"# {a.mastery} unit write-ups - review", ""]

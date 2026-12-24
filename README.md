@@ -82,7 +82,7 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   each chain / standalone node's facts packet, brief and served table to `docs/units/<mastery>/` (plus the shared
   `docs/units/GLOSSARY.json`); `python tools/unit_writeup.py <Mastery> [--check | --stale]` turns
   `docs/units/<mastery>/drafts.json` into the write-ups and a phone `REVIEW.md`, checking length limits, wording and
-  coverage, or lists write-ups whose packet changed. Both folders stay private (`docs/` is ignored).
+  coverage, or lists write-ups whose packet changed (with each table line that moved). Both folders stay private (`docs/` is ignored).
 - **Gear packets (DAT-53, D-048):** `python tools/gear_packets.py [--item "<name>"]` writes one facts packet per gear
   unit (item family: level bands + Empowered / Mythical / Awakened tiers with what each tier adds or drops; medals,
   relics, components, augments; each set its own unit) to `docs/gear/<group>/<slug>.json`, plus `index.json` and
