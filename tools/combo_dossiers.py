@@ -30,8 +30,12 @@ GE = jload(os.path.join(EXT, "data", "model", "gear_edges.json"))
 IR = jload(os.path.join(EXT, "data", "model", "item_requirements.json"))   # Physique/Cunning/Spirit per item, from code
 ITEMS = jload(os.path.join(EXT, "data", "tables", "items.json"))
 ITEMS.update(jload(os.path.join(EXT, "data", "tables", "relics.json")))   # relics (the 14th slot) have their own table
-_js = open(os.path.join(APP, "data.js"), encoding="utf-8").read()
-DATA = json.loads(_js[_js.index("{"):_js.rstrip().rstrip(";").rindex("}") + 1])
+def load_js(name):
+    """The JSON object inside one of the app's generated .js files (data.js, dossiers.js)."""
+    js = open(os.path.join(APP, name), encoding="utf-8").read()
+    return json.loads(js[js.index("{"):js.rstrip().rstrip(";").rindex("}") + 1])
+
+DATA = load_js("data.js")
 TREE = DATA["skilltree"]["classes"]
 
 def full_skill(p):

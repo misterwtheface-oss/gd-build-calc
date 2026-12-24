@@ -248,8 +248,7 @@ def mastery_invest(m):
         for p, us in _IDX.items():
             for u in us:
                 if "via" not in u: node_m[u["node"]].add(u["mastery"]); nodes[u["mastery"]].add(p)
-        js = open(os.path.join(cd.APP, "dossiers.js"), encoding="utf-8").read()
-        D = json.loads(js[js.index("{"):js.rstrip().rstrip(";").rindex("}") + 1])
+        D = cd.load_js("dossiers.js")
         per = defaultdict(list)
         for c in D["combos"].values():
             for plan in c.get("plans") or []:
