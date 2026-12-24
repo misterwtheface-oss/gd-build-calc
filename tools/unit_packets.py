@@ -748,7 +748,9 @@ def rr_field(p, t):
             return f
     return ""
 
-def units(cid):
+def members(cid):
+    """A mastery's units without their facts: (skill model, base skills, shared modifier -> its bases). One copy of
+    the unit boundaries, read by units() and by gear_packets.py to link gear to units (G-consolidate)."""
     ms = cd.mastery_skills(cid)
     # a node another skill lists as its child belongs to that chain whatever its role (Deadly Momentum: a timed buff
     # under Cadence), so it is never a unit of its own
@@ -773,7 +775,29 @@ def units(cid):
             shared[k["path"]] = homes
             for h in homes:
                 if k["path"] not in ms[h]["children"]: ms[h]["children"].append(k["path"])
-    facts = {s["path"]: [node_facts(ms, s, s)] + [node_facts(ms, ms[c], s) for c in s["children"]] for s in bases}
+    return ms, bases, shared
+
+def unit_index():
+    """Skill record path -> every unit holding it: dict(mastery, unit, node, slug, file). A shared modifier sits in
+    several units. `file` is the unit's path under docs/units without extension, whether or not it is written yet."""
+    idx = {}
+    for cid in cd.MASTERY_IDS:
+        ms, bases, _ = members(cid)
+        m = cd.mname(cid)
+        for s in bases:
+            u = dict(mastery=m, unit=s["name"], slug=cd.slug(s["name"]), file=f"{cd.slug(m)}/{cd.slug(s['name'])}")
+            for p in [s["path"]] + list(s["children"]):
+                idx.setdefault(p, []).append(dict(u, node=ms[p]["name"]))
+                # a form's own abilities (Berserker Werewolf: grantedSkills) belong to the form's unit
+                ab = cd.rec(p).get("grantedSkills") or []
+                for a in ab if isinstance(ab, list) else [ab]:
+                    nm = cd.TEXT.get(cd.rec(a).get("skillDisplayName") or "", a)
+                    idx.setdefault(a, []).append(dict(u, node=nm, via=ms[p]["name"]))
+    return idx
+
+def units(cid):
+    ms, bases, shared = members(cid)
+    facts ={s["path"]: [node_facts(ms, s, s)] + [node_facts(ms, ms[c], s) for c in s["children"]] for s in bases}
     for s_ in bases:
         for n_ in facts[s_["path"]][1:]:
             h = shared.get("records/skills/" + n_["record"])

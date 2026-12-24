@@ -83,6 +83,13 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `docs/units/GLOSSARY.json`); `python tools/unit_writeup.py <Mastery> [--check | --stale]` turns
   `docs/units/<mastery>/drafts.json` into the write-ups and a phone `REVIEW.md`, checking length limits, wording and
   coverage, or lists write-ups whose packet changed. Both folders stay private (`docs/` is ignored).
+- **Gear packets (DAT-53, D-048):** `python tools/gear_packets.py [--item "<name>"]` writes one facts packet per gear
+  unit (item family: level bands + Empowered / Mythical / Awakened tiers with what each tier adds or drops; medals,
+  relics, components, augments; each set its own unit) to `docs/gear/<group>/<slug>.json`, plus `index.json` and
+  `by_unit.json` (mastery unit -> gear touching it). Every + skill and skill modifier links to its mastery unit file
+  (`unit_packets.unit_index()`, form abilities included) whether written yet or not; `python tools/gear_packets.py pull
+  "<name>"` prints the packet, its set and whatever unit write-up / brief / packet exists now, so units written later
+  connect without a rebuild. ~9 s for all 3,505 units.
 - **Tooltip parity (C8):** `python tools/tip_dump.py <out.json> [--rank 0]` renders every skill node's card with the
   app's own `buildTooltipHTML` in headless Chrome (in-memory page, nothing written into the app) as plain text lines;
   `python tools/tip_compare.py <out.json> <dir> [--out report.md]` diffs it against in-game transcripts
