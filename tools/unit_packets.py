@@ -24,10 +24,24 @@ GRAPH = cd.jload(os.path.join(cd.EXT, "data", "graph_input.json"))
 # How a base's delivery works, decoded in Game.dll (PROCEDURAL_MAP §12): keyed by (base Class, its buff record Class).
 # status: closed = read in code, open = not settled. The brief serves every open item (context for the agent) and a
 # closed one only when serve=True (needed to write the unit); the rest stay in the packet .md (user 2026-12-21).
+COOLDOWN_FACTS = [
+    dict(fact="No cooldown; a recast refreshes the debuff, never stacks it",
+         cite="CreateUpdateSkillBuff @0x1045d250", status="closed", serve=True,
+         when=lambda R: not any(cd.top(r.get("skillCooldownTime")) for r in R)),
+    dict(fact="A {skillCooldownTime} s cooldown; a recast refreshes the debuff, never stacks it",
+         cite="{crec}:skillCooldownTime; CreateUpdateSkillBuff @0x1045d250", status="closed", serve=True,
+         when=lambda R: any(cd.top(r.get("skillCooldownTime")) for r in R))]
 MECHANICS = {
+    # A fact may carry {field} slots filled from the node's own chain (fmt_range: rank 1 / soft / hard cap) and a
+    # `when` test on its records (pointBlank, a cooldown), so a shared Class never copies one skill's values
+    # (Ill Omen's contagion, Bonechilling Cry's point-blank cast and 6 s cooldown).
     ("Skill_AttackBuffRadius", "SkillBuff_Debuf"): [
         dict(fact="Cast at a point: every enemy in a circle centred on the target point gets the debuff",
-             cite="Skill_AttackBuffRadius::ActivateNow @0x103da1e0", status="closed", serve=True),
+             cite="Skill_AttackBuffRadius::ActivateNow @0x103da1e0", status="closed", serve=True,
+             when=lambda R: not any(r.get("pointBlank") for r in R)),
+        dict(fact="Point-blank: every enemy in a circle centred on you gets the debuff (the clicked point is not used)",
+             cite="{rec}:pointBlank (units adjudication 2026-12-25 B3)", status="closed", serve=True,
+             when=lambda R: any(r.get("pointBlank") for r in R)),
         dict(fact="While the debuff lasts it deals its damage as a full hit once per second, the first at once: each "
                   "hit can crit and takes the caster's +% and conversions; it is not a Burn / Frostburn-type damage over time",
              cite="SkillBuff_Debuf::Update @0x10436ca0; Skill::CollectCombatParameters @0x103c6e10",
@@ -37,8 +51,7 @@ MECHANICS = {
         dict(fact="A modifier's skill values add to the base's: its duration lengthens the debuff, its radius widens "
                   "the circle", cite="Skill::GetSkillModifierData @0x103c7b60 + FUN_104527c0 (field add); PROCEDURAL_MAP §12",
              status="closed", serve=False),
-        dict(fact="No cooldown; a recast refreshes the debuff, never stacks it",
-             cite="CreateUpdateSkillBuff @0x1045d250", status="closed", serve=True),
+        *COOLDOWN_FACTS,
         dict(fact="Modifiers are copied into the debuff: their resistance and character fields land on the enemy and "
                   "lower its own resistance", cite="SkillBuff_Debuf::CollectPassiveCharAttributes; "
              "SkillBuff::CollectPassiveDefenseAttributes", status="closed", serve=False),
@@ -48,16 +61,24 @@ MECHANICS = {
         dict(fact="Cast on one enemy: the debuff deals its damage as a full hit once per second, the first at once "
                   "(crits, the caster's +% and conversions), not a Burn / Frostburn-type damage over time",
              cite="SkillBuff_Contageous::Update @0x10436320 calls SkillBuff_Debuf::Update @0x10436ca0",
-             status="closed", serve=True),
-        dict(fact="Contagious: every 0.7 s, and when its host dies, the debuff spreads to up to 3 more enemies within "
-                  "4 m",
+             status="closed", serve=True, when=lambda R: not any(r.get("targetingMode") == "Point" for r in R)),
+        dict(fact="The debuff deals its damage as a full hit once per second, the first at once (crits, the caster's "
+                  "+% and conversions), not a Burn / Frostburn-type damage over time",
+             cite="SkillBuff_Contageous::Update @0x10436320 calls SkillBuff_Debuf::Update @0x10436ca0",
+             status="closed", serve=True, when=lambda R: any(r.get("targetingMode") == "Point" for r in R)),
+        dict(fact="Cast at a point (targetingMode Point, skillTargetRadius {skillTargetRadius} m): which enemies take "
+                  "the first debuff", cite="{brec}:targetingMode / skillTargetRadius; Skill_AttackBuff not traced for "
+             "Point targeting", status="open", serve=False,
+             when=lambda R: any(r.get("targetingMode") == "Point" for r in R)),
+        dict(fact="Contagious: every {contagionInterval} s, and when its host dies, the debuff spreads to up to "
+                  "{contagionLimit} more enemies within {contagionRadius} m",
              cite="SkillBuff_Contageous::Update @0x10436320 (GetContagionInterval / Radius / Limit; host-death "
-                  "check); pox1_buff.dbr contagionInterval 0.7, contagionLimit 3, contagionRadius 4",
+                  "check); {brec} contagionInterval {contagionInterval}, contagionLimit {contagionLimit}, "
+                  "contagionRadius {contagionRadius}",
              status="closed", serve=True),
-        dict(fact="Spreading stops after contagionMaxSpread (30) passes", cite="SkillBuff_Contageous +0x444 counter "
-             "decremented per spread, read by GetContagionMaxSpread @0x10451210", status="open", serve=False),
-        dict(fact="No cooldown; a recast refreshes the debuff, never stacks it",
-             cite="CreateUpdateSkillBuff @0x1045d250", status="closed", serve=True),
+        dict(fact="Spreading stops after contagionMaxSpread ({contagionMaxSpread}) passes", cite="SkillBuff_Contageous "
+             "+0x444 counter decremented per spread, read by GetContagionMaxSpread @0x10451210", status="open", serve=False),
+        *COOLDOWN_FACTS,
     ],
 }
 
@@ -245,7 +266,8 @@ SELF_BUFF = {"Skill_BuffSelfToggled", "Skill_BuffSelfDuration", "SkillSecondary_
 
 def reach_of(path):
     for _, r in dmg_chain(path):
-        if r.get("Class") in RADIUS_BUFF:
+        # an on-hit radius buff (Spectral Wrath: SkillSecondary_OnHitBuffRadius) gathers the same way
+        if r.get("Class") in RADIUS_BUFF or re.match(r"^Skill(Secondary)?_On\w*BuffRadius$", r.get("Class") or ""):
             b = r.get("buffSkillName")
             deb = cd.rec("records/skills/" + b.split("records/skills/")[-1]).get("debufSkill") if b else None
             return "enemies" if deb else "party"
@@ -254,11 +276,24 @@ def reach_of(path):
 
 def weapon_mech(s):
     """The node's own weapon need, from its record flags (Forcewave: shield or two-hander)."""
+    out = []
     w = [k for k, _ in cd.WEAPONS if k in (s.get("weap") or ())]
-    if not w: return []
-    fams = sorted({cd.WEAPON_FAMILY[k] for k in w if k in cd.WEAPON_FAMILY})
-    txt = " or ".join(fams + (["shield"] if "Shield" in w else []) + (["caster off-hand"] if "Offhand" in w else []))
-    return [_M("Needs a " + txt, s["path"].replace("records/skills/", "") + " " + " / ".join(w))]
+    if w:
+        fams = sorted({cd.WEAPON_FAMILY[k] for k in w if k in cd.WEAPON_FAMILY})
+        txt = " or ".join(fams + (["shield"] if "Shield" in w else []) + (["caster off-hand"] if "Offhand" in w else []))
+        out.append(_M("Needs a " + txt, s["path"].replace("records/skills/", "") + " " + " / ".join(w)))
+    # hand-state flags (combo_dossiers.HAND_FLAGS, SkillProfile loader): dual wield, shield with a melee weapon;
+    # dualRangedOrAllRangedOnly has its own on/off fact (Ranged Expertise)
+    fl = [f for f in ("dualWieldOnly", "dualRangedOnly", "shieldNoRanged")
+          if any(r.get(f) == 1 for _, r in cd.chain(s["path"]))]
+    need = {("dualWieldOnly",): "Needs two melee weapons, one in each hand (dual wield)",
+            ("dualRangedOnly",): "Needs two ranged weapons, one in each hand (dual wield)",
+            ("dualWieldOnly", "dualRangedOnly"): "Needs two weapons, one in each hand: two melee or two ranged (dual wield)",
+            ("shieldNoRanged",): "Needs a shield with a melee weapon; not with a ranged weapon"}.get(tuple(fl))
+    if need:
+        out.append(_M(need, s["path"].replace("records/skills/", "") + ":" + " / ".join(fl) + " (SkillProfile hand "
+                      "mask, combo_dossiers.HAND_FLAGS)"))
+    return out
 # hits per second of a node's own delivery at the player's base cast speed (1.25, no bonus; PROCEDURAL_MAP §13): a
 # debuff ticks on a fixed 1 s timer; the tether and the cone divide their timer by cast speed. A modifier without one
 # rides its base's rate.
@@ -280,10 +315,39 @@ def cite(path, field):
     return f"{path.replace('records/skills/', '')}:{field}"
 
 def field_rec(path, field):
-    """The record of the node's chain that carries a field (Word of Pain's damage sits on its _buff record)."""
-    for p, r in cd.chain(path):
+    """The record of the node's chain that carries a field (Word of Pain's damage sits on its _buff record; a pet
+    modifier's on its pet skill: Maelstrom's strike on petskill_whirlwind_stormcaller1)."""
+    for p, r in own_chain(path):
         if field in r: return p
     return path
+
+def own_chain(path):
+    """The node's chain plus its pet skill's chain (petSkillName): the records its own tooltip fields sit on."""
+    out = list(cd.chain(path))
+    ps = cd.rec(path).get("petSkillName")
+    if ps: out += [x for x in cd.chain(ps) if x[0] not in dict(out)]
+    return out
+
+MOD_CLASSES = {"Skill_Modifier", "Skill_ProjectileModifier"}
+def adds_to_base(path):
+    """A modifier or transmuter whose skill values add to its base's (GetSkillModifierData + FUN_104527c0,
+    PROCEDURAL_MAP §12); a SkillSecondary_* or a pet modifier's own pet skill (Heart of Wrath, Maelstrom) is a skill of
+    its own: its radius, duration and targets are its own, never added to the base's."""
+    r = cd.rec(path)
+    # a pet modifier adds to the creature skill when its pet skill is a pet-side modifier (Artifact Handling)
+    cs = [r.get("Class") or ""] + ([cd.rec(r["petSkillName"]).get("Class") or ""] if r.get("petSkillName") else [])
+    return any(c in MOD_CLASSES or "Transmuter" in c or c in cd.PET_MOD_CLASSES for c in cs)
+
+def grants(path):
+    """A form's own abilities (Skill_Shapeshift grantedSkills: Werewolf's Feral Claws and Rip and Tear)."""
+    g = cd.rec(path).get("grantedSkills") or []
+    return [x for x in (g if isinstance(g, list) else [g]) if cd.rec(x)]
+
+def fmt_range(r, field, ranks):
+    """A record value at rank 1 / soft cap / hard cap, one number when it does not change."""
+    vs = [at(r.get(field), n) for n in ranks]
+    vs = [int(v) if isinstance(v, float) and v.is_integer() else v for v in vs]
+    return str(vs[0]) if len(set(vs)) == 1 else " / ".join(str(v) for v in vs) + " (rank 1 / soft / hard cap)"
 
 def at(v, n):
     if isinstance(v, list): return v[min(n, len(v)) - 1] if v else 0
@@ -298,16 +362,58 @@ def line_at(ln, n):
     """A data.js tooltip line (the game's template) filled at rank n."""
     return re.sub(r"\{(\d+)\|([^}]*)\}", lambda m: fmt(at(ln["args"][int(m.group(1))], n), m.group(2)), ln["tpl"])
 
+# record fields the game's tooltip leaves out but a write-up needs (data.js scaling, not lines): charges of a charged
+# default attack (Righteous Fervor, Savagery, Onslaught), a transmuter's summon lifetime (Unstable Anomaly), a reflect
+# link (Mark of Torment), contagion (Ill Omen)
+EXTRA_FIELDS = re.compile(r"skill(Combo)?Charge\w+|modSpawnObjectsTimeToLive|damageAbsorptionReflectPercent|linkLimit"
+                          r"|contagion(Interval|Limit|MaxSpread|Radius)$")
+FIELD_NAME = {sc["field"]: sc.get("name") for n in NODES.values() for sc in n.get("scaling") or [] if sc.get("name")}
+# a child node that is a skill of its own: its tooltip's '+' (data.js modifier style) is not an addition to the base
+OWN_PLUS = {"skillActiveDuration", "skillTargetRadius", "skillTargetNumber"}
+
+def raw_row(r, field, ranks, src, ability=None):
+    """A tooltip-style row read straight from a record (no game template): '<value> <field name>'."""
+    nm = FIELD_NAME.get(field) or field
+    m = cd.RE_DMG.match(field)
+    if m and m.group(1) and m.group(3) == "Min":          # a damage over time: name it and its duration
+        nm = f"{dot_name(cd.DT[m.group(2)][0])} Damage over {at(r.get(field.replace('Min', 'DurationMin')), ranks[1]) or 1:g} Seconds"
+    elif m and m.group(3) == "Min":
+        nm = f"{cd.DT[m.group(2)][0]} Damage"
+    num = lambda v: int(v) if isinstance(v, float) and v.is_integer() else v
+    vals = [at(r.get(field), n) for n in ranks]
+    hi = [at(r.get(field[:-3] + "Max"), n) for n in ranks] if m and field.endswith("Min") else [None] * 3
+    txt = [f"{num(v)}{'-' + str(num(h)) if h and h != v else ''} {nm}" for v, h in zip(vals, hi)]
+    row = dict(field=field, cite=cite(src, field), max=txt[1])
+    if ability: row["ability"] = ability
+    if len(set(vals)) > 1: row["r1"], row["ult"] = txt[0], txt[2]
+    return row
+
 def tooltip(path):
     node = NODES[path]
     mx, ult = node.get("maxLevel") or 1, node.get("ultimateLevel") or node.get("maxLevel") or 1
+    own = NODES[path].get("requires") and not adds_to_base(path)
     out = []
     for ln in node.get("lines") or []:
         f = ln["field"]
         row = dict(field=f, cite=cite(field_rec(path, f), f), max=line_at(ln, mx))
         if not ln.get("scalar"):
             row["r1"], row["ult"] = line_at(ln, 1), line_at(ln, ult)
+        if own and f in OWN_PLUS:
+            row = {k: v.lstrip("+") if k in ("r1", "max", "ult") else v for k, v in row.items()}
         out.append(row)
+    have = {x["field"] for x in out}
+    for sc in node.get("scaling") or []:
+        if EXTRA_FIELDS.match(sc["field"]) and sc["field"] not in have:
+            f = sc["field"]
+            out.append(raw_row(cd.rec(field_rec(path, f)), f, (1, mx, ult), field_rec(path, f)))
+    for g in grants(path):                     # a form's granted attacks (no game tooltip lines in data.js)
+        nm = cd.TEXT.get(cd.rec(g).get("skillDisplayName") or "", g)
+        for p, r in cd.chain(g):
+            for f in r:
+                if ((cd.RE_DMG.match(f) and not f.endswith("Max")) or f in ("weaponDamagePct", "skillCooldownTime", "skillTargetNumber",
+                        "skillTargetAngle", "skillTargetRadius", "waveDistance", "projectileLaunchNumber")
+                        or re.match(r"offensive(Freeze|Stun|Knockdown)Min$", f)) and (at(r[f], ult) or 0):
+                    out.append(raw_row(r, f, (1, mx, ult), p, nm))
     for ab in (node.get("pet") or {}).get("abilities") or []:     # a summon's creature skills (Barrier, Rebuke)
         src = pet_ability_path(path, ab["name"])
         for ln in ab.get("lines") or []:
@@ -355,7 +461,9 @@ def retal_of(path):
     for _, r in dmg_chain(path):
         for f, v in r.items():
             if not f.startswith("retaliation") or not (at(v, 1) or 0): continue
-            if re.match(r"retaliation\w*Min$", f) and "Stun" not in f: deals = True
+            # damage of a type only: an energy leech (Phantasmal Armor's retaliationSlowManaLeach) or a stun deals none
+            if re.match(r"retaliation(Slow)?(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|"
+                        r"Elemental)Min$", f): deals = True
             if re.search(r"Modifier$", f) and "Mult" not in f: boosts = True
     return deals, boosts
 
@@ -381,6 +489,8 @@ def dmg_chain(path):
     (pets.json abilities; a player-scaled summon's hits are the player's own, PROCEDURAL_MAP §7) and for a pet modifier
     its petSkillName. A pet skill's level is the node's rank (Rune of Hagarrad rank 16 -> icering level 16)."""
     out = list(cd.chain(path))
+    for g in grants(path):                                          # a form's granted attacks deal its damage
+        out += [x for x in cd.chain(g) if x[0] not in dict(out)]
     r = cd.rec(path)
     own = [ps for ps in sorted(cd.PET_ABILITIES.get(path, []))      # a modifier's pet skill counts under its own node
            if ps not in MOD_PET_SKILLS and cd.rec(ps).get("Class") != "Skill_Modifier"]
@@ -454,6 +564,51 @@ def scale(path, mx, ult):
             if d: out[k]["dot"] = {dot_name(t): v for t, v in d.items()}
     return out
 
+def soft_val(p, field, n, dflt):
+    """A resistance reduction at rank n from its record field (a debuff's defensive* is negative)."""
+    v = at(cd.rec(p).get(field), n) if field else None
+    return abs(v) if isinstance(v, (int, float)) and v else dflt
+
+def deb_soft(path, label, n, dflt):
+    """A debuff's value at rank n, read from the chain record carrying its field (cd.DEBUFFS)."""
+    fl = next((f for f, l in cd.DEBUFFS if l == label), None)
+    for _, r in dmg_chain(path) + own_chain(path):
+        if fl and r.get(fl) is not None and at(r[fl], n):
+            return at(r[fl], n)
+    return dflt
+
+def class_mech(s, have):
+    """Delivery facts read from a base's record Class and flags, for every skill of that kind (no per-path entry)."""
+    out, r0, p = [], cd.rec(s["path"]), s["path"].replace("records/skills/", "")
+    said = " ".join(m["fact"] + " " + m["cite"] for m in have)
+    if s["cls"] == "Skill_PassiveOnCritBuffSelf" and "critical hits" not in said:   # Deadly Aim has its own entry
+        out.append(_M(f"Fires on your critical hits ({cd.top(r0.get('onHitActivationChance')) or 100:g}% chance): a buff "
+                      f"on yourself for {cd.top(r0.get('skillActiveDuration')):g} s; a crit while it runs does nothing, "
+                      "the next crit after it ends fires it again (the trigger never reads the cooldown)",
+                      f"{p}:Class Skill_PassiveOnCritBuffSelf / onHitActivationChance / skillActiveDuration; "
+                      "Skill_PassiveOnHitBuffSelf::OnHitActivation @0x104183d0 (buff timer +0x404 < 1); PROCEDURAL_MAP §15 "
+                      "(Deadly Aim)"))
+    if s["path"] in cd.PLAYER_SCALED and "§7" not in said:
+        out.append(_M("Player-scaled summon (PetPlayerScaling): its hits use your own +%, conversions and stats, not "
+                      "pet bonuses", "pets.json class PetPlayerScaling for every creature it summons; "
+                      "Skill::CollectCombatParameters @0x103c6e10 owner swap (PROCEDURAL_MAP §7)"))
+    return out
+
+def fill_mech(m, path, bp):
+    """A MECHANICS fact with its {field} slots filled from the node's own chain at rank 1 / soft / hard cap."""
+    nd = NODES[path]
+    ranks = (1, nd.get("maxLevel") or 1, nd.get("ultimateLevel") or nd.get("maxLevel") or 1)
+    recs = cd.chain(path)
+    def slot(mt):
+        k = mt.group(1)
+        if k == "rec": return path.replace("records/skills/", "")
+        if k == "brec": return bp.replace("records/skills/", "").split("/")[-1]
+        if k == "crec": return field_rec(path, "skillCooldownTime").replace("records/skills/", "")
+        r = next((x for _, x in recs if k in x), {})
+        return fmt_range(r, k, ranks)
+    return {k: re.sub(r"\{(\w+)\}", slot, v) if k in ("fact", "cite") else v for k, v in m.items()
+            if k not in ("dealsOnly", "when")}
+
 def node_facts(ms, s, base):
     node = NODES[s["path"]]
     mx, ult = node.get("maxLevel") or 1, node.get("ultimateLevel") or 1
@@ -476,16 +631,23 @@ def node_facts(ms, s, base):
     else:
         f["optionality"] = "optional"
     if s["needs"]: f["needs"] = [ms[p]["name"] if p in ms else p for p in s["needs"]]
-    rr = [dict(type=t, kind=k, value=v, cite=cite(p, rr_field(p, t))) for t, k, v, p in s["rr"]]
-    deb = [dict(effect=d, value=s["debv"].get(d)) for d in s["deb"]]
+    # values at soft cap, as the tables read them (the shared model keeps the top rank: hard cap); hard beside it
+    rr = [dict(type=t, kind=k, value=soft_val(p, rr_field(p, t), mx, v), hard=v, cite=cite(p, rr_field(p, t)))
+          for t, k, v, p in s["rr"]]
+    deb = [dict(effect=d, value=deb_soft(s["path"], d, mx, s["debv"].get(d))) for d in s["deb"]]
     if s is base:
         f["lanes"] = sorted(cd.lanes_of(s))
         f["cooldown"] = s["cd"]; f["lasts"] = s["dur"] or 0
-        f["main"] = cd.is_main(s["cd"] or 0, s["dur"] or 0) if s["role"] in ("attack", "debuff") else None
+        cdr = cd.rec(s["path"]).get("skillCooldownTime")   # ranked cooldown: rank 1 / soft / hard like the table
+        if isinstance(cdr, list) and len(set(cdr)) > 1 and s["path"] in NODES:
+            f["cooldownByRank"] = [round(at(cdr, r(NODES[s["path"]])), 2) for _, r in LEVELS]
+        f["main"] = (cd.is_main(s["cd"] or 0, s["dur"] or 0) if s["role"] in ("attack", "debuff", "default attack")
+                     else None)
         f["rr"], f["debuffs"] = rr, deb
-        f["mechanics"] = [{k: v for k, v in m.items() if k != "dealsOnly"}
-                      for _, r in cd.chain(s["path"])[1:] for m in MECHANICS.get((s["cls"], r.get("Class")), [])
-                      if not m.get("dealsOnly") or s["hit"] or s["dot"]]   # a damage-free curse never hits (Curse of Frailty)
+        f["mechanics"] = [fill_mech(m, s["path"], bp) for bp, r in cd.chain(s["path"])[1:]
+                          for m in MECHANICS.get((s["cls"], r.get("Class")), [])
+                          if (not m.get("dealsOnly") or s["hit"] or s["dot"])   # a damage-free curse never hits (Curse of Frailty)
+                          and (not m.get("when") or m["when"]([x for _, x in cd.chain(s["path"])]))]
         f["mechanics"] += MECH_BY_PATH.get(s["path"], [])
         f["mechanics"] += weapon_mech(s)
         f["reach"] = reach_of(s["path"])
@@ -512,19 +674,20 @@ def node_facts(ms, s, base):
                                   "skill tree exclusive flag (data.js); DAT-15")]
         if s["dot"] or any(ms[c]["dot"] for c in s["children"]): f["mechanics"] += DOT_FACTS
         # global flat damage (gear, devotions, buffs) reaches a skill only through its weapon damage % (§14)
-        if s["role"] in ("attack", "debuff", "WPS", "summon"):
+        if s["role"] in ("attack", "debuff", "WPS", "summon", "default attack") or grants(s["path"]):
             f["mechanics"] += [_M("Takes flat damage from gear, devotions and buffs, scaled by its weapon damage %"
                                   if s["weapon_pct"] else
                                   "Takes no flat damage from gear, devotions or buffs (no weapon damage %): only its "
                                   "own damage, raised by +% bonuses", "CollectAvailableOffensiveDamageAttributes "
                                   "@0x104416e0; PROCEDURAL_MAP §14")]
+        f["mechanics"] += class_mech(s, f["mechanics"])
         if s["path"] in RATE: f["hitsPerSecond"] = RATE[s["path"]]
         return f
     base_l = cd.lanes_of(base)
     own = cd.lanes_from(s["hit"] | s["dot"])
     d = dict(adds=sorted(own - base_l), alsoDeals=sorted(own & base_l),
              boosts=sorted(t for t in s["pct"] | s["dpct"] if cd.LANE.get(t) in base_l | own),
-             converts=[dict(fr=a, to=b, pct=p) for a, b, p in s["conv"]], rr=rr, debuffs=deb)
+             converts=[dict(fr=a, to=b, pct=p) for a, b, p in soft_convs(s)], rr=rr, debuffs=deb)
     if "Elemental" in s["hit"]:
         d["elementalSplit"] = "Elemental flat damage = one third each Fire / Cold / Lightning (D-014)"
     kr = cd.rec(s["path"])
@@ -535,6 +698,9 @@ def node_facts(ms, s, base):
         c2 = cd.fam_cooldown(base["cd"], [kr])
         if c2 != base["cd"]: d["cooldown"] = dict(before=base["cd"], after=c2, crosses=cd.is_main(c2, base["dur"] or 0) !=
                              cd.is_main(base["cd"] or 0, base["dur"] or 0))
+        sc = kr.get("skillCooldownTime")       # soft-cap value beside the hard one (the model keeps the top rank)
+        if c2 != base["cd"] and isinstance(sc, list) and s["path"] in NODES and not cd.top(kr.get("skillCooldownReduction")):
+            d["cooldown"]["soft"] = round(base["cd"] + at(sc, LEVELS[1][1](NODES[s["path"]])), 2)
     ally = cd.pet_mod_ally_buff(kr.get("petSkillName"))
     if ally:                                  # strengthens the summon's ally buff, not its hits (PROCEDURAL_MAP §13)
         d["allyBuff"] = ally
@@ -547,15 +713,21 @@ def node_facts(ms, s, base):
                                         cite=cite(s["path"], "skillCooldownReductionChance"))
     if cd.top(kr.get("cooldownCharges")):     # extra charges on the base's cooldown (Artifact Handling, 2026-12-15 patch)
         d["charges"] = {k: at(kr["cooldownCharges"], rank(NODES[s["path"]])) for k, rank in LEVELS}
-    # a modifier's skill values add to the base's (GetSkillModifierData + FUN_104527c0, PROCEDURAL_MAP §12)
-    dur = cd.top(kr.get("skillActiveDuration"))
+    # a modifier's skill values add to the base's (GetSkillModifierData + FUN_104527c0, PROCEDURAL_MAP §12); a skill of
+    # its own (Heart of Wrath: own radius, duration and Fire) widens nothing
+    dur = cd.top(kr.get("skillActiveDuration")) if adds_to_base(s["path"]) else 0
     if dur and base["dur"]:
         d["duration"] = dict(before=base["dur"], after=base["dur"] + dur)
     rad, brad = kr.get("skillTargetRadius"), next((r.get("skillTargetRadius") for _, r in cd.chain(base["path"])
                                                   if r.get("skillTargetRadius")), None)
-    if rad and brad:
+    if rad and brad and adds_to_base(s["path"]):
         d["area"] = {k: dict(before=at(brad, rank(NODES[base["path"]])), after=round(at(brad, rank(NODES[base["path"]])) +
                      at(rad, rank(NODES[s["path"]])), 1)) for k, rank in LEVELS}
+    # more targets / jumps on the base's hits (Avenging Shield, Hungering Reach: sparkMaxNumber "Affects up to N
+    # targets"; O2 open: jumps or targets)
+    tg = {fl: {k: at(kr[fl], rank(NODES[s["path"]])) for k, rank in LEVELS}
+          for fl in ("sparkMaxNumber", "skillTargetNumber", "projectileLaunchNumber") if cd.top(kr.get(fl))}
+    if tg and adds_to_base(s["path"]): d["targets"] = tg
     f["laneDelta"] = {k: v for k, v in d.items() if v}
     f["mechanics"] = MECH_BY_PATH.get(s["path"], []) + weapon_mech(s)
     f["reach"] = reach_of(s["path"]) or reach_of(base["path"])
@@ -584,19 +756,32 @@ def node_convs(path, n):
         a, b, pc = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx), at(r.get("conversionPercentage" + sfx), n)
         if a and b and pc: yield cd.CONV_NAME.get(a, a), cd.CONV_NAME.get(b, b), pc
 
+def gives_buff(k):
+    """The node's damage reaches others as a buff it grants (a self / radius buff whose buff record is a
+    SkillBuff_Passive), not as a hit of its own."""
+    return bool(k.get("buff")) or any(
+        (r.get("Class") in RADIUS_BUFF | SELF_BUFF) and cd.rec(r.get("buffSkillName")).get("Class") == "SkillBuff_Passive"
+        for _, r in own_chain(k["path"]))
+
 def spread(ms, base, combo):
     """Per-hit damage of the base with a set of its supports, at r1 / soft / hard: flat damage summed, conversions
     applied, then the skill's own +% (a modifier's +% is its base's scope: local under an attack or debuff,
     CONTEXT_MAP 'Damage bonus scope'). The build's other +% joins the same additive pool (OFFENSIVE_DAMAGE_ASSEMBLY
     one bucket per type), so the +% shown is the gain on a build with no other bonus to these types."""
     local = not base.get("global")
+    # a support whose damage is a buff it grants (Blood Pact's aura: flat Vitality for whoever stands in it) adds that
+    # flat damage only through weapon damage %, so never to a base without it (Life Tap; PROCEDURAL_MAP §14)
+    # (a real pet's own attacks and a boost base keep the buff's flat, as before)
+    noflat = {s["path"] for s in combo if gives_buff(s) and not base["weapon_pct"] and not base.get("buff")
+              and not pet_node(base["path"])}
     out = {}
     for k, rank in LEVELS:
         flat, pct, dflat, dpct, ddur = {}, {}, {}, {}, {}
         for s in [base] + combo:
             nd = NODES[s["path"]]
-            for t, v in hit_damage(s["path"], rank(nd)).items(): flat[t] = flat.get(t, 0) + v
-            for t, v in dot_damage(s["path"], rank(nd)).items(): dflat[t] = dflat.get(t, 0) + v
+            if s["path"] not in noflat:
+                for t, v in hit_damage(s["path"], rank(nd)).items(): flat[t] = flat.get(t, 0) + v
+                for t, v in dot_damage(s["path"], rank(nd)).items(): dflat[t] = dflat.get(t, 0) + v
             if local:
                 for t, v in local_pct(s["path"], rank(nd)).items(): pct[t] = pct.get(t, 0) + v
                 for t, v in dot_pct(s["path"], rank(nd)).items(): dpct[t] = dpct.get(t, 0) + v
@@ -621,7 +806,7 @@ def spread(ms, base, combo):
             # each node's damage at its own rate: its share of the flat (after conversion) times the shared +%
             ps = {}
             for x, rt in zip([base] + combo, rates):
-                own = hit_damage(x["path"], rank(NODES[x["path"]]))
+                own = hit_damage(x["path"], rank(NODES[x["path"]])) if x["path"] not in noflat else {}
                 for t, v in own.items():
                     for cx in combo:
                         for fr, to, pc in node_convs(cx["path"], rank(NODES[cx["path"]])):
@@ -640,6 +825,7 @@ def spread(ms, base, combo):
                 # itself, PROCEDURAL_MAP §14), +% duration ignored; separate nodes' DoTs summed [I: §14 open]
                 dps = {}
                 for x in [base] + combo:
+                    if x["path"] in noflat: continue
                     for t, v in dot_per_second(x["path"], rank(NODES[x["path"]])).items():
                         for cx in combo:
                             for fr, to, pc in node_convs(cx["path"], rank(NODES[cx["path"]])):
@@ -662,8 +848,9 @@ def all_pct(path):
     pet = pet_node(path)
     recs = [r for _, r in (cd.chain(path) if pet else dmg_chain(path))]
     ps = cd.rec(path).get("petSkillName")       # a pet modifier's buff sits on its pet skill (Arcane Empowerment)
-    if ps and not (pet and not cd.pet_mod_ally_buff(ps)):
-        recs.append(cd.rec("records/skills/" + ps.split("records/skills/")[-1]))
+    # a real pet's party aura (Emboldening Presence: the Briarthorn's roar) reaches you too, so its +% all counts
+    if ps and not (pet and not cd.pet_mod_ally_buff(ps) and reach_of(ps) != "party"):
+        recs += [r for _, r in cd.chain("records/skills/" + ps.split("records/skills/")[-1])]   # its buff record too
     return max((cd.top(r.get("offensiveTotalDamageModifier")) for r in recs
                 if not r.get("offensiveTotalDamageModifierChance")), default=0)
 
@@ -708,6 +895,80 @@ def raw_rec(path):
             v = v.rstrip(",")
             try: out[k] = [float(x) for x in v.split(";")] if ";" in v else float(v)
             except ValueError: out[k] = v
+    return out
+
+def boost_targets(ms, bases, s, reach):
+    """(unit, its lanes as the boost sees them, takes flat damage) for every other unit a boost can raise: a pure buff
+    is skipped unless it deals retaliation (Blade Barrier, raised by Merciless Repertoire's +% retaliation); flat damage
+    reaches a unit with weapon damage % whatever lanes it deals (PROCEDURAL_MAP §14), a real pet's claws excepted."""
+    for o in bases:
+        if o is s: continue
+        ret = retal_of(o["path"])[0]
+        if o.get("buff") and not ret: continue
+        theirs = reached(lane_sources(ms, o), reach)
+        if ret: theirs = {**theirs, "Retaliation": [(o["name"], "base")]}
+        yield o, theirs, bool(o["weapon_pct"]) and not pet_node(o["path"])
+
+def soft_convs(k):
+    """A node's conversions at soft cap, as the tables read them (the shared model keeps the hard cap)."""
+    return list(node_convs(k["path"], NODES[k["path"]].get("maxLevel") or 1)) or list(k["conv"])
+
+def conv_rel(o, theirs, k, needs):
+    """A buff's conversion of all your damage counts like gear: unit o gets the target lane where it deals the source."""
+    out = []
+    for fr, to, pc in soft_convs(k):
+        src = sorted(cd.lanes_from({fr}) & set(theirs)) if fr in cd.LANE else []
+        if not src or to not in cd.LANE: continue
+        for l in sorted(cd.lanes_from({to}) - set(src)):
+            out.append({x: v for x, v in dict(unit=o["name"], kind="booster/producer", lane=l, via=k["name"],
+                        ours=[f"conversion {fr} -> {to} {pc:g}%"],
+                        theirs=sorted({f"{a} ({h})" for ln in src for a, h in theirs[ln]}), needs=needs).items() if v})
+    return out
+
+def pet_bonus(path):
+    """What a node's 'Bonus to All Pets' gives (petBonusName on any record of its chain: Soul Harvest and Mogdrogen's
+    Pact carry it on their buff record): flat lanes, typed +% lanes, +% all, conversions (in lane, out lane, %)."""
+    out = dict(add=set(), pct=set(), all=False, conv=[])
+    for _, rr in own_chain(path):
+        b = rr.get("petBonusName")
+        if not b: continue
+        r = raw_rec(b)
+        num = lambda v: isinstance(v, (int, float, list)) and cd.top(v) > 0   # the raw .dbr lists every field at zero
+        for f, v in r.items():
+            m = cd.RE_DMG.match(f)
+            if m and num(v):
+                t = cd.DT[m.group(2)][1 if m.group(1) and cd.DT[m.group(2)][1] else 0]
+                (out["pct"] if m.group(3) == "Modifier" else out["add"] if m.group(3) == "Min" else set()).update(
+                    cd.lanes_from({t}))
+        out["all"] = out["all"] or num(r.get("offensiveTotalDamageModifier"))
+        for sfx in ("", "2"):
+            a, o_ = r.get("conversionInType" + sfx), r.get("conversionOutType" + sfx)
+            if a in cd.LANE and o_ in cd.LANE and num(r.get("conversionPercentage" + sfx) or 0):
+                out["conv"].append((a, o_, cd.top(r["conversionPercentage" + sfx])))
+    return out
+
+def pet_bonus_rel(ms, bases, s, nodes, skip_all=()):
+    """Booster links from the nodes' pet bonuses to every real pet unit of the mastery (D-046): flat, +% to a lane its
+    pets deal, conversion of a lane they deal, +% all ('All (pets)'). A support's link names it (needs)."""
+    out = []
+    for k in nodes:
+        pb = pet_bonus(k["path"])
+        if not (pb["add"] or pb["pct"] or pb["all"] or pb["conv"]): continue
+        needs = None if k is s else [k["name"]]
+        for o in bases:
+            if o is s: continue
+            pet_l = sorted(l for l, v in lane_sources(ms, o).items() if any(h == "pet" for _, h in v))
+            if not pet_l: continue
+            conv_to = {l: c for c in pb["conv"] for l in cd.lanes_from({c[1]})}
+            for l in sorted(pb["add"] | set(conv_to) | (pb["pct"] & set(pet_l))):
+                c = conv_to.get(l)
+                ours = (["pet flat"] if l in pb["add"] else []) + (["pet +%"] if l in pb["pct"] and l in pet_l else []) + (
+                    [f"pet conversion {c[0]} -> {l} {c[2]:g}%"] if c and cd.lanes_from({c[0]}) & set(pet_l) else [])
+                if ours: out.append({x: v for x, v in dict(unit=o["name"], kind="booster/producer", lane=l, ours=ours,
+                                                           theirs=pet_l, needs=needs).items() if v})
+            if pb["all"] and k not in skip_all:
+                out.append({x: v for x, v in dict(unit=o["name"], kind="booster/producer", lane="All (pets)",
+                                                  ours=["+%"], theirs=pet_l, needs=needs).items() if v})
     return out
 
 def reached(src, reach):
@@ -795,8 +1056,58 @@ def unit_index():
                     idx.setdefault(a, []).append(dict(u, node=nm, via=ms[p]["name"]))
     return idx
 
+def merge_profile(s, a):
+    s["hit"] = set(s["hit"]) | a["hit"]; s["dot"] = set(s["dot"]) | a["dot"]
+    s["pct"] = set(s["pct"]) | a["pct"]; s["dpct"] = set(s["dpct"]) | a["dpct"]
+    s["rr"] = list(s["rr"]) + [x for x in a["rr"] if x not in s["rr"]]
+    s["deb"] = list(dict.fromkeys(list(s["deb"]) + list(a["deb"])))
+    for k, v in a["debv"].items(): s["debv"][k] = max(s["debv"].get(k, 0), v)
+
+def deals_itself(s):
+    """A node in a buff role whose record delivers its own hits to enemies: an attack-buff Class (Devastation's
+    Skill_BuffAttackRadiusDrop, Heart of Wrath's SkillSecondary_BuffAttackRadiusDuration) or an enemy debuff carrying
+    damage (Spectral Wrath's SkillBuff_Debuf burst). Its flat damage is its own hit, never a boost to your weapon
+    skills."""
+    if not (s["hit"] or s["dot"]): return False
+    recs = cd.chain(s["path"])
+    return any("BuffAttack" in (r.get("Class") or "") for _, r in recs) or any(
+        (r.get("debufSkill") or "Debuf" in (r.get("Class") or "")) and any(
+            cd.RE_DMG.match(f) and not f.endswith("Modifier") and cd.top(v) for f, v in r.items()) for _, r in recs)
+
+def prepare(ms):
+    """Unit-side corrections to the shared skill model (combo_dossiers stays as the guides read it):
+    - a form's granted attacks are its damage (B1: Werewolf, Wereraven);
+    - a player-scaled summon deals only its own creatures' skills, not the pet skills its modifiers bring (Blood
+      Pact's +% Bleeding on Wendigo Totem, Celestial Presence's RR on the Guardian), as dmg_chain reads it;
+    - a buff-role node that hits enemies itself deals damage, it is not a boost (deals_itself)."""
+    for s in ms.values():
+        for g in grants(s["path"]):
+            a = cd.analyse(g)
+            merge_profile(s, a)
+            s["weapon_pct"] = max(s["weapon_pct"] or 0, a["weapon_pct"] or 0)
+            s["conv"] = list(s["conv"]) + [c for c in a["conv"] if c not in s["conv"]]
+        if s["role"] == "summon" and s.get("scaled"):
+            a = cd.analyse(s["path"])
+            for k in ("hit", "dot", "pct", "dpct"): s[k] = set(a[k])
+            s["rr"], s["deb"], s["debv"] = list(a["rr"]), list(a["deb"]), dict(a["debv"])
+            merge_profile(s, cd.pet_profile([ps for ps in cd.PET_ABILITIES.get(s["path"], []) if ps not in MOD_PET_SKILLS]))
+        # a modifier of a debuff aura (Night's Chill under Veil of Shadow) is copied into the enemy debuff: its damage
+        # is the aura's hit, never a buff's flat damage
+        par = ms.get(s["parent"])
+        if s.get("buff") and par and s["role"] in cd.CHILD_ROLES and cd.is_debuff_aura(par["path"]):
+            s["buff"] = s["global"] = False
+        if s.get("buff") and deals_itself(s):
+            s["buff"] = s["global"] = False
+            if s["role"] not in cd.CHILD_ROLES:
+                s["role"] = "attached" if s["parent"] in ms or s["path"] in {c for x in ms.values() for c in x["children"]} \
+                    else "attack"
+    return ms
+
 def units(cid):
     ms, bases, shared = members(cid)
+    prepare(ms)
+    buff_conv = [(k["name"], fr, to, pc) for k in ms.values() if k.get("buff") for fr, to, pc in soft_convs(k)
+                 if fr in cd.LANE and to in cd.LANE]
     facts ={s["path"]: [node_facts(ms, s, s)] + [node_facts(ms, ms[c], s) for c in s["children"]] for s in bases}
     for s_ in bases:
         for n_ in facts[s_["path"]][1:]:
@@ -884,15 +1195,22 @@ def units(cid):
         if any(pet_types(s)):
             P["identity"]["dealtBy"] = ("pet: its damage scales with pet bonuses (gear, devotions, auras that reach "
                                         "pets), not your own +%; enemy RR serves it like any of your skills")
+            if any(cd.RE_DMG.match(f) and not f.endswith("Modifier") and cd.top(v)
+                   for _, r in cd.chain(s["path"]) for f, v in r.items()):
+                # its own record hits too (Reap Spirit's strike, then the wraiths): two sides (adjudication R1)
+                P["identity"]["dealtBy"] = ("split: the cast's own hit is yours (your +% and conversions, normal rules); "
+                                            "the summoned pets deal theirs, scaled by pet bonuses (gear, devotions, auras "
+                                            "that reach pets), not your own +%; enemy RR serves both")
         if s.get("buff") or (not own_dmg and (s["pct"] or s["dpct"] or all_pct(s["path"]))):
-            fam = [s] + [k for k in kids if not is_tm(k)]   # what its modifiers add rides the same buff (Steel Resolve)
+            # what its modifiers add rides the same buff (Steel Resolve); a modifier that hits enemies itself (Spectral
+            # Wrath's burst) deals its own damage, it boosts nothing
+            fam = [s] + [k for k in kids if not is_tm(k) and k.get("buff", True) is not False]
             flat = cd.lanes_from(set().union(*[k["hit"] | k["dot"] for k in fam]))
             pct = cd.lanes_from(set().union(*[k["pct"] | k["dpct"] for k in fam]))
             if any(all_pct(k["path"]) for k in fam): pct = pct | {"All"}
-            # petBonusName (Bonds of Bysmiel / Manipulation): a bonus on every pet you own, +% all damage reaching only
-            # the real pets' lanes (user 2026-12-23)
-            pb = [raw_rec(b) for k in fam for b in [cd.rec(k["path"]).get("petBonusName")] if b]
-            pet_all = any(cd.top(r.get("offensiveTotalDamageModifier")) for r in pb)
+            # petBonusName (Bonds of Bysmiel / Manipulation, Soul Harvest's buff record): a bonus on every pet you own,
+            # +% all damage reaching only the real pets' lanes (user 2026-12-23)
+            pet_all = any(pet_bonus(k["path"])["all"] for k in fam)
             if pet_all: pct = pct | {"All (pets)"}
             rd = [retal_of(k["path"]) for k in fam]
             if any(d for d, _ in rd): flat = flat | {"Retaliation"}
@@ -901,14 +1219,13 @@ def units(cid):
                                  "itself; flat damage reaches weapon-damage attacks only, +% every skill of that lane; 'All' = +% to all "
                                  "damage, every lane")
             rel = []
-            for o in bases:
-                if o is s or o.get("buff"): continue
-                theirs = reached(lane_sources(ms, o), reach_of(s["path"]))
-                if retal_of(o["path"])[0]: theirs = {**theirs, "Retaliation": [(o["name"], "base")]}
-                for l in sorted((flat | pct) & set(theirs)):
+            for o, theirs, wpn_o in boost_targets(ms, bases, s, reach_of(s["path"])):
+                for l in sorted(((flat | pct) & set(theirs)) | (flat - {"Retaliation"} if wpn_o else set())):
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane=l,
-                                    ours=[x for x, on in (("flat", l in flat and bool(o["weapon_pct"])), ("+%", l in pct)) if on],
-                                    theirs=[f"{a} ({h})" for a, h in theirs[l]]))
+                                    ours=[x for x, on in (("flat", l in flat and (wpn_o if l != "Retaliation" else l in theirs)),
+                                                          ("+%", l in pct and l in theirs)) if on],
+                                    theirs=[f"{a} ({h})" for a, h in theirs[l]] if l in theirs else
+                                    [f"{o['name']} (weapon damage %)"]))
                 if "All" in pct and theirs:   # +% to all damage reaches every lane the unit deals
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane="All", ours=["+%"],
                                     theirs=sorted(theirs)))
@@ -916,26 +1233,17 @@ def units(cid):
                 if pet_all and pet_l:
                     rel.append(dict(unit=o["name"], kind="booster/producer", lane="All (pets)", ours=["+%"],
                                     theirs=pet_l))
-            # a node's pet bonus that adds or converts into a lane (Consecrated Blade: Physical -> Chaos plus flat Chaos
-            # on every pet) ties the base to each real pet unit through that node (user 2026-12-23)
-            for k in kids:
-                r = raw_rec(cd.rec(k["path"]).get("petBonusName") or "") if cd.rec(k["path"]).get("petBonusName") else {}
-                # the raw .dbr lists every field, most at zero: only the non-zero ones count
-                add = cd.lanes_from({t for f in r for m in [re.match(r"offensive(?!Slow)(\w+)Min$", f)]
-                                     if m and isinstance(r[f], (int, float, list)) and cd.top(r[f]) > 0
-                                     for t in [{"Life": "Vitality"}.get(m.group(1), m.group(1))] if t in cd.LANE})
-                conv = (cd.lanes_from({r["conversionOutType"]}) if r.get("conversionOutType") in cd.LANE
-                        and cd.top(r.get("conversionPercentage") or 0) > 0 else set())
-                for o in bases:
-                    if o is s: continue
-                    pet_l = sorted(l for l, v in lane_sources(ms, o).items() if any(h == "pet" for _, h in v))
-                    if not pet_l: continue
-                    for l in sorted(add | conv):
-                        ours = (["pet flat"] if l in add else []) + (
-                            [f'pet conversion {r["conversionInType"]} -> {l} {cd.top(r["conversionPercentage"]):g}%']
-                            if l in conv and r["conversionInType"] in pet_l else [])
-                        if ours: rel.append(dict(unit=o["name"], kind="booster/producer", lane=l, ours=ours,
-                                                 theirs=pet_l, needs=[k["name"]]))
+                # a toggle / buff converting all your damage counts like gear (D-035 (2), D-031 (3); Star Pact, Path of
+                # the Three): every unit dealing the converted lane gets the target lane
+                for k in fam:
+                    rel += conv_rel(o, theirs, k, None if k is s else [k["name"]])
+            for k in [k for k in kids if is_tm(k) and k.get("buff")]:
+                for o, theirs, _ in boost_targets(ms, bases, s, reach_of(s["path"])):
+                    rel += conv_rel(o, theirs, k, [k["name"]])
+            # a node's pet bonus that adds, raises or converts into a lane (Consecrated Blade: Physical -> Chaos plus
+            # flat Chaos on every pet; Mogdrogen's Pact: +% Physical) ties the base to each real pet unit through that
+            # node (user 2026-12-23, D-046)
+            rel += pet_bonus_rel(ms, bases, s, [s] + kids, skip_all=fam)
             P["relations"] = [r for r in rel if r["ours"]]
         else:
             # a buff inside a damage chain (Deadly Momentum under Cadence) counts like gear: its +% reaches the
@@ -949,44 +1257,64 @@ def units(cid):
                     pp = cd.pet_profile(["records/skills/" + ps.split("records/skills/")[-1]])
                     kpct = kpct | cd.lanes_from(pp["pct"] | pp["dpct"])
                 if all_pct(k["path"]): kpct = kpct | {"All"}
+                rk = retal_of(k["path"])              # its retaliation and +% retaliation (Emboldening Presence)
+                if rk[0]: kflat = kflat | {"Retaliation"}
+                if rk[1]: kpct = kpct | {"Retaliation"}
                 if not (kflat or kpct): continue
                 P.setdefault("selfBoosts", []).append(dict(node=k["name"], flat=sorted(kflat), pct=sorted(kpct)))
-                for o in bases:
-                    if o is s or o.get("buff"): continue
-                    theirs = reached(lane_sources(ms, o), "party" if party_mod else reach_of(k["path"]))
-                    if not theirs: continue
+                for o, theirs, wpn_o in boost_targets(ms, bases, s, "party" if party_mod else reach_of(k["path"])):
+                    if not theirs and not wpn_o: continue
                     ls = sorted(set(theirs)) if "All" in kpct else sorted((kflat | kpct) & set(theirs))
+                    ls = sorted(set(ls) | (kflat - {"Retaliation"} if wpn_o else set()))
                     for l in ls:
-                        ours = [x for x, on in (("flat", l in kflat and bool(o["weapon_pct"])),
-                                                ("+%", "All" in kpct or l in kpct)) if on]
+                        ours = [x for x, on in (("flat", l in kflat and (wpn_o if l != "Retaliation" else l in theirs)),
+                                                ("+%", ("All" in kpct or l in kpct) and l in theirs)) if on]
                         if ours:
                             P["relations"].append(dict(unit=o["name"], kind="booster/producer", lane=l, ours=ours,
-                                                       via=k["name"], theirs=[f"{a} ({h})" for a, h in theirs[l]]))
+                                                       via=k["name"], theirs=[f"{a} ({h})" for a, h in theirs[l]]
+                                                       if l in theirs else [f"{o['name']} (weapon damage %)"]))
+            P["relations"] += pet_bonus_rel(ms, bases, s, [s] + kids)
         # outside conversion (user 2026-12-21): gear that converts all of this unit's damage into a lane it lowers
         # resistance for (e.g. two items at 50% Elemental -> Aether / Chaos) makes its own cut raise its own damage, and
         # makes it a producer of that lane beside the units that reach it through a transmuter: then the cut benefits
         # both sides, as with the transmuted skill.
-        mine_dealt = set(mine) - set(my_rr)
+        # the unit as taken without a transmuter: a transmuter's own conversion is its state, not the unit's (Scion of
+        # Dreeg's Vitality / Acid on the Guardian)
+        tm_names = {k["name"] for k in kids if is_tm(k)}
+        mine_nt = {l for l, v in mine.items() if any(a not in tm_names for a, _ in v)}
+        mine_dealt = mine_nt - set(my_rr)
         ext = {}
-        for l in sorted(set(my_rr) - set(mine)):
-            frm = "Elemental (Fire + Cold + Lightning)" if mine_dealt and mine_dealt <= ELEMENTAL else " + ".join(sorted(mine_dealt))
+        for l in sorted(set(my_rr) - mine_nt):
+            dealt = mine_dealt or mine_nt - {l}     # every lane it deals is cut already: all of them (the Guardian)
+            frm = "Elemental (Fire + Cold + Lightning)" if dealt and dealt <= ELEMENTAL else " + ".join(sorted(dealt))
             ext[l] = dict(convertAllOf=frm, to=l, cut=my_rr[l],
                           joins=[dict(unit=r["unit"], via=r.get("needs") or "deals it") for r in rel
                                  if r["kind"] == "consumer/producer" and r["lane"] == l],
                           gearSources={fr: n for (fr, to), n in sorted(gear_conversions().items())
                                        if to == l and (fr in mine_dealt or fr == "Elemental" and mine_dealt <= ELEMENTAL)},
+                          # a toggle / buff converting your damage counts like gear (D-035 (2), D-031 (3), X3)
+                          skillSources=[f"{nm} {fr} -> {to} {pc:g}%" for nm, fr, to, pc in buff_conv
+                                        if nm != s["name"] and l in cd.lanes_from({to}) and
+                                        (cd.lanes_from({fr}) & dealt)] or None,
                           condition="outside sources must convert 100% of this unit's damage into the lane; "
                                     "the split may go to one or several such lanes")
+        for v in ext.values():
+            if not v["skillSources"]: del v["skillSources"]
         if ext: P["ifConverted"] = ext
         # investment stance (user 2026-12-21, D-032): a chain is taken whole when every link supports the build;
         # dropping a link must be justified. A support that strengthens what the base already does (its lanes, +% on
         # them, its area or duration) is chain-default; one whose only effects sit outside the base's lanes is fully
         # optional; a transmuter is taken only when its change is wanted.
         base_l = set(cd.lanes_of(s)) | cd.lanes_from(set().union(*pet_types(s)))
+        base_hits = bool(s["hit"] or s["weapon_pct"] or pet_types(s)[0])
+        boost = "boost" in P["identity"]
+        b_hit, b_dot = set(s["hit"]) | set(s["pct"]), set(s["dot"]) | set(s["dpct"])
         for n in nodes[1:]:
             ld = n.get("laneDelta") or {}
             k = ms[next(c for c in s["children"] if ms[c]["name"] == n["name"])]
             k_l = cd.lanes_from(k["hit"] | k["dot"] | set().union(*pet_types(k)))
+            if gives_buff(k) and not s["weapon_pct"] and not boost and not pet_node(s["path"]):
+                k_l = set()                       # a buff's flat damage never reaches a base without weapon damage %
             strengthens = [x for x, ok in (
                 ("deals damage in the base's lanes", bool(k_l & base_l)),
                 ("+% to the base's damage", bool(cd.lanes_from(set(ld.get("boosts") or [])) & base_l)),
@@ -998,13 +1326,35 @@ def units(cid):
                 ("shorter cooldown", top_neg(cd.rec(k["path"]).get("cooldownTime"))),
                 ("lower cooldown", bool(ld.get("cooldown"))), ("more charges", "charges" in ld),
                 ("chance to reset the cooldown", "cooldownResetChance" in ld),
-                ("strengthens the ally buff " + str(ld.get("allyBuff")), bool(ld.get("allyBuff")))) if ok]
+                ("strengthens the ally buff " + str(ld.get("allyBuff")), bool(ld.get("allyBuff"))),
+                # D-050 / X1: crit damage on the base's own hits, more targets, a wider blast strengthen the base
+                ("crit damage on the base's hits", base_hits and not boost and any(
+                    cd.top(r.get("offensiveCritDamageModifier")) > 0 for _, r in own_chain(k["path"]))),
+                ("more targets", "targets" in ld),
+                ("wider area", "area" not in ld and adds_to_base(k["path"]) and any(
+                    cd.top(cd.rec(k["path"]).get(x)) > 0 for x in ("explosionRadius", "projectileExplosionRadius"))))
+                if ok]
             if n["optionality"] == "either-or" or k["role"] == "transmuter":
                 n["stance"] = dict(kind="transmuter", why="changes the skill; take it only when that change is wanted")
             elif strengthens:
                 n["stance"] = dict(kind="chain-default", why=strengthens,
                                    offLane=[f"-{r['value']}% {r['type']} resistance" for r in ld.get("rr") or []]
                                            + [x["effect"] for x in ld.get("debuffs") or []] or None)
+            elif boost:
+                # a boost base deals nothing: say how the link sits against what the base boosts (A3: Elemental Balance
+                # and Overload act on the damage over time of the lanes Iskandra's Elemental Exchange raises as hits)
+                k_h, k_d = set(k["hit"]) | set(k["pct"]), set(k["dot"]) | set(k["dpct"])
+                on = cd.lanes_from(k_h | k_d) & cd.lanes_from(b_hit | b_dot)
+                dl = cd.lanes_from(k_d) & cd.lanes_from(b_hit) - cd.lanes_from(b_dot)
+                if dl and not cd.lanes_from(k_h) & cd.lanes_from(b_hit):
+                    why = ("the base deals nothing and boosts hits; this acts on the damage over time of those lanes: " +
+                           ", ".join(sorted(t for t in k_d if cd.LANE.get(t) in dl or t == "Elemental")))
+                elif on:
+                    why = "the base deals nothing; this adds to lanes it boosts: " + (identity(on) or "")
+                else:
+                    why = "the base deals nothing; this sits outside the lanes it boosts: " + ", ".join(
+                        ld.get("adds") or [x["effect"] for x in ld.get("debuffs") or []] or ["utility"])
+                n["stance"] = dict(kind="fully optional", why=why)
             else:
                 n["stance"] = dict(kind="fully optional", why="its effects sit outside the base's lanes: " +
                                    ", ".join(ld.get("adds") or [x["effect"] for x in ld.get("debuffs") or []] or ["utility"]))
@@ -1098,7 +1448,10 @@ def paired(P, n):
     wp = next((r["weaponDamagePct"] for _, r in dmg_chain("records/skills/" + n["record"]) if r.get("weaponDamagePct")), None)
     if wp: t["weaponDamagePct"] = " / ".join(f"{at(wp, k)}%" for k in (1, n["maxRank"], n["ultimateRank"]))
     ally = (n.get("laneDelta") or {}).get("allyBuff")
+    ld = n.get("laneDelta") or {}
     for x in n["tooltip"]:
+        # a cooldown reduction a modifier puts on its base is in the table already (cooldown, cooldownResetChance)
+        if x["field"] == "skillCooldownReduction" and (ld.get("cooldown") or ld.get("cooldownResetChance")): continue
         if x.get("ability") or x["field"] in ("skillTargetRadius", "skillActiveDuration", "cooldownCharges",
                 "skillManaCostReduction", "petLimit", "spawnObjectsTimeToLive") or re.match(
                 r"offensive(Slow|Proj).*Min$|character|defensive|offensive.*Modifier$|projectileLaunchNumber|offensive(Freeze|Stun|Knockdown|Confusion|Fear)|offensive\w*ReductionPercent"
@@ -1107,7 +1460,11 @@ def paired(P, n):
                 r"|offensive\w*ResistanceReduction\w*Min$|conversion|skillTargetAngle|skillTargetNumber|projectilePiercing"
                 r"|waveDistance|offensivePercentCurrentLife|damageAbsorption|retaliation|refreshDuration|skillLifePercent"
                 r"|(projectile)?[eE]xplosionRadius|projectileFragmentsLaunchNumberMin"   # thrown skills' blast and fragments (Demolitionist)
-                r"|onHitActivationChance|lifeMonitorPercent|skillChanceWeight|offensive(Disruption|Taunt)|skillManaCost$", x["field"]) or (
+                r"|onHitActivationChance|lifeMonitorPercent|skillChanceWeight|offensive(Disruption|Taunt)|skillManaCost$"
+                # targets / jumps, racial bonus, a buff's cooldown reduction, charges, a transmuter's summon lifetime,
+                # contagion, a reflect link (units adjudication 2026-12-25: O1, X2, A2, S1 / O3 / B5, R5, R6, R4)
+                r"|sparkMaxNumber|racialBonusPercentDamage|skillCooldownReduction$|skill(Combo)?Charge|modSpawnObjectsTimeToLive"
+                r"|contagion|linkLimit", x["field"]) or (
                 ally and re.match(r"offensive\w+Min$|retaliation", x["field"])):
             v = " / ".join([x["r1"], x["max"], x["ult"]]) if "r1" in x else x["max"]
             k = f'{x["ability"]}: {x["field"]}' if x.get("ability") else x["field"]   # Barrier and Rebuke share fields
@@ -1129,7 +1486,8 @@ def paired(P, n):
     if rm: t["removes"] = f'{rm["pct"]}% of the base\'s {rm["effect"]} removed'
     rc = n.get("laneDelta", {}).get("cooldownResetChance")
     if rc: t["cooldownResetChance"] = f'{rc["chance"]}% chance on use to cut the cooldown by {rc["cutPct"]}%'
-    if n.get("cooldown"): t["cooldown"] = f'{n["cooldown"]} s' 
+    if n.get("cooldownByRank"): t["cooldown"] = " / ".join(f'{fmt(v, "")} s' for v in n["cooldownByRank"])
+    elif n.get("cooldown"): t["cooldown"] = f'{n["cooldown"]} s'
     return t
 
 # One glossary served once with the whole set of briefs (user 2026-12-22; docs/units/GLOSSARY.json): the prose names

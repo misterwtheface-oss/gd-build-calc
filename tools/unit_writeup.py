@@ -34,7 +34,10 @@ def digest(b):
         if t.get(k): print(f" {k}:", j(t[k]))
     for lane, c in (t.get("ifConverted") or {}).items():
         print(f" ifConverted {lane}: cut {c['cut']} joins {[x['unit'] for x in c['joins']]} gear {c['gearSources']}")
-    full = t["spreads"][-1] if t["spreads"] else None
+    # the whole chain without a transmuter (the last spread may hold one: Ring of Steel, adjudication N8)
+    tm = {n["node"] for n in t["nodes"] if (n.get("stance") or {}).get("kind") == "transmuter"}
+    chain = sorted(n["node"] for n in t["nodes"][1:] if n["node"] not in tm)
+    full = next((x for x in t["spreads"] or [] if sorted(x["nodes"]) == chain), None)
     if full: print(" spread all nodes", full["nodes"], "soft:", j(full["soft"].get("ratio")), full["soft"].get("total"),
                    "dot:", j(full["soft"].get("dotPerApplication")))
     rel = {}
