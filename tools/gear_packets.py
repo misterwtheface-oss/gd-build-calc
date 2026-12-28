@@ -427,6 +427,85 @@ def unit_files(P):
     walk(P)
     return sorted(out)
 
+# ---------------------------------------------------------------- gear brief (D-052, user 2026-12-26)
+# Same shape as the mastery unit brief (unit_packets.BRIEF): JSON served to the writing agent as is, the packet is its
+# table. A skill modifier is written in that skill's own terms, so the brief carries each linked unit's signed-off
+# primary text (skillTerms); combos stay in the table, never in prose.
+GEAR_COMMON = dict(
+    stance=["Whole mastery first (D-049): a + to a whole mastery names the item's main mastery; + to single skills or "
+            "a modifier from another mastery is a real, viable support but secondary.",
+            "Defence: resistances only, one plain line ('Defence: ...'); do not weigh Defensive Ability or health.",
+            "Name exactly the lanes a +% raises (profile.pct); write Elemental as Elemental where the record says so.",
+            "A granted proc deals its own damage with the wearer's stats; say its trigger and chance (granted.trigger, "
+            "chance), never how often it fires in practice."],
+    style=["write resistance reduction as 'RR' (e.g. 'Pierce RR'), never 'cut' or 'lowers'"],
+    mustNot=["judge worth or rank the item against other items ('worth it', 'best', 'weak', 'BiS')",
+             "state a number or mechanic not in the table",
+             "name other items, devotions or class combos (combos live in the table)",
+             "mention random affixes (only the item's fixed part is in scope, D-048)"],
+)
+GEAR_BRIEF = dict(
+    intent="Say what this item does for a build: the mastery it mainly serves, the skills it raises or changes, the "
+           "damage it leans to (lanes, hit vs over time, attack vs cast), then what each higher tier adds or drops. "
+           "Role, never worth.",
+    limits=dict(mainChars=300, tierChars=150),
+    mustCover=dict(
+        main=["+ to a whole mastery first: that is its main mastery (facts.mainMastery, facts.masteries)",
+              "+ skills grouped by mastery, as secondary support (facts.skills)",
+              "each skill modifier in that skill's own terms, from its unit write-up (skillTerms), e.g. 'turns Bloody "
+              "Pox to Vitality'",
+              "a granted skill: hotbar or proc, trigger and chance, the damage it deals (facts.granted)",
+              "stats as one set of lanes, hit vs over time (facts.profile); an item-wide conversion (facts.conversion); "
+              "pet bonus, retaliation and racial bonus when present",
+              "set membership by name only (set.name): the set's own brief carries its bonuses"],
+        tier=["what the tier adds or drops (tiers[i].delta) and whether that moves its main mastery or its lanes"]),
+    output=dict(main=dict(text="<=300 chars", evidence=["table key or cite"]),
+                tiers=[dict(tier="Mythical / Empowered / Awakened (only tiers with a delta)", text="<=150 chars",
+                            evidence=["table key or cite"])]),
+    **GEAR_COMMON,
+)
+SET_BRIEF = dict(
+    intent="Say what the full set builds toward: the mastery it mainly serves, the skills it raises or changes and the "
+           "damage it leans to, then per bonus step what that step adds. Role, never worth.",
+    limits=dict(mainChars=300, stepChars=150),
+    mustCover=dict(
+        main=["the main mastery (mainMastery) and the skills it raises, grouped by mastery, across all steps",
+              "the damage lanes and kind the full set leans to"],
+        step=["what that bonus step adds (stepAdds[i]; bonuses[i] is the running total): + masteries / skills, modifiers in the skill's own terms "
+              "(skillTerms), granted skills with trigger and chance, conversion, +% lanes, retaliation"]),
+    output=dict(main=dict(text="<=300 chars", evidence=["table key or cite"]),
+                steps=[dict(pieces="n (every bonuses[i].pieces)", text="<=150 chars", evidence=["table key or cite"])]),
+    **GEAR_COMMON,
+)
+
+def skill_terms(P):
+    """Each linked mastery unit's signed-off primary text: the words a modifier on it is written in."""
+    out = {}
+    for f in unit_files(P):
+        w = load_unit(f) or {}
+        wu = w.get("writeup")
+        out[f] = wu["primary"]["text"] if wu else "not written yet"
+    return out
+
+def added(prev, cur):
+    """What cur holds that prev does not (a changed value counts whole): a set step's own bonus, not its running total."""
+    if isinstance(cur, dict) and isinstance(prev, dict):
+        out = {k: (added(prev[k], v) if k in prev else v) for k, v in cur.items() if prev.get(k) != v}
+        return {k: v for k, v in out.items() if v not in ({}, [], None)}
+    if isinstance(cur, list) and isinstance(prev, list):
+        return [x for x in cur if x not in prev]
+    return cur
+
+def brief(P):
+    B = dict(brief=P["kind"], unit=P["unit"], group=P["group"], packet=P["hash"],
+             **(SET_BRIEF if P["kind"] == "set" else GEAR_BRIEF))
+    B["table"] = {k: v for k, v in P.items() if k not in ("hash", "file", "unit", "kind", "group")}
+    if P["kind"] == "set":
+        # bonuses[] are running totals (the game's own tooltip); each step line writes only what its step adds
+        B["table"]["stepAdds"] = [dict(added(a, b), pieces=b["pieces"]) for a, b in zip([{}] + P["bonuses"], P["bonuses"])]
+    B["skillTerms"] = skill_terms(P)
+    return B
+
 def build(only=None):
     os.makedirs(OUT, exist_ok=True)
     index, by_unit, n = {}, defaultdict(list), 0
@@ -443,6 +522,8 @@ def build(only=None):
         os.makedirs(os.path.join(OUT, P["group"]), exist_ok=True)
         with open(os.path.join(OUT, rel + ".json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(P, f, indent=1, ensure_ascii=False)
+        with open(os.path.join(OUT, rel + ".brief.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(brief(P), f, indent=1, ensure_ascii=False)
         index[rel] = dict(unit=P["unit"], group=P["group"], rarity=P.get("rarity"), slot=P.get("slot"),
                           hash=P["hash"], combos=[c["combo"] for c in (P.get("facts") or P).get("combos", [])][:5])
         for u in unit_files(P): by_unit[u].append(rel)
