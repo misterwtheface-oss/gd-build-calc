@@ -122,7 +122,8 @@ def unit_model(P, W, ms):
     trans = []
     for tn, side in (I.get("withTransmuter") or {}).items():
         l, w, r = side_lanes(side)
-        trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r)))
+        trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r),
+                          swap=(I.get("transmuterSwap") or {}).get(tn)))
     # ownership comes from the packet (identity.owners, unit_packets.owners_of, D-055): lane -> the nodes that give it;
     # an effect the base does not give itself is shown "with <node>" (it reaches the skill only while that node is
     # taken: Field Command boosts all damage with Squad Tactics, War Cry lowers every resistance with Terrify)
@@ -259,8 +260,23 @@ def lane_lines(u, via):
     elif full and full != base: L.append(dict(w=w if base else [], lanes=full))
     for t in u["trans"]:
         if t["lanes"] and t["n"] not in moved and t["name"] not in (base, full):
-            L.append(dict(w=[t["n"]], lanes=t["name"]))
+            L.append(dict(w=[t["n"]], lanes=swap_text(t, u) or t["name"]))
     return L
+
+
+def swap_text(t, u):
+    """A transmuter is a replacement (user 2026-12-29): what it drops and gains against the unit with its other
+    supports, the rest untouched (identity.transmuterSwap): "replaces Aether with Cold" (Gravechill)."""
+    sw = t.get("swap") or {}
+    order = [p.strip() for p in u["name"].split("+")]
+    rank = lambda x: order.index(x) if x in order else len(order)
+    dots = {"Internal Trauma", "Burn", "Frostburn", "Electrocute", "Poison", "Vitality Decay", "Bleeding"}
+    d = sorted(sw.get("drops") or [], key=rank)
+    g = sorted(sw.get("gains") or [], key=lambda x: (x in dots, x))   # hits first, then their damage over time
+    if d and g: return f"replaces {' + '.join(d)} with {' + '.join(g)}"
+    if g: return "+ " + " + ".join(g)
+    if d: return "drops " + " + ".join(d)
+    return ""
 
 
 def options(u):

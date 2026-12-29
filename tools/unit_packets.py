@@ -1435,6 +1435,25 @@ def units(cid):
                                   dotPerApplication=[alone["soft"].get("dotPerApplication"), full["soft"].get("dotPerApplication")],
                                   area=[ld_["area"]["soft"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "area" in ld_],
                                   duration=[ld_["duration"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "duration" in ld_])
+        # a transmuter is a replacement (user 2026-12-29): against the unit with its other supports, the types it drops
+        # and the types it gains; everything else stays (Drain Essence with Gravechill: drops Aether, gains Cold; its
+        # Vitality is Decomposition's and is untouched)
+        I_ = P["identity"]
+        side_t = lambda sd: ({x.strip() for x in ((sd or {}).get("hits") or "").split("+") if x.strip()}
+                             | set((sd or {}).get("dots") or []))
+        full_t = side_t((I_.get("sides") or {}).get("withSupports"))
+        if I_.get("withTransmuter") and full_t:
+            # a conversion into a type the unit already deals still names it as gained (Volcanic Might: Physical and
+            # Internal Trauma into Fire)
+            # its damage over time follows (Internal Trauma -> Burn with Physical -> Fire)
+            DOT_OF = {"Physical": "Internal Trauma", "Fire": "Burn", "Cold": "Frostburn", "Lightning": "Electrocute",
+                      "Acid": "Poison", "Vitality": "Vitality Decay"}
+            conv_to = lambda tn: {x for k in kids if k["name"] == tn for fr, to, _ in k["conv"]
+                                  for x in (to, DOT_OF.get(to) if DOT_OF.get(fr) in full_t else None) if x}
+            I_["transmuterSwap"] = {tn: dict(drops=sorted(full_t - side_t(sd)),
+                                             gains=sorted((side_t(sd) - full_t) | (conv_to(tn) & side_t(sd))
+                                                          if full_t - side_t(sd) else side_t(sd) - full_t))
+                                    for tn, sd in I_["withTransmuter"].items() if sd and side_t(sd)}
         own = owners_of(ms, s, kids, nodes, "boost" in P["identity"])
         P["identity"]["owners"] = own
         # a booster relation that only a supporting node gives names that node (D-055)
