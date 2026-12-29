@@ -88,6 +88,7 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   merges the prose in `docs/single/<mastery>.prose.json` into `docs/single/<mastery>.md` and `singles.js` (the app
   shows it in place of the DAT-22 reference; run by build-data.mjs after the combo guides). `brief <Mastery>` prints a
   prose session's input (facts + every unit write-up); `check` flags missing, over-length or stale prose.
+- **Prose agent batches (D-054, D-055):** `single_page.py check <Mastery> --file <draft>` validates a draft outside `docs/single`; `python tools/prose_review.py <workflow journal.jsonl> <scratch dir> <out.md> [--install] [--briefs B --drafts D]` collects the reviewers' reports into a review markdown, checks each merged draft (lengths, facts hash, bold names in the brief) and installs the passing ones.
 - **Gear packets (DAT-53, D-048):** `python tools/gear_packets.py [--item "<name>"]` writes one facts packet per gear
   unit (item family: level bands + Empowered / Mythical / Awakened tiers with what each tier adds or drops; medals,
   relics, components, augments; each set its own unit) to `docs/gear/<group>/<slug>.json`, plus `index.json` and
