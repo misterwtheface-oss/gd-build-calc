@@ -2312,15 +2312,15 @@
     // a facts row only when it has entries (user 2026-12-29: no "none" rows)
     const dd = (head, body) => (body ? `<dt>${head}</dt><dd>${body}</dd>` : "");
     // a skill with the supporting nodes that give the effect (it reaches the skill only while the node is taken)
-    const withOn = (xs) => xs.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")).join(", ");
+    const withOn = (xs) => xs.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(" or ")}</span>` : "")).join(", ");
     out.push(`<div class="dz-card"><div class="dz-card-h">Weapons</div><dl class="dz-dl">${dd("Weapon damage", P.weapon.skills.length && names(P.weapon.skills))}
       ${P.weapon.needs.map((x) => `<dt>Needs ${esc(x.label)}</dt><dd>${x.skills.map((n) => {
         const m = /^(.*) \((.*)\)$/.exec(n); return m ? `${sk(m[1])} <span class="dz-note">${esc(m[2])}</span>` : sk(n);
       }).join(", ")}</dd>`).join("")}</dl></div>`);
     for (const r of P.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div><dl class="dz-dl">
-      ${dd("Deals", r.deals.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")
+      ${dd("Deals", r.deals.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(" or ")}</span>` : "")
         + (x.pet ? ` <span class="dz-tag">pet</span>` : "")).join(", "))}
-      ${dd("Boosts", r.boosts.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")).join(", "))}
+      ${dd("Boosts", withOn(r.boosts))}
       ${dd("Lowers resistance", r.rr.length && withOn(r.rr))}</dl></div>`);
     if (P.all.boosts.length || P.all.rr.length) out.push(`<div class="dz-card"><div class="dz-card-h">All damage</div><dl class="dz-dl">
       ${dd("Boosts", P.all.boosts.length && withOn(P.all.boosts))}${dd("Lowers resistance", P.all.rr.length && withOn(P.all.rr))}</dl></div>`);
@@ -2342,9 +2342,9 @@
           // one line per lane change: the base, then "with <node>: ..." for what a node or transmuter adds
           [...x.lines.map((l) => (l.w.length ? `<span class="muted">with ${l.w.map(esc).join(", ")}:</span> ` : "") + esc(l.lanes)),
             [x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
-            ...x.boostsWith.map((g) => `<span class="muted">with ${g.w.map(esc).join(", ")}:</span> boosts ${esc(g.lanes.join(", "))}`),
+            ...x.boostsWith.map((g) => `<span class="muted">with ${g.w.map(esc).join(" or ")}:</span> boosts ${esc(g.lanes.join(", "))}`),
             x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`, x.rrAll && "lowers every resistance",
-            ...(x.rrWith || []).map((g) => `<span class="muted">with ${g.w.map(esc).join(", ")}:</span> lowers ${esc(g.lanes.join(", "))} resistance`),
+            ...(x.rrWith || []).map((g) => `<span class="muted">with ${g.w.map(esc).join(" or ")}:</span> lowers ${esc(g.lanes.join(", "))} resistance`),
             x.needs.length && `needs ${esc(x.needs.join(", "))}`,
             x.note && esc(x.note)].filter(Boolean).join(" · ")].filter(Boolean).join("<br>"))).join("")}</ul></div>`);
     }

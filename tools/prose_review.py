@@ -13,12 +13,18 @@ APP = os.path.dirname(HERE)
 
 
 def reviews(journal):
-    out = []
+    """Reviewer reports, one per mastery: a merge batch (mergedFile, deltas, errorsFound) or a revise-and-verify batch
+    (file, changes, problems; the verifier's report comes after the reviser's in the journal, so the last one wins)."""
+    out = {}
     for line in open(journal, encoding="utf-8"):
         o = json.loads(line)
         v = o.get("result") if o.get("type") == "result" else None
-        if isinstance(v, dict) and "mergedFile" in v: out.append(v)
-    return out
+        if isinstance(v, dict) and ("mergedFile" in v or ("file" in v and "changes" in v)) and v.get("mastery"):
+            out[v["mastery"]] = dict(agreement=v.get("agreement", ""), deltas=v.get("deltas", []),
+                                     errorsFound=v.get("errorsFound") or v.get("problems") or [],
+                                     changes=v.get("changes", []), openQuestions=v.get("openQuestions", []),
+                                     mastery=v["mastery"])
+    return list(out.values())
 
 
 def verify(m, scr, bd="briefs", dd="drafts"):
@@ -51,8 +57,12 @@ def main():
               + (f" | bold not in brief: {miss}" if miss else ""))
         if a.install and ok:
             shutil.copyfile(f, os.path.join(APP, "docs", "single", f"{m.lower()}.prose.json"))
-        md += [f"## {m}", "", f"**Agreement:** {r['agreement']}", "", "**Where the drafts differed:**"]
-        md += [f"- *{d['section']}*: {d['difference']} **Verdict:** {d['verdict']}" for d in r["deltas"]]
+        md += [f"## {m}", ""]
+        if r["agreement"]: md += [f"**Agreement:** {r['agreement']}", ""]
+        if r["deltas"]:
+            md += ["**Where the drafts differed:**"]
+            md += [f"- *{d['section']}*: {d['difference']} **Verdict:** {d['verdict']}" for d in r["deltas"]]
+        if r["changes"]: md += ["**Changes:**"] + [f"- {c}" for c in r["changes"]]
         md += ["", "**Errors caught (fixed in the merge):**"] + [f"- {e}" for e in r["errorsFound"]]
         md += ["", "**Open questions:**"] + [f"- {q}" for q in r["openQuestions"]] + [""]
     with open(a.out, "w", encoding="utf-8", newline="\n") as fh:

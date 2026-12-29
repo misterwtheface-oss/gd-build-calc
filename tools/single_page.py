@@ -16,7 +16,6 @@ import argparse, hashlib, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import combo_dossiers as C   # one copy of the lane map, mastery ids and record weapon flags
-import unit_packets as UP    # per-node record readers: +% all damage, Bonus to All Pets, retaliation
 
 APP = C.APP
 UNITS = os.path.join(APP, "docs", "units")
@@ -124,49 +123,26 @@ def unit_model(P, W, ms):
     for tn, side in (I.get("withTransmuter") or {}).items():
         l, w, r = side_lanes(side)
         trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r)))
-    boost = I.get("boost") or {}
-    bl = set(boost.get("pct") or []) | set(boost.get("flat") or [])
-    # the packet merges a boost's base and modifiers: a lane the base record does not boost is "with <node>"
-    # (Pneumatic Burst boosts Pierce; Fire, Cold and Lightning with Elemental Awakening)
-    nb = lambda nm: {l for t in set().union(*(ms.get(nm, {}).get(k) or set() for k in ("pct", "dpct", "hit", "dot")))
-                     for l in type_lanes(t)}
-    own = nb(b["name"])
-    boost_by = {}
-    for l in bl - own:
-        on = [n["name"] for n in P["nodes"][1:] if l in nb(n["name"])]
-        if on: boost_by[l] = on
-    # every effect belongs to the node that owns it and reaches the skill only while that node is taken (user
-    # 2026-12-29: Field Command boosts all damage only with Squad Tactics; War Cry lowers every resistance only with
-    # Terrify). Owner lists: [] = the base skill itself, else the supporting nodes that give it.
-    rr, rr_all, rr_by, rr_all_by, rr_list = set(), False, {}, None, []
+    # ownership comes from the packet (identity.owners, unit_packets.owners_of, D-055): lane -> the nodes that give it;
+    # an effect the base does not give itself is shown "with <node>" (it reaches the skill only while that node is
+    # taken: Field Command boosts all damage with Squad Tactics, War Cry lowers every resistance with Terrify)
+    O = I.get("owners") or {}
+    OB, OL = O.get("boosts") or {}, O.get("lowers") or {}
+    via = lambda v: [] if b["name"] in v else list(v)
+    SPECIAL = ("All", "All (pets)", "Retaliation")
+    bl = set(OB)
+    boost_by = {l: via(v) for l, v in OB.items() if l not in SPECIAL and via(v)}
+    rr = {l for l in OL if l != "All"}
+    rr_all, rr_all_by = "All" in OL, via(OL.get("All") or [])
+    rr_by = {l: via(v) for l, v in OL.items() if l != "All" and via(v)}
+    # each flat / debuff cut with its value, for the cut-competition notes (rr_compete)
+    rr_list = []
     for n in P["nodes"]:
         for x in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
-            t = x.get("type") if isinstance(x, dict) else x
-            mine = n is b
             if isinstance(x, dict):
-                rr_list.append(dict(t=t, kind=x.get("kind"), v=x.get("value"), node=n["name"], base=mine))
-            if t == "All":
-                rr_all = True
-                rr_all_by = [] if mine or rr_all_by == [] else (rr_all_by or []) + [n["name"]]
-            for l in type_lanes(t):
-                rr.add(l)
-                if mine: rr_by[l] = []
-                elif rr_by.get(l) != []: rr_by.setdefault(l, []).append(n["name"])
-    for t in I.get("supports") or []:   # a lane the packet lists with no node behind it stays the base's
-        for l in type_lanes(t):
-            if l not in rr: rr.add(l); rr_by[l] = []
-        if t == "All" and not rr_all: rr_all, rr_all_by = True, []
-    # +% all damage, Bonus to All Pets and +% retaliation read per node from its records (the packet merges them).
-    # An attack's own modifier stays local to that attack (Rending Force, Dread: scope follows the source, D-0xx).
-    local = b["role"] in ("attack", "default attack", "WPS")
-    owners = dict(all=[], pets=[], retal=[])
-    for n in P["nodes"]:
-        sk = ms.get(n["name"])
-        if not sk: continue
-        if UP.all_pct(sk["path"]) and (n is b or sk.get("global") or not local): owners["all"].append(n["name"])
-        if UP.pet_bonus(sk["path"])["all"]: owners["pets"].append(n["name"])
-        if UP.retal_of(sk["path"])[1]: owners["retal"].append(n["name"])
-    own_by = lambda k: None if not owners[k] else [] if b["name"] in owners[k] else owners[k]
+                rr_list.append(dict(t=x.get("type"), kind=x.get("kind"), v=x.get("value"), node=n["name"], base=n is b))
+    owners = {"all": OB.get("All") or [], "pets": OB.get("All (pets)") or [], "retal": OB.get("Retaliation") or []}
+    own_by = lambda k: via(owners[k])
     pet = str(I.get("dealtBy", "")).startswith("pet")
     split = str(I.get("dealtBy", "")).startswith("split")   # Reap Spirit: the cast hit is yours, the spirits are pets
     rec = C.SK.get("records/skills/" + b["record"], {})
@@ -188,13 +164,12 @@ def unit_model(P, W, ms):
     u = dict(n=P["unit"], name=full.get("name") or ident(full_l | base_l, base_w or full_w, base_r or full_r), role=b["role"], cd=b.get("cooldown") or 0, lasts=b.get("lasts") or 0, main=b.get("main"),
              base=base_l, lanes=full_l | base_l, weapon=base_w or full_w, retal=base_r or full_r, added=added,
              trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")}, boostBy=boost_by,
-             boostAll=bool(owners["all"]), boostPets="All (pets)" in bl or bool(owners["pets"]),
-             boostRetal="Retaliation" in bl or bool(owners["retal"]),
-             allBy=own_by("all") or [], petsBy=own_by("pets") or [], retalBy=own_by("retal") or [],
-             rr=rr, rrAll=rr_all, rrBy={l: v for l, v in rr_by.items() if v}, rrAllBy=rr_all_by or [], rrList=rr_list, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
+             boostAll=bool(owners["all"]), boostPets=bool(owners["pets"]), boostRetal=bool(owners["retal"]),
+             allBy=own_by("all"), petsBy=own_by("pets"), retalBy=own_by("retal"),
+             rr=rr, rrAll=rr_all, rrBy=rr_by, rrAllBy=rr_all_by, rrList=rr_list, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
              pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
              exclusive=bool(ms.get(P["unit"], {}).get("exclusive")),
-             hash=P.get("hash"), writeup=W)
+             types=O.get("types") or {}, hash=P.get("hash"), writeup=W)
     u["cat"], u["sub"], u["note"] = categorize(u)
     u["places"] = placements(u)
     return u
@@ -248,6 +223,22 @@ def placements(u):
     return [(u["cat"], u["sub"], [], u["cd"] if u["cat"] == "active" else 0)]
 
 
+def node_adds(u):
+    """[(node, [types it adds that the base does not deal])] in the order of the full lane name, transmuters left out
+    (they have lines of their own)."""
+    T = u.get("types") or {}
+    order = [p.strip() for p in u["name"].split("+")]
+    base_t = {p.strip() for p in (u["baseName"] or "").split("+")}
+    tm = {t["n"] for t in u["trans"]}
+    out = {}
+    for t, owners in T.items():
+        if t in base_t or u["n"] in owners: continue
+        for n in owners:
+            if n not in tm: out.setdefault(n, []).append(t)
+    rank = lambda t: order.index(t) if t in order else len(order)
+    return sorted(((n, sorted(ts, key=rank)) for n, ts in out.items()), key=lambda x: rank(x[1][0]))
+
+
 def lane_lines(u, via):
     """The lanes of one listing, a line per change: the base skill, then "with <nodes>" for what its supporting nodes
     add, then "with <transmuter>" for each transmuter that re-types it. A transmuter that changes what the skill is
@@ -260,7 +251,12 @@ def lane_lines(u, via):
     w = [n for n in u["changers"] if n not in via]
     if via and u["changers"] and not w: base = ""   # the listing's own node makes the change (Nidalla's Justifiable Ends)
     L = [dict(w=[], lanes=base)] if base else []
-    if full and full != base: L.append(dict(w=w if base else [], lanes=full))
+    # each supporting node's line names only the types it adds (identity.owners.types, D-055): Cadence, "with Fighting
+    # Form: + Bleeding", "with Deadly Momentum: + Internal Trauma"
+    adds = node_adds(u) if base and full and full != base and not via else []
+    if adds:
+        L += [dict(w=[n], lanes="+ " + " + ".join(ts)) for n, ts in adds]
+    elif full and full != base: L.append(dict(w=w if base else [], lanes=full))
     for t in u["trans"]:
         if t["lanes"] and t["n"] not in moved and t["name"] not in (base, full):
             L.append(dict(w=[t["n"]], lanes=t["name"]))
@@ -395,11 +391,11 @@ def how_text(parts, al=None, s=None):
     for k, v in parts.items():
         if not v: continue
         if al.get(k):
-            out.append(whole[k] + (f" with {', '.join(alby[k])}" if alby.get(k) else "")); continue
+            out.append(whole[k] + (f" with {' or '.join(alby[k])}" if alby.get(k) else "")); continue
         g = {}
         for l in ordered(v): g.setdefault(tuple(by.get(k, {}).get(l) or ()), []).append(l)
         for w, ls in sorted(g.items(), key=lambda x: len(x[0])):
-            out.append(words[k].format(" + ".join(ls)) + (f" with {', '.join(w)}" if w else ""))
+            out.append(words[k].format(" + ".join(ls)) + (f" with {' or '.join(w)}" if w else ""))
     return "; ".join(out)
 
 
@@ -545,12 +541,12 @@ def md(page):
     w(f"- **Weapon damage** (takes on the weapon's and gear's flat damage): {', '.join(P['weapon']['skills']) or 'none'}")
     for x in P["weapon"]["needs"]: w(f"- **Needs {x['label']}:** {', '.join(x['skills'])}")
     w("\n### Damage types\n")
-    won = lambda xs: ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in xs)
+    won = lambda xs: ", ".join(x["n"] + (f" (with {' or '.join(x['on'])})" if x["on"] else "") for x in xs)
     w("| Lane | Deals | Boosts | Lowers resistance |\n|---|---|---|---|")
     for r in P["lanes"]:
-        d = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
+        d = ", ".join(x["n"] + (f" (with {' or '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
                       for x in r["deals"])
-        bo = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in r["boosts"])
+        bo = ", ".join(x["n"] + (f" (with {' or '.join(x['on'])})" if x["on"] else "") for x in r["boosts"])
         w(f"| **{r['lane']}** | {d or '-'} | {bo or '-'} | {won(r['rr']) or '-'} |")
     if P["all"]["boosts"] or P["all"]["rr"]:
         w("\n**All damage:** " + "; ".join(x for x in (
@@ -573,10 +569,10 @@ def md(page):
             for x in g["items"]:
                 bits = [(f"with {', '.join(l['w'])}: " if l["w"] else "") + l["lanes"] for l in x["lines"]]
                 if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
-                for g in x["boostsWith"]: bits.append(f"with {', '.join(g['w'])}: boosts " + ", ".join(g["lanes"]))
+                for g in x["boostsWith"]: bits.append(f"with {' or '.join(g['w'])}: boosts " + ", ".join(g["lanes"]))
                 if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
                 if x["rrAll"]: bits.append("lowers every resistance")
-                for g in x["rrWith"]: bits.append(f"with {', '.join(g['w'])}: lowers " + ", ".join(g["lanes"]) + " resistance")
+                for g in x["rrWith"]: bits.append(f"with {' or '.join(g['w'])}: lowers " + ", ".join(g["lanes"]) + " resistance")
                 if x["cd"]: bits.append(f"cooldown {x['cd']:g}s")
                 if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
                 if x["needs"]: bits.append("needs " + ", ".join(x["needs"]))

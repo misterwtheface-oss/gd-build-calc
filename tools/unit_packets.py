@@ -994,6 +994,74 @@ def transmuted(s, kids, t):
                 dots = {dot_name(to) if cd.LANE.get(d) in cd.lanes_from(src) else d for d in dots}
     return hits, dots
 
+def party_aura_lanes(path):
+    """Typed +% a pet modifier's party aura gives you (its buff sits on the pet's skill and reaches the party, the
+    same test as all_pct: Hellfire +% Fire / Chaos / Burn, Storm Spirit +% Elemental, Blood Pact +% Vitality /
+    Bleeding): the lanes it boosts for your own skills."""
+    # only an aura that reaches the party (or a buff the summon hands to allies: Arcane Empowerment's Barrier); a
+    # player-scaled summon's own attack modifier stays on that attack (Heavy Ordnance, Hellfire Mine, Biting Cold)
+    ps = cd.rec(path).get("petSkillName")
+    if not ps or not (cd.pet_mod_ally_buff(ps) or reach_of(ps) == "party"):
+        return set()
+    out = set()
+    for _, r in cd.chain("records/skills/" + ps.split("records/skills/")[-1]):
+        for f, v in r.items():
+            m = cd.RE_DMG.match(f)
+            if m and m.group(3) == "Modifier" and cd.top(v) > 0 and not r.get(f + "Chance"):
+                t = cd.DT[m.group(2)][1 if m.group(1) and cd.DT[m.group(2)][1] else 0]
+                out |= cd.lanes_from({t})
+            if f.startswith("retaliation") and re.search(r"(Min|Modifier)$", f) and "Mult" not in f and cd.top(v) > 0:
+                out.add("Retaliation")
+    return out
+
+def owners_of(ms, s, kids, nodes, boost):
+    """Who owns each effect of a unit (user 2026-12-29, D-055): lane -> the nodes that give it, the base first when it
+    gives it itself. An effect a supporting node gives reaches the skill only while that node is taken, optional or
+    not, so every consumer says "with <node>" when the base is not in the list (Field Command boosts all damage only
+    with Squad Tactics; War Cry lowers every resistance only with Terrify).
+      deals: lanes dealt (base, pet, a node's added damage, a conversion node's target lane)
+      boosts: +% or flat lanes granted to your other skills, plus "All" (+% all damage), "All (pets)" (Bonus to All
+        Pets +% all damage) and "Retaliation" (+% or flat retaliation)
+      lowers: lanes whose resistance it lowers, plus "All" (every resistance)
+    Boost scope follows the source (CONTEXT_MAP 'Damage bonus scope'): on a boost unit (buff / aura / passive) every
+    non-transmuter node of its buff counts; on an attack only a node that grants a buff of its own (Deadly Momentum),
+    an attack's own modifier stays local to it (Rending Force, Dread); a transformation's node counts (Form of the
+    Beast); a pet's party aura reaching you counts (all_pct: Emboldening Presence)."""
+    local = s["role"] in ("attack", "default attack", "WPS")
+    fam = [s] + list(kids)
+    add = lambda d, l, nm: d.setdefault(l, []).append(nm) if nm not in d.get(l, []) else None
+    deals = {l: [nm for nm, _ in v] for l, v in lane_sources(ms, s).items()}
+    # the same at damage-type level: a lane holds several types (Physical: Internal Trauma), and the node that adds
+    # a type is its owner even when the lane is the base's (Cadence: Internal Trauma with Deadly Momentum)
+    types = {}
+    for k in fam:
+        for t in set(k["hit"]) | set(k["dot"]) | set().union(*pet_types(k)):
+            add(types, t, k["name"])
+    boosts, lowers = {}, {}
+    for k in fam:
+        mine = k is s
+        gives = (boost and (mine or (not is_tm(k) and k.get("buff", True) is not False) or bool(k.get("buff")))) \
+            or (not boost and not mine and bool(k.get("buff")))
+        if gives:
+            for l in cd.lanes_from(k["pct"] | k["dpct"]) | (cd.lanes_from(k["hit"] | k["dot"]) if boost else set()):
+                add(boosts, l, k["name"])
+        if not mine:   # a pet's party aura reaching you (Hellfire, Storm Spirit, Blood Pact)
+            for l in party_aura_lanes(k["path"]): add(boosts, l, k["name"])
+        if all_pct(k["path"]) and (mine and boost or (not mine and (k.get("global") or not local)) or (mine and not local)):
+            add(boosts, "All", k["name"])
+        if pet_bonus(k["path"])["all"]: add(boosts, "All (pets)", k["name"])
+        # retaliation granted (flat) or raised (+%), under the same scope as the typed boosts
+        if any(retal_of(k["path"])) and (gives or (not mine and k.get("global"))): add(boosts, "Retaliation", k["name"])
+    for n in nodes:
+        for r in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
+            t = r["type"] if isinstance(r, dict) else r
+            for l in (["All"] if t == "All" else cd.lanes_from({t})):
+                add(lowers, l, n["name"])
+    order = lambda d: {l: sorted(v, key=lambda nm: nm != s["name"]) for l, v in sorted(d.items())}
+    return dict(deals=order(deals), types=order(types), boosts=order(boosts), lowers=order(lowers),
+                note="lane -> the nodes that give it; an effect the base does not give itself reaches the skill only "
+                     "while that node is taken: say 'with <node>' (D-055)")
+
 def rr_sources(ms, s, nodes):
     out = {}
     for n in nodes:
@@ -1367,6 +1435,13 @@ def units(cid):
                                   dotPerApplication=[alone["soft"].get("dotPerApplication"), full["soft"].get("dotPerApplication")],
                                   area=[ld_["area"]["soft"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "area" in ld_],
                                   duration=[ld_["duration"] for ld_ in (n.get("laneDelta") or {} for n in nodes[1:]) if "duration" in ld_])
+        own = owners_of(ms, s, kids, nodes, "boost" in P["identity"])
+        P["identity"]["owners"] = own
+        # a booster relation that only a supporting node gives names that node (D-055)
+        for r in P.get("relations") or []:
+            if r.get("kind") == "booster/producer":
+                w = own["boosts"].get(r["lane"]) or []
+                if w and s["name"] not in w: r["via"] = w
         P["buildFor"] = dict(boosts=sorted(set(P["identity"]["boost"]["flat"]) | set(P["identity"]["boost"]["pct"])),
                              orConvertsTo=None) if "boost" in P["identity"] else dict(deals=P["identity"]["withSupports"],
                              orConvertsTo=sorted(P.get("ifConverted") or []) or None)
@@ -1393,7 +1468,10 @@ BRIEF = dict(
                  "its kind (a spell that still wants gear damage: Flames of Ignaffar); never write that a skill without "
                  "weapon damage % takes no flat damage, the glossary's 'Flat damage' says so (D-043)",
                  "a pet unit (identity.dealtBy): the pet deals its damage, raised by pet bonuses and by auras that "
-                 "reach pets, not by your own +%; enemy RR serves it like your own skills (user 2026-12-23)"],
+                 "reach pets, not by your own +%; enemy RR serves it like your own skills (user 2026-12-23)",
+                 "ownership (identity.owners, D-055): credit the base only with what it gives itself; an effect "
+                 "only a supporting node gives is that node's, said 'with <node>' (War Cry lowers every resistance "
+                 "with Terrify, never War Cry alone)"],
         support=["what it changes on the base (damage added, +%, area, duration, debuffs, resistance reduction)",
                  "the new damage split with it (spreads: its +% applied, its added damage averaged)",
                  "how it shifts the unit's identity (e.g. Cold + Fire -> Elemental)",
