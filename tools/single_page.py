@@ -593,16 +593,17 @@ def cmd_brief(name):
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
-def cmd_check(only):
+def cmd_check(only, path=None):
     cache = all_units()
     bad = 0
     for c in C.MASTERY_IDS:
         A = C.mname(c)
         if only and A.lower() != only.lower(): continue
         page = build_page(c, cache)
-        if not os.path.exists(prose_path(A)):
+        pp = path or prose_path(A)
+        if not os.path.exists(pp):
             print(f"{A}: prose pending"); continue
-        P = jload(prose_path(A))
+        P = jload(pp)
         msg = []
         if P.get("facts") != page["facts"]: msg.append(f"stale (prose {P.get('facts')}, facts {page['facts']})"); bad = 1
         O = P.get("overview") or {}
@@ -622,9 +623,12 @@ if __name__ == "__main__":
     ap.add_argument("cmd", choices=["build", "brief", "check"])
     ap.add_argument("mastery", nargs="?")
     ap.add_argument("--only")
+    ap.add_argument("--file", help="check: validate this prose file instead of docs/single/<mastery>.prose.json (drafts)")
     a = ap.parse_args()
     if a.cmd == "build": cmd_build(a.only or a.mastery)
     elif a.cmd == "brief":
         if not a.mastery: sys.exit("brief needs a mastery name")
         cmd_brief(a.mastery)
-    else: cmd_check(a.only or a.mastery)
+    else:
+        if a.file and not (a.only or a.mastery): sys.exit("check --file needs a mastery name")
+        cmd_check(a.only or a.mastery, a.file)
