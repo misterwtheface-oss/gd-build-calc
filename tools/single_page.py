@@ -141,9 +141,11 @@ def unit_model(P, W, ms):
         s = ms.get(n["name"])
         if s and (s["weap"] or s.get("hands")):
             needs.append(dict(label=need_label(s["weap"], s.get("hands")), n=n["name"], base=n is b))
-    # a transmuter that moves the cooldown across the main-attack line (D-042 (3))
+    # a transmuter that moves the cooldown across the main-attack line (D-042 (3)); a modifier's cooldown cut does not
+    # change what the skill is (user 2026-12-29: Shadow Strike with Nidalla's Justifiable Ends stays a cooldown)
     cross = []
     for n in P["nodes"][1:]:
+        if n.get("role") != "transmuter": continue
         cd = (n.get("laneDelta") or {}).get("cooldown")
         if cd and cd.get("crosses"):
             cross.append(dict(n=n["name"], before=cd["before"], after=cd["after"], toMain=cd["after"] <= MAIN_CD))
@@ -311,19 +313,24 @@ def supporters(units, for_substitute):
     for u in units:
         if u["cat"] == "primary" and not (u["sub"] == "wps" and for_substitute): continue
         how = dict(deals=set() if u["pet"] else set(u["lanes"]), boosts=set(u["boosts"]), lowers=set(u["rr"]))
-        if any(how.values()): out.append(dict(n=u["n"], how=how, cat=u["cat"], sub=u["sub"]))
+        if any(how.values()) or u["boostAll"] or u["rrAll"]:
+            out.append(dict(n=u["n"], how=how, all=dict(boosts=u["boostAll"], lowers=u["rrAll"]), cat=u["cat"], sub=u["sub"]))
     return out
 
 
 def backing(o_lanes, s):
-    """What one supporting skill shares with a primary's lanes: all shared lanes, and per kind of support."""
-    parts = {k: o_lanes & v for k, v in s["how"].items()}
-    return set().union(*parts.values()), parts
+    """What one supporting skill shares with a primary's lanes: all shared lanes, and per kind of support. A boost to
+    all damage or a cut to every resistance backs every lane of the option (user 2026-12-29)."""
+    parts = {k: set(o_lanes) if s["all"].get(k) else o_lanes & v for k, v in s["how"].items()}
+    return set().union(*parts.values()), parts, s["all"]
 
 
-def how_text(parts):
+def how_text(parts, al=None):
+    al = al or {}
     words = {"deals": "deals {}", "boosts": "boosts {}", "lowers": "lowers {} resistance"}
-    return "; ".join(words[k].format(" + ".join(ordered(v))) for k, v in parts.items() if v)
+    whole = {"boosts": "boosts all damage", "lowers": "lowers every resistance"}
+    return "; ".join(whole[k] if al.get(k) else words[k].format(" + ".join(ordered(v)))
+                     for k, v in parts.items() if v)
 
 
 def combo(A_units, B_units, a, b, top=6):
@@ -340,9 +347,10 @@ def combo(A_units, B_units, a, b, top=6):
                 sub = u["sub"] == "substitute"
                 back = []
                 for s in supporters(PU, sub):
-                    sh, parts = backing(o["lanes"], s)
+                    if any(s["all"].values()): continue   # backs every option: listed once per pair (universal())
+                    sh, parts, al = backing(o["lanes"], s)
                     if len(sh) >= 2:
-                        back.append(dict(n=s["n"], how=how_text(parts), shared=ordered(sh), cat=s["cat"], k=len(sh),
+                        back.append(dict(n=s["n"], how=how_text(parts, al), shared=ordered(sh), cat=s["cat"], k=len(sh),
                                          d=len(parts["deals"])))
                 if not back: continue
                 back.sort(key=lambda x: (-x["k"], -x["d"], x["n"]))
@@ -360,6 +368,18 @@ def combo(A_units, B_units, a, b, top=6):
     rows.sort(key=lambda r: (-r["best"], -r["nDeal"], -len(r["backers"]) - r["more"], -r["width"], r["n"]))
     for r in rows: r.pop("names")
     return rows[:top]
+
+
+def universal(A_units, B_units, a, b):
+    """Skills that boost all damage or lower every resistance back every primary option of the other tree (user
+    2026-12-29); listed once per pair instead of on every row."""
+    out = []
+    for own, OU in ((a, A_units), (b, B_units)):
+        for s in supporters(OU, False):
+            if any(s["all"].values()):
+                out.append(dict(t=own, n=s["n"], how="; ".join(w for k, w in (("boosts", "boosts all damage"),
+                                                                       ("lowers", "lowers every resistance")) if s["all"][k])))
+    return out
 
 
 def compete(A_units, B_units, A, B):
@@ -384,7 +404,7 @@ def compete(A_units, B_units, A, B):
 # ------------------------------------------------------------------ page assembly
 def facts_hash(page):
     keep = {k: page[k] for k in ("presence", "categories")}
-    keep["combos"] = [{k: c[k] for k in ("b", "rows", "compete")} for c in page["combos"]]
+    keep["combos"] = [{k: c[k] for k in ("b", "rows", "every", "compete")} for c in page["combos"]]
     return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -399,7 +419,7 @@ def build_page(cid, cache):
     for b in C.MASTERY_IDS:
         if b == cid: continue
         page["combos"].append(dict(b=b, B=C.mname(b), name=C.combo_name(*sorted((cid, b))),
-                                   rows=combo(U, cache[b], cid, b), compete=compete(U, cache[b], A, C.mname(b))))
+                                   rows=combo(U, cache[b], cid, b), every=universal(U, cache[b], cid, b), compete=compete(U, cache[b], A, C.mname(b))))
     page["facts"] = facts_hash(page)
     pp = prose_path(A)
     P = jload(pp) if os.path.exists(pp) else {}
@@ -467,7 +487,9 @@ def md(page):
         w(f"### {c['name']} ({A} + {c['B']})\n")
         w((c["prose"] or "*(prose pending)*") + "\n")
         for n in c["compete"]: w(f"- {n}")
-        if c["compete"]: w("")
+        if c["every"]:
+            w("- Backs every option of the other tree: " + "; ".join(f"{x['n']} ({tname(x['t'])}, {x['how']})" for x in c["every"]))
+        if c["compete"] or c["every"]: w("")
         if c["rows"]:
             w("| Primary | Its lanes | Backing from the other tree (shared lanes) | Gear focus (skills dealing each lane) |\n|---|---|---|---|")
             for r in c["rows"]:
@@ -525,9 +547,9 @@ def cmd_brief(name):
         for o in options(u):
             back = []
             for s in supporters([x for x in U if x["n"] != u["n"]], u["sub"] == "substitute"):
-                sh, parts = backing(o["lanes"], s)
+                sh, parts, al = backing(o["lanes"], s)
                 if len(sh) >= (2 if len(o["lanes"]) > 1 else 1):
-                    back.append(dict(n=s["n"], how=how_text(parts)))
+                    back.append(dict(n=s["n"], how=how_text(parts, al)))
             packages.append(dict(primary=o["n"] + (f" + {o['via']}" if o["via"] else ""), lanes=o["name"], backing=back))
     in_prim = set().union(*[o["lanes"] for u in U if u["cat"] == "primary" for o in options(u)] or [set()])
     lends = [dict(lane=r["lane"], deals=[x["n"] for x in r["deals"]], boosts=r["boosts"], rr=r["rr"])
@@ -545,7 +567,7 @@ def cmd_brief(name):
                caps=CAPS, briefs=m.group(0) if m else None,
                overviewFacts=dict(primaries=prim, packages=packages, lendCandidates=lends),
                page={k: page[k] for k in ("presence", "categories")},
-               combos=[{k: c[k] for k in ("B", "name", "rows", "compete")} for c in page["combos"]],
+               combos=[{k: c[k] for k in ("B", "name", "rows", "every", "compete")} for c in page["combos"]],
                units=units)
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(out, ensure_ascii=False, indent=1))

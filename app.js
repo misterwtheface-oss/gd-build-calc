@@ -2347,6 +2347,8 @@
       out.push(`<div class="dz-card"><div class="dz-card-h">${esc(cb.name)} <span class="dz-tag">with ${esc(cb.B)}</span></div>
         ${cb.prose ? `<p class="dz-lead">${prose(cb.prose)}</p>` : pending}
         ${cb.compete.map((n) => `<p class="dz-sub">${esc(n)}</p>`).join("")}
+        ${cb.every.length ? `<p class="dz-sub"><b>Backs every option of the other tree:</b> ${cb.every.map((x) =>
+          `${sk(x.n)} <span class="dz-tag">${tname(x.t)}</span> <span class="muted">${esc(x.how)}</span>`).join(", ")}</p>` : ""}
         ${cb.rows.length ? `<ul class="dz-rows">${cb.rows.map((r) => row(
           `${sk(r.n)}${r.via ? ` <span class="muted">+ ${sk(r.via)}</span>` : ""} <span class="dz-tag">${tname(r.t)}</span><div class="dz-sub">${esc(r.lanes)}</div>`,
           `${r.backers.map((x) => `${sk(x.n)} <span class="muted">${esc(x.how)}</span>`).join("<br>")}${r.more ? `<br><span class="muted">+${r.more} more</span>` : ""}
