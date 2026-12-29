@@ -125,6 +125,15 @@ def unit_model(P, W, ms):
         trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r)))
     boost = I.get("boost") or {}
     bl = set(boost.get("pct") or []) | set(boost.get("flat") or [])
+    # the packet merges a boost's base and modifiers: a lane the base record does not boost is "with <node>"
+    # (Pneumatic Burst boosts Pierce; Fire, Cold and Lightning with Elemental Awakening)
+    nb = lambda nm: {l for t in set().union(*(ms.get(nm, {}).get(k) or set() for k in ("pct", "dpct", "hit", "dot")))
+                     for l in type_lanes(t)}
+    own = nb(b["name"])
+    boost_by = {}
+    for l in bl - own:
+        on = [n["name"] for n in P["nodes"][1:] if l in nb(n["name"])]
+        if on: boost_by[l] = on
     rr, rr_all = set(), False
     for n in P["nodes"]:
         for x in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
@@ -152,7 +161,7 @@ def unit_model(P, W, ms):
     full = sides.get("withSupports") or sides.get("base") or {}
     u = dict(n=P["unit"], name=full.get("name") or ident(full_l | base_l, base_w or full_w, base_r or full_r), role=b["role"], cd=b.get("cooldown") or 0, lasts=b.get("lasts") or 0, main=b.get("main"),
              base=base_l, lanes=full_l | base_l, weapon=base_w or full_w, retal=base_r or full_r, added=added,
-             trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")},
+             trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")}, boostBy=boost_by,
              boostAll="All" in bl, boostPets="All (pets)" in bl, boostRetal="Retaliation" in bl,
              rr=rr, rrAll=rr_all, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
              pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
@@ -259,7 +268,7 @@ def presence(units):
         for t in u["trans"]:
             for l in ordered(t["lanes"] - u["lanes"]):
                 deal[l].append(dict(n=u["n"], on=[t["n"]], pet=u["pet"]))
-        for l in u["boosts"]: boost[l].append(u["n"])
+        for l in u["boosts"]: boost[l].append(dict(n=u["n"], on=u["boostBy"].get(l, [])))
         for l in u["rr"]: rr[l].append(u["n"])
     lanes = [dict(lane=l, deals=deal[l], boosts=boost[l], rr=rr[l]) for l in LANES if deal[l] or boost[l] or rr[l]]
     wpn = [u["n"] for u in units if u["weapon"]]
@@ -283,6 +292,13 @@ def presence(units):
 
 
 # ------------------------------------------------------------------ section 3: skill categories
+def boosts_with(u):
+    """Lanes a boost reaches only through a supporting node, grouped by node: [{w: [nodes], lanes: [...]}]."""
+    g = {}
+    for l in ordered(u["boostBy"]): g.setdefault(tuple(u["boostBy"][l]), []).append(l)
+    return [dict(w=list(k), lanes=v) for k, v in g.items()]
+
+
 def categories(units):
     out = []
     for k, head, subs in CATS:
@@ -292,8 +308,9 @@ def categories(units):
             if not xs: continue
             groups.append(dict(k=s, label=SUB_LABEL[s], items=[dict(
                 n=u["n"], via=via, lines=lane_lines(u, via),
-                boosts=ordered(u["boosts"]) + (["all damage"] if u["boostAll"] else []) + (["pets"] if u["boostPets"] else [])
-                + (["retaliation"] if u["boostRetal"] else []),
+                boosts=ordered(u["boosts"] - set(u["boostBy"])) + (["all damage"] if u["boostAll"] else [])
+                + (["pets"] if u["boostPets"] else []) + (["retaliation"] if u["boostRetal"] else []),
+                boostsWith=boosts_with(u),
                 rr=ordered(u["rr"]), rrAll=u["rrAll"], cd=cd,
                 lasts=u["lasts"] if k == "active" and not u["ttl"] else 0,
                 # a "with X" listing takes X's weapon need when X has one (Tremor: two-handed melee)
@@ -450,7 +467,8 @@ def md(page):
     for r in P["lanes"]:
         d = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
                       for x in r["deals"])
-        w(f"| **{r['lane']}** | {d or '-'} | {', '.join(r['boosts']) or '-'} | {', '.join(r['rr']) or '-'} |")
+        bo = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in r["boosts"])
+        w(f"| **{r['lane']}** | {d or '-'} | {bo or '-'} | {', '.join(r['rr']) or '-'} |")
     if P["all"]["boosts"] or P["all"]["rr"]:
         w("\n**All damage:** " + "; ".join(x for x in (
             P["all"]["boosts"] and "boosted by " + ", ".join(P["all"]["boosts"]),
@@ -472,6 +490,7 @@ def md(page):
             for x in g["items"]:
                 bits = [(f"with {', '.join(l['w'])}: " if l["w"] else "") + l["lanes"] for l in x["lines"]]
                 if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
+                for g in x["boostsWith"]: bits.append(f"with {', '.join(g['w'])}: boosts " + ", ".join(g["lanes"]))
                 if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
                 if x["rrAll"]: bits.append("lowers every resistance")
                 if x["cd"]: bits.append(f"cooldown {x['cd']:g}s")
@@ -552,7 +571,8 @@ def cmd_brief(name):
                     back.append(dict(n=s["n"], how=how_text(parts, al)))
             packages.append(dict(primary=o["n"] + (f" + {o['via']}" if o["via"] else ""), lanes=o["name"], backing=back))
     in_prim = set().union(*[o["lanes"] for u in U if u["cat"] == "primary" for o in options(u)] or [set()])
-    lends = [dict(lane=r["lane"], deals=[x["n"] for x in r["deals"]], boosts=r["boosts"], rr=r["rr"])
+    lends = [dict(lane=r["lane"], deals=[x["n"] for x in r["deals"]],
+                  boosts=[x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in r["boosts"]], rr=r["rr"])
              for r in page["presence"]["lanes"] if r["lane"] not in in_prim]
     units = []
     for u in U:

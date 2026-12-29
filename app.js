@@ -2317,7 +2317,8 @@
     for (const r of P.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div><dl class="dz-dl">
       ${dd("Deals", r.deals.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")
         + (x.pet ? ` <span class="dz-tag">pet</span>` : "")).join(", "))}
-      ${dd("Boosts", r.boosts.length && names(r.boosts))}${dd("Lowers resistance", r.rr.length && names(r.rr))}</dl></div>`);
+      ${dd("Boosts", r.boosts.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")).join(", "))}
+      ${dd("Lowers resistance", r.rr.length && names(r.rr))}</dl></div>`);
     if (P.all.boosts.length || P.all.rr.length) out.push(`<div class="dz-card"><div class="dz-card-h">All damage</div><dl class="dz-dl">
       ${dd("Boosts", P.all.boosts.length && names(P.all.boosts))}${dd("Lowers resistance", P.all.rr.length && names(P.all.rr))}</dl></div>`);
     if (P.other.length) out.push(`<div class="dz-card"><div class="dz-card-h">Other</div><dl class="dz-dl">${P.other.map((o) =>
@@ -2338,6 +2339,7 @@
           // one line per lane change: the base, then "with <node>: ..." for what a node or transmuter adds
           [...x.lines.map((l) => (l.w.length ? `<span class="muted">with ${l.w.map(esc).join(", ")}:</span> ` : "") + esc(l.lanes)),
             [x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
+            ...x.boostsWith.map((g) => `<span class="muted">with ${g.w.map(esc).join(", ")}:</span> boosts ${esc(g.lanes.join(", "))}`),
             x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`, x.rrAll && "lowers every resistance", x.needs.length && `needs ${esc(x.needs.join(", "))}`,
             x.note && esc(x.note)].filter(Boolean).join(" · ")].filter(Boolean).join("<br>"))).join("")}</ul></div>`);
     }
