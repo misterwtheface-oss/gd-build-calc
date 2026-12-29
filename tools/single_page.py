@@ -1,0 +1,538 @@
+"""Single-mastery page (DAT-49, DAT-50; layout docs/SINGLE_PAGE_SPEC.md, D-047, D-053).
+
+Builds the deterministic sections of each mastery's page from the unit packets (docs/units/<mastery>/<unit>.json)
+and merges the hand-written prose (docs/single/<mastery>.prose.json) into it:
+  1 Lane presence (facts)  2 Overview (prose)  3 Skill categories (facts)  4 Mastery combo briefs (prose + facts table)
+  5 Devotions, 6 Gear (placeholders)
+Writes docs/single/<mastery>.md and the app's copy singles.js (window.GD_SINGLES, read by app.js dossierHTML).
+
+usage:
+  python tools/single_page.py build [--only <Mastery>]   # every page (or one) -> md + singles.js
+  python tools/single_page.py brief <Mastery>            # session input: page facts + every unit write-up (JSON)
+  python tools/single_page.py check [--only <Mastery>]   # prose missing / stale / over length; exit 1 on stale or long
+"""
+import argparse, hashlib, json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import combo_dossiers as C   # one copy of the lane map, mastery ids and record weapon flags
+
+APP = C.APP
+UNITS = os.path.join(APP, "docs", "units")
+OUT = os.path.join(APP, "docs", "single")
+LANES = C.LANES
+ELEMENTAL = ["Fire", "Cold", "Lightning"]
+MAIN_CD = C.MAIN_CD
+# prose length caps (characters), checked by `check` (D-053 (6))
+CAPS = {"primaries": 700, "packages": 700, "lends": 500, "combo": 450}
+PROSE_KEYS = ("primaries", "packages", "lends")
+
+
+def jload(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def type_lanes(t):
+    """A packet type name (hit or DoT) -> the lane(s) it belongs to; Elemental is Fire, Cold and Lightning."""
+    if t == "Elemental": return list(ELEMENTAL)
+    if t == "Acid": return ["Acid/Poison"]
+    return [C.LANE[t]] if t in C.LANE else []
+
+
+def side_lanes(side):
+    """identity side {hits: 'Weapon + Fire + Retaliation', dots: [...]} -> (lanes, weapon, retaliation)."""
+    if not side: return set(), False, False
+    parts = [p.strip() for p in (side.get("hits") or "").split("+") if p.strip()]
+    lanes = {l for p in parts if p not in ("Weapon", "Retaliation") for l in type_lanes(p)}
+    lanes |= {l for d in side.get("dots") or [] for l in type_lanes(d)}
+    return lanes, "Weapon" in parts, "Retaliation" in parts
+
+
+def ordered(ls):
+    return [l for l in LANES if l in ls]
+
+
+def ident(lanes, weapon=False, retal=False):
+    """Lane set as the page names it: Weapon first, then lanes in the fixed order, Retaliation last."""
+    xs = (["Weapon"] if weapon else []) + ordered(lanes) + (["Retaliation"] if retal else [])
+    return " + ".join(xs) if xs else "-"
+
+
+# ------------------------------------------------------------------ weapon needs (record flags, combo_dossiers)
+FAM = {"Sword": "m1", "Axe": "m1", "Mace": "m1", "Dagger": "m1", "Scepter": "m1", "Ranged1h": "r1", "Ranged2h": "r2",
+       "Sword2h": "m2", "Axe2h": "m2", "Mace2h": "m2", "Spear2h": "m2", "Shield": "sh", "Offhand": "oh"}
+NEED_WORDS = [  # family set -> label (first match wins)
+    ({"m1", "m2"}, "melee weapon"), ({"m2", "r2"}, "two-handed weapon"), ({"m2", "sh"}, "two-handed melee or shield"),
+    ({"m2", "r2", "sh"}, "two-handed weapon or shield"), ({"r1", "r2"}, "ranged weapon"), ({"m1"}, "one-handed melee"),
+    ({"m2"}, "two-handed melee"), ({"sh"}, "shield"), ({"oh"}, "caster off-hand"), ({"r2"}, "two-handed ranged")]
+HAND_WORDS = {0x1: "dual wield (melee)", 0x41: "dual wield", 0x40: "dual pistols", 0x44: "dual pistols or two-handed ranged",
+              0xc4: "ranged weapon", 0x22: "shield", 0x34: "shield"}
+
+
+def need_label(weap, hands):
+    if hands:
+        return HAND_WORDS.get(hands, "dual wield" if hands & 0x41 else "special hand setup")
+    fams = {FAM[w] for w in weap if w in FAM}
+    for fs, word in NEED_WORDS:
+        if fams == fs: return word
+    return " or ".join(sorted(fams))
+
+
+# ------------------------------------------------------------------ units
+def load_units(cid):
+    """Every unit packet of one mastery, with its write-up, category and lane sets."""
+    name = C.mname(cid)
+    folder = os.path.join(UNITS, name.lower())
+    ms = {s["name"]: s for s in C.mastery_skills(cid).values()}
+    units = []
+    for fn in sorted(os.listdir(folder)):
+        if not fn.endswith(".json") or fn.endswith((".brief.json", ".writeup.json")) or fn == "drafts.json":
+            continue
+        P = jload(os.path.join(folder, fn))
+        wp = os.path.join(folder, fn[:-5] + ".writeup.json")
+        units.append(unit_model(P, jload(wp) if os.path.exists(wp) else None, ms))
+    return units
+
+
+def unit_model(P, W, ms):
+    I, b = P.get("identity") or {}, P["nodes"][0]
+    sides = I.get("sides") or {}
+    base_l, base_w, base_r = side_lanes(sides.get("base"))
+    full_l, full_w, full_r = side_lanes(sides.get("withSupports"))
+    # which supporting node adds a lane the base lacks (shown as "Lightning with Intensify")
+    added = {}
+    for n in P["nodes"][1:]:
+        d = n.get("laneDelta") or {}
+        for t in (d.get("adds") or []) + (d.get("alsoDeals") or []):
+            for l in type_lanes(t):
+                if l not in base_l: added.setdefault(l, []).append(n["name"])
+    trans = []
+    for tn, side in (I.get("withTransmuter") or {}).items():
+        l, w, r = side_lanes(side)
+        trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r)))
+    boost = I.get("boost") or {}
+    bl = set(boost.get("pct") or []) | set(boost.get("flat") or [])
+    rr = set()
+    for n in P["nodes"]:
+        for x in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
+            t = x.get("type") if isinstance(x, dict) else x
+            rr |= set(type_lanes(t))
+    for t in I.get("supports") or []:
+        rr |= set(type_lanes(t))
+    pet = str(I.get("dealtBy", "")).startswith("pet")
+    split = str(I.get("dealtBy", "")).startswith("split")   # Reap Spirit: the cast hit is yours, the spirits are pets
+    rec = C.SK.get("records/skills/" + b["record"], {})
+    # needs: the record weapon / hand flags of the base and every node of the unit
+    needs = []
+    for n in P["nodes"]:
+        s = ms.get(n["name"])
+        if s and (s["weap"] or s.get("hands")):
+            needs.append(dict(label=need_label(s["weap"], s.get("hands")), n=n["name"], base=n is b))
+    # a transmuter that moves the cooldown across the main-attack line (D-042 (3))
+    cross = []
+    for n in P["nodes"][1:]:
+        cd = (n.get("laneDelta") or {}).get("cooldown")
+        if cd and cd.get("crosses"):
+            cross.append(dict(n=n["name"], before=cd["before"], after=cd["after"], toMain=cd["after"] <= MAIN_CD))
+    full = sides.get("withSupports") or sides.get("base") or {}
+    u = dict(n=P["unit"], name=full.get("name") or ident(full_l | base_l, base_w or full_w, base_r or full_r), role=b["role"], cd=b.get("cooldown") or 0, lasts=b.get("lasts") or 0, main=b.get("main"),
+             base=base_l, lanes=full_l | base_l, weapon=base_w or full_w, retal=base_r or full_r, added=added,
+             trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")},
+             boostAll="All" in bl, boostPets="All (pets)" in bl, boostRetal="Retaliation" in bl,
+             rr=rr, pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
+             exclusive=bool(ms.get(P["unit"], {}).get("exclusive")),
+             hash=P.get("hash"), writeup=W)
+    u["cat"], u["sub"], u["note"] = categorize(u)
+    return u
+
+
+SUB_LABEL = {
+    "main": "Main attacks", "transmuter": "Primary with a transmuter or modifier", "substitute": "Default attack substitutes",
+    "wps": "Weapon pool skills (fire from the default attack or a substitute)",
+    "attack": "Cooldown and lingering attacks", "debuff": "Debuffs", "buff": "Timed buffs", "summon": "Summons (your own bonuses)",
+    "pet-cd": "Summons on a cooldown (pet bonuses)", "transform": "Transformations", "utility": "Utility",
+    "passive": "Passives", "toggle": "Toggles and auras", "proc": "Procs and triggered buffs", "pet": "Pets (pet bonuses)",
+}
+CATS = [("primary", "Primary skills", ["main", "transmuter", "substitute", "wps"]),
+        ("active", "Active cooldowns", ["attack", "debuff", "buff", "summon", "pet-cd", "transform", "utility"]),
+        ("passive", "Passive effects", ["passive", "toggle", "proc", "pet"])]
+
+
+def categorize(u):
+    """Category by what the skill costs in the rotation, not its game label (D-047, D-053 (1))."""
+    r, deals = u["role"], bool(u["lanes"])
+    if r == "default attack": return "primary", "substitute", ""
+    if r == "WPS": return "primary", "wps", ""
+    if r == "attack" and deals:
+        if u["main"]:
+            away = [x["n"] for x in u["cross"] if not x["toMain"]]
+            return "primary", "main", f"a cooldown with {', '.join(away)}" if away else ""
+        to = [x for x in u["cross"] if x["toMain"]]
+        if to:
+            return "primary", "transmuter", f"primary with {', '.join(x['n'] for x in to)}; otherwise a {u['cd']:g}s cooldown"
+        return "active", "attack", ""
+    if r == "attack": return "active", "utility", ""
+    if r == "debuff": return "active", "debuff", ""
+    if r == "timed buff": return "active", "buff", ""
+    if r == "transform": return "active", "transform", ""
+    if r == "summon":
+        if u["pet"] and not u["ttl"]: return "passive", "pet", "stays until killed: no rotation upkeep"
+        note = "the cast's hit takes your bonuses, the summoned pets take pet bonuses" if u["split"] else ""
+        note = "; ".join(x for x in (f"lasts {u['ttl']:g}s" if u["ttl"] else "", note) if x)
+        return "active", "pet-cd" if u["pet"] or u["split"] else "summon", note
+    if r in ("passive", "toggle", "proc"): return "passive", r, ""
+    return "active", "utility", ""
+
+
+def options(u):
+    """A primary's lane-set options: with its supports, and each transmuter that changes the lanes. A primary that is
+    only one with a transmuter (Forcewave + Tremor) is offered with that transmuter only."""
+    if u["sub"] == "transmuter":
+        to = {x["n"] for x in u["cross"] if x["toMain"]}
+        ts = [t for t in u["trans"] if t["n"] in to]
+        return [dict(n=u["n"], via=t["n"], lanes=t["lanes"] or u["lanes"], weapon=t["weapon"] or u["weapon"],
+                     name=t["name"]) for t in ts] \
+            or [dict(n=u["n"], via=", ".join(sorted(to)), lanes=u["lanes"], weapon=u["weapon"], name=u["name"])]
+    out = [dict(n=u["n"], via=None, lanes=u["lanes"], weapon=u["weapon"], name=u["name"])]
+    for t in u["trans"]:
+        if t["lanes"] and t["name"] != u["name"]:
+            out.append(dict(n=u["n"], via=t["n"], lanes=t["lanes"], weapon=t["weapon"], name=t["name"]))
+    return out
+
+
+# ------------------------------------------------------------------ section 1: lane presence
+def presence(units):
+    deal = {l: [] for l in LANES}
+    boost = {l: [] for l in LANES}
+    rr = {l: [] for l in LANES}
+    for u in units:
+        for l in ordered(u["lanes"]):
+            on = []
+            if l not in u["base"] and u["added"].get(l): on = u["added"][l]
+            deal[l].append(dict(n=u["n"], on=on, pet=u["pet"]))
+        for t in u["trans"]:
+            for l in ordered(t["lanes"] - u["lanes"]):
+                deal[l].append(dict(n=u["n"], on=[t["n"]], pet=u["pet"]))
+        for l in u["boosts"]: boost[l].append(u["n"])
+        for l in u["rr"]: rr[l].append(u["n"])
+    lanes = [dict(lane=l, deals=deal[l], boosts=boost[l], rr=rr[l]) for l in LANES if deal[l] or boost[l] or rr[l]]
+    wpn = [u["n"] for u in units if u["weapon"]]
+    needs = {}
+    for u in units:
+        for x in u["needs"]:
+            needs.setdefault(x["label"], []).append(u["n"] if x["base"] else f"{u['n']} ({x['n']})")
+    other = []
+    pets = [u for u in units if u["pet"]]
+    pb = [u["n"] for u in units if u["boostPets"]]
+    if pets or pb:
+        other.append(dict(k="Pet", deals=[dict(n=u["n"], lanes=ident(u["lanes"])) for u in pets], boosts=pb))
+    rd, rb = [u["n"] for u in units if u["retal"]], [u["n"] for u in units if u["boostRetal"]]
+    if rd or rb:
+        other.append(dict(k="Retaliation", deals=[dict(n=n, lanes="") for n in rd], boosts=rb))
+    ex = [u["n"] for u in units if u["exclusive"]]
+    if ex: other.append(dict(k="Exclusive (one at a time)", deals=[dict(n=n, lanes="") for n in ex], boosts=[]))
+    return dict(weapon=dict(skills=wpn, needs=[dict(label=k, skills=v) for k, v in needs.items()]),
+                lanes=lanes, boostAll=[u["n"] for u in units if u["boostAll"]], other=other)
+
+
+# ------------------------------------------------------------------ section 3: skill categories
+def categories(units):
+    out = []
+    for k, head, subs in CATS:
+        groups = []
+        for s in subs:
+            xs = [u for u in units if u["cat"] == k and u["sub"] == s]
+            if not xs: continue
+            groups.append(dict(k=s, label=SUB_LABEL[s], items=[dict(
+                n=u["n"], lanes=u["name"] if u["lanes"] or u["retal"] else "",
+                variants=[f"with {t['n']}: {t['name']}" for t in u["trans"] if t["lanes"] and t["name"] != u["name"]],
+                boosts=ordered(u["boosts"]) + (["all damage"] if u["boostAll"] else []) + (["pets"] if u["boostPets"] else [])
+                + (["retaliation"] if u["boostRetal"] else []),
+                rr=ordered(u["rr"]), cd=u["cd"] if k == "active" else 0,
+                lasts=u["lasts"] if k == "active" and not u["ttl"] else 0,
+                needs=sorted({x["label"] for x in u["needs"] if x["base"]}), note=u["note"], pet=u["pet"],
+                exclusive=u["exclusive"]) for u in xs]))
+        out.append(dict(k=k, label=head, groups=groups))
+    return out
+
+
+# ------------------------------------------------------------------ section 4: combo tables
+def supporters(units, for_substitute):
+    """The skills of one tree that can back another tree's primary, one entry per skill: the lanes it deals (players'
+    own damage: pets take pet bonuses, not gear's +%), boosts or lowers resistance for. Primaries compete and are left
+    out, except weapon pool skills behind a default attack substitute (they fire from it)."""
+    out = []
+    for u in units:
+        if u["cat"] == "primary" and not (u["sub"] == "wps" and for_substitute): continue
+        how = dict(deals=set() if u["pet"] else set(u["lanes"]), boosts=set(u["boosts"]), lowers=set(u["rr"]))
+        if any(how.values()): out.append(dict(n=u["n"], how=how, cat=u["cat"], sub=u["sub"]))
+    return out
+
+
+def backing(o_lanes, s):
+    """What one supporting skill shares with a primary's lanes: all shared lanes, and per kind of support."""
+    parts = {k: o_lanes & v for k, v in s["how"].items()}
+    return set().union(*parts.values()), parts
+
+
+def how_text(parts):
+    words = {"deals": "deals {}", "boosts": "boosts {}", "lowers": "lowers {} resistance"}
+    return "; ".join(words[k].format(" + ".join(ordered(v))) for k, v in parts.items() if v)
+
+
+def combo(A_units, B_units, a, b, top=6):
+    """One partner block: each primary option of either tree scored by the partner's skills that share two or more
+    of its lanes (D-053 (3)); gear focus = per lane of the primary, how many skills of the pair deal it."""
+    rows = []
+    trees = ((a, A_units, b, B_units), (b, B_units, a, A_units))
+    for own, OU, oth, PU in trees:
+        dealers = [u for u in OU + PU if u["lanes"] and not u["pet"] and u["cat"] != "primary"]
+        for u in OU:
+            if u["cat"] != "primary" or u["sub"] == "wps": continue
+            for o in options(u):
+                if len(o["lanes"]) < 2: continue
+                sub = u["sub"] == "substitute"
+                back = []
+                for s in supporters(PU, sub):
+                    sh, parts = backing(o["lanes"], s)
+                    if len(sh) >= 2:
+                        back.append(dict(n=s["n"], how=how_text(parts), shared=ordered(sh), cat=s["cat"], k=len(sh),
+                                         d=len(parts["deals"])))
+                if not back: continue
+                back.sort(key=lambda x: (-x["k"], -x["d"], x["n"]))
+                wps = [w for w in OU + PU if w["sub"] == "wps" and not w["pet"]] if sub else []
+                focus = sorted(((l, 1 + sum(1 for d in dealers + wps if l in d["lanes"])) for l in o["lanes"]),
+                               key=lambda x: (-x[1], LANES.index(x[0])))
+                row = dict(t=own, n=o["n"], via=o["via"], sub=u["sub"], lanes=o["name"], width=len(o["lanes"]),
+                           best=back[0]["k"], backers=back[:4], more=max(0, len(back) - 4),
+                           nDeal=sum(1 for x in back if x["d"]), names={x["n"] for x in back},
+                           focus=[f"{l} {n}" for l, n in focus])
+                # a transmuter variant backed by no skill a kept variant of the same unit lacks adds nothing
+                same = lambda r, s: r["n"] == s["n"] and s["names"] <= r["names"] and s["best"] <= r["best"]
+                if any(same(r, row) for r in rows): continue
+                rows = [r for r in rows if not same(row, r)] + [row]
+    rows.sort(key=lambda r: (-r["best"], -r["nDeal"], -len(r["backers"]) - r["more"], -r["width"], r["n"]))
+    for r in rows: r.pop("names")
+    return rows[:top]
+
+
+def compete(A_units, B_units, A, B):
+    """Who competes for the primary attack in a pair (D-053 (4))."""
+    notes = []
+    sa = [u["n"] for u in A_units if u["sub"] == "substitute"]
+    sb = [u["n"] for u in B_units if u["sub"] == "substitute"]
+    if sa and sb:
+        notes.append(f"Default attack substitutes compete: only one replaces the default attack ({', '.join(sa)} from "
+                     f"{A}; {', '.join(sb)} from {B}).")
+    wa = [u["n"] for u in A_units if u["sub"] == "wps"]
+    wb = [u["n"] for u in B_units if u["sub"] == "wps"]
+    if wa and wb:
+        notes.append(f"Weapon pool skills of both trees share the one default attack's roll ({len(wa)} from {A}, "
+                     f"{len(wb)} from {B}); they back a substitute, they do not compete with it.")
+    elif (wa or wb) and not (sa or sb):
+        notes.append(f"{A if wa else B}'s weapon pool skills need a default attack and neither tree has a substitute: "
+                     "they fire only from the plain default attack.")
+    return notes
+
+
+# ------------------------------------------------------------------ page assembly
+def facts_hash(page):
+    keep = {k: page[k] for k in ("presence", "categories")}
+    keep["combos"] = [{k: c[k] for k in ("b", "rows", "compete")} for c in page["combos"]]
+    return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def prose_path(name):
+    return os.path.join(OUT, C.slug(name) + ".prose.json")
+
+
+def build_page(cid, cache):
+    A = C.mname(cid)
+    U = cache[cid]
+    page = dict(a=cid, A=A, presence=presence(U), categories=categories(U), combos=[])
+    for b in C.MASTERY_IDS:
+        if b == cid: continue
+        page["combos"].append(dict(b=b, B=C.mname(b), name=C.combo_name(*sorted((cid, b))),
+                                   rows=combo(U, cache[b], cid, b), compete=compete(U, cache[b], A, C.mname(b))))
+    page["facts"] = facts_hash(page)
+    pp = prose_path(A)
+    P = jload(pp) if os.path.exists(pp) else {}
+    page["overview"] = P.get("overview")
+    for c in page["combos"]:
+        c["prose"] = (P.get("combos") or {}).get(c["B"])
+    page["prose"] = dict(facts=P.get("facts"), draft=P.get("draft"), signed=P.get("signed"),
+                         stale=bool(P) and P.get("facts") != page["facts"])
+    page["placeholders"] = ["Devotions", "Gear"]
+    return page
+
+
+def md(page):
+    A, L = page["A"], []
+    w = L.append
+    tname = lambda c: A if c == page["a"] else C.mname(c)
+    w(f"# {A} - single mastery\n")
+    w(f"*Single-mastery page (DAT-49, docs/SINGLE_PAGE_SPEC.md). Facts sections generated by `tools/single_page.py` "
+      f"from the unit packets (facts {page['facts']}); prose from `docs/single/{C.slug(A)}.prose.json`"
+      + (" - **prose written against older facts, recheck**" if page["prose"]["stale"] else "") + ".*\n")
+    P = page["presence"]
+    w("## Lane presence\n")
+    w("### Weapons\n")
+    w(f"- **Weapon damage** (takes on the weapon's and gear's flat damage): {', '.join(P['weapon']['skills']) or 'none'}")
+    for x in P["weapon"]["needs"]: w(f"- **Needs {x['label']}:** {', '.join(x['skills'])}")
+    w("\n### Damage types\n")
+    w("| Lane | Deals | Boosts | Lowers resistance |\n|---|---|---|---|")
+    for r in P["lanes"]:
+        d = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
+                      for x in r["deals"])
+        w(f"| **{r['lane']}** | {d or '-'} | {', '.join(r['boosts']) or '-'} | {', '.join(r['rr']) or '-'} |")
+    if P["boostAll"]: w(f"\nBoosts all damage: {', '.join(P['boostAll'])}.")
+    if P["other"]:
+        w("\n### Other\n")
+        for o in P["other"]:
+            ds = ", ".join(x["n"] + (f" ({x['lanes']})" if x["lanes"] else "") for x in o["deals"])
+            w(f"- **{o['k']}:** {ds or '-'}" + (f"; boosted by {', '.join(o['boosts'])}" if o["boosts"] else ""))
+    w("\n## Overview\n")
+    O = page["overview"] or {}
+    for k, head in (("primaries", "Primary skill options"), ("packages", "Supported packages"), ("lends", "Lanes it can lend")):
+        w(f"**{head}.** {O.get(k) or '*(prose pending)*'}\n")
+    w("## Skill categories\n")
+    for cat in page["categories"]:
+        w(f"### {cat['label']}\n")
+        for g in cat["groups"]:
+            w(f"**{g['label']}**\n")
+            for x in g["items"]:
+                bits = [x["lanes"]] if x["lanes"] else []
+                bits += x["variants"]
+                if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
+                if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
+                if x["cd"]: bits.append(f"cooldown {x['cd']:g}s")
+                if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
+                if x["needs"]: bits.append("needs " + ", ".join(x["needs"]))
+                if x["note"]: bits.append(x["note"])
+                if x["exclusive"]: bits.append("Exclusive")
+                w(f"- **{x['n']}**" + (f" - {'; '.join(bits)}" if bits else ""))
+            w("")
+    w("## Mastery combo briefs\n")
+    for c in page["combos"]:
+        w(f"### {c['name']} ({A} + {c['B']})\n")
+        w((c["prose"] or "*(prose pending)*") + "\n")
+        for n in c["compete"]: w(f"- {n}")
+        if c["compete"]: w("")
+        if c["rows"]:
+            w("| Primary | Its lanes | Backing from the other tree (shared lanes) | Gear focus (skills dealing each lane) |\n|---|---|---|---|")
+            for r in c["rows"]:
+                back = "; ".join(f"{x['n']} ({x['how']})" for x in r["backers"]) \
+                    + (f"; +{r['more']} more" if r["more"] else "")
+                w(f"| {r['n']}{' + ' + r['via'] if r['via'] else ''} ({tname(r['t'])}) | {r['lanes']} | {back} | {', '.join(r['focus'])} |")
+        else:
+            w("No primary of either tree is backed on two or more lanes by the other.")
+        w(f"\nGuide: [{c['name']}](../dossiers/{C.slug(c['name'])}.md)\n")
+    w("## Devotions\n\n*(placeholder: to be designed)*\n")
+    w("## Gear\n\n*(placeholder: to be designed)*\n")
+    return "\n".join(L) + "\n"
+
+
+def all_units():
+    return {c: load_units(c) for c in C.MASTERY_IDS}
+
+
+def find_cid(name):
+    for c in C.MASTERY_IDS:
+        if C.mname(c).lower() == name.lower(): return c
+    sys.exit(f"no mastery named {name}")
+
+
+def cmd_build(only):
+    cache = all_units()
+    os.makedirs(OUT, exist_ok=True)
+    pages = {}
+    for c in C.MASTERY_IDS:
+        page = build_page(c, cache)
+        pages[c] = page
+        if only and C.mname(c).lower() != only.lower(): continue
+        with open(os.path.join(OUT, C.slug(page["A"]) + ".md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(md(page))
+    js = json.dumps(pages, separators=(",", ":"), ensure_ascii=False)
+    with open(os.path.join(APP, "singles.js"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"window.GD_SINGLES = {js};\n")
+    stale = [p["A"] for p in pages.values() if p["prose"]["stale"]]
+    print(f"wrote {1 if only else len(pages)} single page(s) to docs/single and singles.js"
+          + (f"; prose stale: {', '.join(stale)}" if stale else ""))
+
+
+def cmd_brief(name):
+    """Everything a prose session needs, in one JSON: the spec's section briefs, the page facts, the helper facts
+    for the overview (own-tree packages, lanes outside every primary), and every unit write-up (D-053 (7))."""
+    cache = all_units()
+    cid = find_cid(name)
+    page = build_page(cid, cache)
+    U = cache[cid]
+    prim = [dict(n=o["n"], via=o["via"], sub=u["sub"], lanes=o["name"])
+            for u in U if u["cat"] == "primary" and u["sub"] != "wps" for o in options(u)]
+    packages = []
+    for u in U:
+        if u["cat"] != "primary" or u["sub"] == "wps": continue
+        for o in options(u):
+            back = []
+            for s in supporters([x for x in U if x["n"] != u["n"]], u["sub"] == "substitute"):
+                sh, parts = backing(o["lanes"], s)
+                if len(sh) >= (2 if len(o["lanes"]) > 1 else 1):
+                    back.append(dict(n=s["n"], how=how_text(parts)))
+            packages.append(dict(primary=o["n"] + (f" + {o['via']}" if o["via"] else ""), lanes=o["name"], backing=back))
+    in_prim = set().union(*[o["lanes"] for u in U if u["cat"] == "primary" for o in options(u)] or [set()])
+    lends = [dict(lane=r["lane"], deals=[x["n"] for x in r["deals"]], boosts=r["boosts"], rr=r["rr"])
+             for r in page["presence"]["lanes"] if r["lane"] not in in_prim]
+    units = []
+    for u in U:
+        Wr = u["writeup"] or {}
+        units.append(dict(unit=u["n"], category=SUB_LABEL[u["sub"]], lanes=u["name"] if u["lanes"] or u["retal"] else "",
+                          text=(Wr.get("primary") or {}).get("text"),
+                          supports=[dict(node=s["node"], text=s["text"]) for s in Wr.get("supports") or []]))
+    spec = open(os.path.join(APP, "docs", "SINGLE_PAGE_SPEC.md"), encoding="utf-8").read()
+    m = re.search(r"## Prose briefs.*?(?=\n## )", spec, re.S)
+    out = dict(mastery=page["A"], facts=page["facts"], proseFile=os.path.relpath(prose_path(page["A"]), APP).replace("\\", "/"),
+               caps=CAPS, briefs=m.group(0) if m else None,
+               overviewFacts=dict(primaries=prim, packages=packages, lendCandidates=lends),
+               page={k: page[k] for k in ("presence", "categories")},
+               combos=[{k: c[k] for k in ("B", "name", "rows", "compete")} for c in page["combos"]],
+               units=units)
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+def cmd_check(only):
+    cache = all_units()
+    bad = 0
+    for c in C.MASTERY_IDS:
+        A = C.mname(c)
+        if only and A.lower() != only.lower(): continue
+        page = build_page(c, cache)
+        if not os.path.exists(prose_path(A)):
+            print(f"{A}: prose pending"); continue
+        P = jload(prose_path(A))
+        msg = []
+        if P.get("facts") != page["facts"]: msg.append(f"stale (prose {P.get('facts')}, facts {page['facts']})"); bad = 1
+        O = P.get("overview") or {}
+        for k in PROSE_KEYS:
+            if not O.get(k): msg.append(f"overview.{k} missing")
+            elif len(O[k]) > CAPS[k]: msg.append(f"overview.{k} {len(O[k])} > {CAPS[k]}"); bad = 1
+        for cb in page["combos"]:
+            t = (P.get("combos") or {}).get(cb["B"])
+            if not t: msg.append(f"combo {cb['B']} missing")
+            elif len(t) > CAPS["combo"]: msg.append(f"combo {cb['B']} {len(t)} > {CAPS['combo']}"); bad = 1
+        print(f"{A}: " + ("; ".join(msg) if msg else f"ok (draft {P.get('draft')}{', signed off' if P.get('signed') else ''})"))
+    sys.exit(bad)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["build", "brief", "check"])
+    ap.add_argument("mastery", nargs="?")
+    ap.add_argument("--only")
+    a = ap.parse_args()
+    if a.cmd == "build": cmd_build(a.only or a.mastery)
+    elif a.cmd == "brief":
+        if not a.mastery: sys.exit("brief needs a mastery name")
+        cmd_brief(a.mastery)
+    else: cmd_check(a.only or a.mastery)

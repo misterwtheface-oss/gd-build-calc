@@ -27,7 +27,7 @@
 
   BUILD is stamped by tools/app/stamp_cache.py.
 */
-const BUILD = "7c2648ff";
+const BUILD = "9b1254b4";
 const SHELL = `gd-shell-${BUILD}`;
 const ASSETS = "gd-assets"; // stable across deploys; versioned internally by the list
 const KEEP = new Set([SHELL, ASSETS]);

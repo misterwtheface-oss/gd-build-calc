@@ -940,5 +940,7 @@ if (DATA_ONLY) { console.log("--data-only: guides and highlights not rebuilt"); 
 { const uo = unorderedFields(); if (uo.length) console.log(`  tooltips: ${uo.length} skill fields have no place in the game's print order (shown last): ${uo.slice(0, 12).join(", ")}`); }
 { const up = unprintedFields(); if (up.length) console.log(`  tooltips: ${up.length} record fields have values no game tooltip code reads (not shown): ${up.slice(0, 12).map(([f, n]) => f + "(" + n + ")").join(", ")}`); }
 execFileSync("python", [path.join("tools", "combo_dossiers.py"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });
+// single-mastery pages (DAT-49): facts from the unit packets + authored prose -> docs/single/*.md, singles.js
+execFileSync("python", [path.join("tools", "single_page.py"), "build"], { stdio: "inherit" });
 // stat highlights (HL-1..HL-5): stat list, colour pairs and one list per guide route, from the dossiers just written
 execFileSync("node", [path.join("tools", "highlights.mjs"), ...(STRICT ? ["--strict"] : [])], { stdio: "inherit" });

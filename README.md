@@ -83,6 +83,11 @@ datamine `../_gd_extract/` at build time and ships only the subset the SPA uses:
   `docs/units/GLOSSARY.json`); `python tools/unit_writeup.py <Mastery> [--check | --stale]` turns
   `docs/units/<mastery>/drafts.json` into the write-ups and a phone `REVIEW.md`, checking length limits, wording and
   coverage, or lists write-ups whose packet changed (with each table line that moved). Both folders stay private (`docs/` is ignored).
+- **Single-mastery pages (DAT-49 / DAT-50, D-053):** `python tools/single_page.py build [--only <Mastery>]` builds each
+  page's facts sections from the unit packets (lane presence, skill categories by rotation cost, combo tables) and
+  merges the prose in `docs/single/<mastery>.prose.json` into `docs/single/<mastery>.md` and `singles.js` (the app
+  shows it in place of the DAT-22 reference; run by build-data.mjs after the combo guides). `brief <Mastery>` prints a
+  prose session's input (facts + every unit write-up); `check` flags missing, over-length or stale prose.
 - **Gear packets (DAT-53, D-048):** `python tools/gear_packets.py [--item "<name>"]` writes one facts packet per gear
   unit (item family: level bands + Empowered / Mythical / Awakened tiers with what each tier adds or drops; medals,
   relics, components, augments; each set its own unit) to `docs/gear/<group>/<slug>.json`, plus `index.json` and

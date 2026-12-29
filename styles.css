@@ -769,6 +769,7 @@ select option, select optgroup { background: #08080a; color: var(--gd-text); }
 .dossier [data-ref] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
 .dossier { font-size: .86rem; line-height: 1.4; color: var(--text); }
 .dossier h3 { margin-top: 1.1rem; }
+.dossier h4 { margin: .8rem 0 .3rem; font-size: .95rem; }
 .dz-how { margin: .2rem 0 .6rem; color: var(--text-muted); }
 .dz-how summary { cursor: pointer; color: var(--gd-subtitle); font-weight: 700; }
 .dz-how p { margin: .4rem 0; }

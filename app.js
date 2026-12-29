@@ -30,6 +30,7 @@
   // (DAT-3: every link joins two code-cited rows; D-002 kept it hidden until then).
   const FEATURES = { synergy: true, dossier: true, highlights: true };
   const DOSS = window.GD_DOSSIERS || { combos: {}, single: {}, records: {} };
+  const SINGLES = window.GD_SINGLES || {};   // single-mastery pages (DAT-49), tools/single_page.py
   // stat highlights (D-019): stats by label (the saved key) and by the record field their tooltip line is keyed by;
   // colour pairs { light, dark } of the game's text colour codes, and each code's colour (Engine.dll, HL-5)
   const HL = window.GD_HL || { stats: [], codes: null, routes: {} };
@@ -2284,7 +2285,74 @@
     const row = (head, sub) => `<li>${head}${sub ? `<div class="dz-sub">${sub}</div>` : ""}</li>`;
     return { T: (c) => esc(c === D.a ? D.A : D.B), ref, sk: (n) => ref(n, "dz-skill"), prose, row };
   }
+  // Single-mastery page (DAT-49, DAT-50; docs/SINGLE_PAGE_SPEC.md): facts sections from tools/single_page.py over
+  // the unit packets, prose from docs/single/<mastery>.prose.json; replaces the DAT-22 reference where it exists
+  function singleHTML(D, S) {
+    const { sk, prose, row } = guideKit(D);
+    const tname = (c) => esc(c === S.a ? S.A : (ST.classes[c]?.name || c));
+    const none = `<span class="muted">none</span>`;
+    const names = (xs) => (xs.length ? xs.map((n) => sk(n)).join(", ") : none);
+    const pending = `<p class="muted">Prose pending.</p>`;
+    const out = [];
+    out.push(`<details class="dz-how"><summary>How to read this</summary>
+      <p>A <b>lane</b> is one damage type with its damage over time. <b>Weapon</b> skills carry weapon damage, so the
+      weapon's and gear's flat damage reaches them. <b>Primary skills</b> are the attack you press most: main attacks,
+      skills a transmuter turns into one, default attack substitutes, and weapon pool skills that fire from the default
+      attack or a substitute. <b>Active cooldowns</b> take a button on a cooldown, summons included. <b>Passive
+      effects</b> take no button in combat: passives, toggles, procs and pets that stay until killed.</p>
+      <p>A <b>combo brief</b> scores each primary of the pair by the other tree's skills that deal, boost or lower
+      resistance for two or more of its lanes. <b>Gear focus</b> counts the skills of the pair dealing each of the
+      primary's lanes: the lanes where one gear bonus serves the most skills.</p></details>`);
+    if (S.prose.stale) out.push(`<p class="dz-note">The prose was written against older facts; it is due a recheck.</p>`);
+    // 1 lane presence
+    const P = S.presence;
+    out.push(`<h3>Lane presence</h3>`);
+    out.push(`<div class="dz-card"><div class="dz-card-h">Weapons</div><dl class="dz-dl"><dt>Weapon damage</dt><dd>${names(P.weapon.skills)}</dd>
+      ${P.weapon.needs.map((x) => `<dt>Needs ${esc(x.label)}</dt><dd>${x.skills.map((n) => {
+        const m = /^(.*) \((.*)\)$/.exec(n); return m ? `${sk(m[1])} <span class="dz-note">${esc(m[2])}</span>` : sk(n);
+      }).join(", ")}</dd>`).join("")}</dl></div>`);
+    for (const r of P.lanes) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(r.lane)}</div><dl class="dz-dl">
+      <dt>Deals</dt><dd>${r.deals.length ? r.deals.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")
+        + (x.pet ? ` <span class="dz-tag">pet</span>` : "")).join(", ") : none}</dd>
+      <dt>Boosts</dt><dd>${names(r.boosts)}</dd><dt>Lowers resistance</dt><dd>${names(r.rr)}</dd></dl></div>`);
+    if (P.boostAll.length) out.push(`<p class="dz-sub">Boosts all damage: ${names(P.boostAll)}</p>`);
+    if (P.other.length) out.push(`<div class="dz-card"><div class="dz-card-h">Other</div><dl class="dz-dl">${P.other.map((o) =>
+      `<dt>${esc(o.k)}</dt><dd>${o.deals.map((x) => sk(x.n) + (x.lanes ? ` <span class="dz-tag">${esc(x.lanes)}</span>` : "")).join(", ") || none}${
+        o.boosts.length ? `<div class="dz-sub">boosted by ${names(o.boosts)}</div>` : ""}</dd>`).join("")}</dl></div>`);
+    // 2 overview
+    const O = S.overview || {};
+    out.push(`<h3>Overview</h3>`);
+    for (const [k, head] of [["primaries", "Primary skill options"], ["packages", "Supported packages"], ["lends", "Lanes it can lend"]])
+      out.push(`<div class="dz-card"><div class="dz-card-h">${head}</div>${O[k] ? `<p class="dz-lead">${prose(O[k])}</p>` : pending}</div>`);
+    // 3 skill categories
+    out.push(`<h3>Skill categories</h3>`);
+    for (const c of S.categories) {
+      out.push(`<h4>${esc(c.label)}</h4>`);
+      for (const g of c.groups) out.push(`<div class="dz-card"><div class="dz-card-h">${esc(g.label)}</div><ul class="dz-rows">${g.items.map((x) =>
+        row(`${sk(x.n)}${x.cd ? ` <span class="dz-tag">${x.cd}s${x.lasts ? ` · lasts ${x.lasts}s` : ""}</span>` : x.lasts ? ` <span class="dz-tag">lasts ${x.lasts}s</span>` : ""}${
+          x.exclusive ? ` <span class="dz-excl">Exclusive</span>` : ""}`,
+          [x.lanes && esc(x.lanes), ...x.variants.map(esc), x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
+            x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`, x.needs.length && `needs ${esc(x.needs.join(", "))}`,
+            x.note && esc(x.note)].filter(Boolean).join(" · "))).join("")}</ul></div>`);
+    }
+    // 4 combo briefs
+    out.push(`<h3>Mastery combo briefs</h3>`);
+    for (const cb of S.combos) {
+      out.push(`<div class="dz-card"><div class="dz-card-h">${esc(cb.name)} <span class="dz-tag">with ${esc(cb.B)}</span></div>
+        ${cb.prose ? `<p class="dz-lead">${prose(cb.prose)}</p>` : pending}
+        ${cb.compete.map((n) => `<p class="dz-sub">${esc(n)}</p>`).join("")}
+        ${cb.rows.length ? `<ul class="dz-rows">${cb.rows.map((r) => row(
+          `${sk(r.n)}${r.via ? ` <span class="muted">+ ${sk(r.via)}</span>` : ""} <span class="dz-tag">${tname(r.t)}</span><div class="dz-sub">${esc(r.lanes)}</div>`,
+          `${r.backers.map((x) => `${sk(x.n)} <span class="muted">${esc(x.how)}</span>`).join("<br>")}${r.more ? `<br><span class="muted">+${r.more} more</span>` : ""}
+           <div class="dz-sub"><b>Gear focus:</b> ${esc(r.focus.join(", "))}</div>`)).join("")}</ul>`
+          : `<p class="dz-sub">No primary of either tree is backed on two or more lanes by the other.</p>`}
+        <div class="dz-actions"><button data-action="pair-guide" data-b="${esc(cb.b)}">Read the ${esc(cb.name)} guide</button></div></div>`);
+    }
+    for (const h of S.placeholders) out.push(`<h3>${esc(h)}</h3><p class="muted">To be designed.</p>`);
+    return `<div class="dossier">${out.join("")}</div>`;
+  }
   function dossierHTML(D) {
+    if (!D.b && SINGLES[D.a]) return singleHTML(D, SINGLES[D.a]);
     const { T, ref, sk, prose, row } = guideKit(D);
     const single = !D.b, ids = single ? [D.a] : [D.a, D.b];
     const refs = (xs) => xs.map((n) => ref(n)).join(", ");
