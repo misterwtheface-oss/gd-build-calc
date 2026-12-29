@@ -2301,8 +2301,9 @@
       attack or a substitute. <b>Active cooldowns</b> take a button on a cooldown, summons included. <b>Passive
       effects</b> take no button in combat: passives, toggles, procs and pets that stay until killed. A skill that a
       transmuter turns from one into the other is listed in both, tagged "with" it.</p>
-      <p>A <b>combo brief</b> scores each primary of the pair by the other tree's skills that deal, boost or lower
-      resistance for two or more of its lanes. <b>Gear focus</b> counts the skills of the pair dealing each of the
+      <p>A <b>combo brief</b> takes this mastery as the primary: it scores each of its primaries by the partner's skills
+      that deal, boost or lower resistance for two or more of its lanes. An effect a supporting node gives is shown
+      "with" that node: it counts only while the node is taken. <b>Gear focus</b> counts the skills of the pair dealing each of the
       primary's lanes: the lanes where one gear bonus serves the most skills.</p></details>`);
     if (S.prose.stale) out.push(`<p class="dz-note">The prose was written against older facts; it is due a recheck.</p>`);
     // 1 lane presence
