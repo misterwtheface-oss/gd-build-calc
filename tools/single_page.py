@@ -16,6 +16,7 @@ import argparse, hashlib, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import combo_dossiers as C   # one copy of the lane map, mastery ids and record weapon flags
+import unit_packets as UP    # per-node record readers: +% all damage, Bonus to All Pets, retaliation
 
 APP = C.APP
 UNITS = os.path.join(APP, "docs", "units")
@@ -134,13 +135,38 @@ def unit_model(P, W, ms):
     for l in bl - own:
         on = [n["name"] for n in P["nodes"][1:] if l in nb(n["name"])]
         if on: boost_by[l] = on
-    rr, rr_all = set(), False
+    # every effect belongs to the node that owns it and reaches the skill only while that node is taken (user
+    # 2026-12-29: Field Command boosts all damage only with Squad Tactics; War Cry lowers every resistance only with
+    # Terrify). Owner lists: [] = the base skill itself, else the supporting nodes that give it.
+    rr, rr_all, rr_by, rr_all_by, rr_list = set(), False, {}, None, []
     for n in P["nodes"]:
         for x in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
             t = x.get("type") if isinstance(x, dict) else x
-            rr |= set(type_lanes(t)); rr_all |= t == "All"
-    for t in I.get("supports") or []:
-        rr |= set(type_lanes(t)); rr_all |= t == "All"
+            mine = n is b
+            if isinstance(x, dict):
+                rr_list.append(dict(t=t, kind=x.get("kind"), v=x.get("value"), node=n["name"], base=mine))
+            if t == "All":
+                rr_all = True
+                rr_all_by = [] if mine or rr_all_by == [] else (rr_all_by or []) + [n["name"]]
+            for l in type_lanes(t):
+                rr.add(l)
+                if mine: rr_by[l] = []
+                elif rr_by.get(l) != []: rr_by.setdefault(l, []).append(n["name"])
+    for t in I.get("supports") or []:   # a lane the packet lists with no node behind it stays the base's
+        for l in type_lanes(t):
+            if l not in rr: rr.add(l); rr_by[l] = []
+        if t == "All" and not rr_all: rr_all, rr_all_by = True, []
+    # +% all damage, Bonus to All Pets and +% retaliation read per node from its records (the packet merges them).
+    # An attack's own modifier stays local to that attack (Rending Force, Dread: scope follows the source, D-0xx).
+    local = b["role"] in ("attack", "default attack", "WPS")
+    owners = dict(all=[], pets=[], retal=[])
+    for n in P["nodes"]:
+        sk = ms.get(n["name"])
+        if not sk: continue
+        if UP.all_pct(sk["path"]) and (n is b or sk.get("global") or not local): owners["all"].append(n["name"])
+        if UP.pet_bonus(sk["path"])["all"]: owners["pets"].append(n["name"])
+        if UP.retal_of(sk["path"])[1]: owners["retal"].append(n["name"])
+    own_by = lambda k: None if not owners[k] else [] if b["name"] in owners[k] else owners[k]
     pet = str(I.get("dealtBy", "")).startswith("pet")
     split = str(I.get("dealtBy", "")).startswith("split")   # Reap Spirit: the cast hit is yours, the spirits are pets
     rec = C.SK.get("records/skills/" + b["record"], {})
@@ -162,8 +188,10 @@ def unit_model(P, W, ms):
     u = dict(n=P["unit"], name=full.get("name") or ident(full_l | base_l, base_w or full_w, base_r or full_r), role=b["role"], cd=b.get("cooldown") or 0, lasts=b.get("lasts") or 0, main=b.get("main"),
              base=base_l, lanes=full_l | base_l, weapon=base_w or full_w, retal=base_r or full_r, added=added,
              trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")}, boostBy=boost_by,
-             boostAll="All" in bl, boostPets="All (pets)" in bl, boostRetal="Retaliation" in bl,
-             rr=rr, rrAll=rr_all, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
+             boostAll=bool(owners["all"]), boostPets="All (pets)" in bl or bool(owners["pets"]),
+             boostRetal="Retaliation" in bl or bool(owners["retal"]),
+             allBy=own_by("all") or [], petsBy=own_by("pets") or [], retalBy=own_by("retal") or [],
+             rr=rr, rrAll=rr_all, rrBy={l: v for l, v in rr_by.items() if v}, rrAllBy=rr_all_by or [], rrList=rr_list, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
              pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
              exclusive=bool(ms.get(P["unit"], {}).get("exclusive")),
              hash=P.get("hash"), writeup=W)
@@ -269,7 +297,7 @@ def presence(units):
             for l in ordered(t["lanes"] - u["lanes"]):
                 deal[l].append(dict(n=u["n"], on=[t["n"]], pet=u["pet"]))
         for l in u["boosts"]: boost[l].append(dict(n=u["n"], on=u["boostBy"].get(l, [])))
-        for l in u["rr"]: rr[l].append(u["n"])
+        for l in ordered(u["rr"]): rr[l].append(dict(n=u["n"], on=u["rrBy"].get(l, [])))
     lanes = [dict(lane=l, deals=deal[l], boosts=boost[l], rr=rr[l]) for l in LANES if deal[l] or boost[l] or rr[l]]
     wpn = [u["n"] for u in units if u["weapon"]]
     needs = {}
@@ -278,25 +306,32 @@ def presence(units):
             needs.setdefault(x["label"], []).append(u["n"] if x["base"] else f"{u['n']} ({x['n']})")
     other = []
     pets = [u for u in units if u["pet"]]
-    pb = [u["n"] for u in units if u["boostPets"]]
+    pb = [dict(n=u["n"], on=u["petsBy"]) for u in units if u["boostPets"]]
     if pets or pb:
         other.append(dict(k="Pet", deals=[dict(n=u["n"], lanes=ident(u["lanes"])) for u in pets], boosts=pb))
-    rd, rb = [u["n"] for u in units if u["retal"]], [u["n"] for u in units if u["boostRetal"]]
+    rd, rb = [u["n"] for u in units if u["retal"]], [dict(n=u["n"], on=u["retalBy"]) for u in units if u["boostRetal"]]
     if rd or rb:
         other.append(dict(k="Retaliation", deals=[dict(n=n, lanes="") for n in rd], boosts=rb))
     ex = [u["n"] for u in units if u["exclusive"]]
     if ex: other.append(dict(k="Exclusive (one at a time)", deals=[dict(n=n, lanes="") for n in ex], boosts=[]))
     return dict(weapon=dict(skills=wpn, needs=[dict(label=k, skills=v) for k, v in needs.items()]),
-                lanes=lanes, all=dict(boosts=[u["n"] for u in units if u["boostAll"]],
-                                      rr=[u["n"] for u in units if u["rrAll"]]), other=other)
+                lanes=lanes, all=dict(boosts=[dict(n=u["n"], on=u["allBy"]) for u in units if u["boostAll"]],
+                                      rr=[dict(n=u["n"], on=u["rrAllBy"]) for u in units if u["rrAll"]]), other=other)
 
 
 # ------------------------------------------------------------------ section 3: skill categories
-def boosts_with(u):
-    """Lanes a boost reaches only through a supporting node, grouped by node: [{w: [nodes], lanes: [...]}]."""
+def by_node(by, extra=()):
+    """Lanes reached only through a supporting node, grouped by node: [{w: [nodes], lanes: [...]}]; extra = more
+    (label, nodes) pairs ("all damage", ["Squad Tactics"])."""
     g = {}
-    for l in ordered(u["boostBy"]): g.setdefault(tuple(u["boostBy"][l]), []).append(l)
+    for l in ordered(by): g.setdefault(tuple(by[l]), []).append(l)
+    for lab, w in extra:
+        if w: g.setdefault(tuple(w), []).append(lab)
     return [dict(w=list(k), lanes=v) for k, v in g.items()]
+
+
+def boosts_with(u):
+    return by_node(u["boostBy"], (("all damage", u["allBy"]), ("pets", u["petsBy"]), ("retaliation", u["retalBy"])))
 
 
 def categories(units):
@@ -308,10 +343,12 @@ def categories(units):
             if not xs: continue
             groups.append(dict(k=s, label=SUB_LABEL[s], items=[dict(
                 n=u["n"], via=via, lines=lane_lines(u, via),
-                boosts=ordered(u["boosts"] - set(u["boostBy"])) + (["all damage"] if u["boostAll"] else [])
-                + (["pets"] if u["boostPets"] else []) + (["retaliation"] if u["boostRetal"] else []),
+                boosts=ordered(u["boosts"] - set(u["boostBy"])) + (["all damage"] if u["boostAll"] and not u["allBy"] else [])
+                + (["pets"] if u["boostPets"] and not u["petsBy"] else [])
+                + (["retaliation"] if u["boostRetal"] and not u["retalBy"] else []),
                 boostsWith=boosts_with(u),
-                rr=ordered(u["rr"]), rrAll=u["rrAll"], cd=cd,
+                rr=ordered(u["rr"] - set(u["rrBy"])), rrAll=u["rrAll"] and not u["rrAllBy"],
+                rrWith=by_node(u["rrBy"], (("every", u["rrAllBy"]),)), cd=cd,
                 lasts=u["lasts"] if k == "active" and not u["ttl"] else 0,
                 # a "with X" listing takes X's weapon need when X has one (Tremor: two-handed melee)
                 needs=sorted({x["label"] for x in u["needs"] if x["n"] in via}
@@ -330,8 +367,12 @@ def supporters(units, for_substitute):
     for u in units:
         if u["cat"] == "primary" and not (u["sub"] == "wps" and for_substitute): continue
         how = dict(deals=set() if u["pet"] else set(u["lanes"]), boosts=set(u["boosts"]), lowers=set(u["rr"]))
+        by = dict(deals={l: u["added"][l] for l in u["lanes"] - u["base"] if u["added"].get(l)},
+                  boosts=u["boostBy"], lowers=u["rrBy"])
         if any(how.values()) or u["boostAll"] or u["rrAll"]:
-            out.append(dict(n=u["n"], how=how, all=dict(boosts=u["boostAll"], lowers=u["rrAll"]), cat=u["cat"], sub=u["sub"]))
+            out.append(dict(n=u["n"], how=how, by=by, all=dict(boosts=u["boostAll"], lowers=u["rrAll"]),
+                            allBy=dict(boosts=u["allBy"], lowers=u["rrAllBy"]), rrList=u["rrList"],
+                            cat=u["cat"], sub=u["sub"]))
     return out
 
 
@@ -342,19 +383,31 @@ def backing(o_lanes, s):
     return set().union(*parts.values()), parts, s["all"]
 
 
-def how_text(parts, al=None):
+def how_text(parts, al=None, s=None):
+    """'deals Physical + Bleeding; lowers Physical resistance with Break Morale': a lane a supporting node gives is
+    named with that node (it reaches the skill only while the node is taken, user 2026-12-29)."""
     al = al or {}
+    by = (s or {}).get("by") or {}
+    alby = (s or {}).get("allBy") or {}
     words = {"deals": "deals {}", "boosts": "boosts {}", "lowers": "lowers {} resistance"}
     whole = {"boosts": "boosts all damage", "lowers": "lowers every resistance"}
-    return "; ".join(whole[k] if al.get(k) else words[k].format(" + ".join(ordered(v)))
-                     for k, v in parts.items() if v)
+    out = []
+    for k, v in parts.items():
+        if not v: continue
+        if al.get(k):
+            out.append(whole[k] + (f" with {', '.join(alby[k])}" if alby.get(k) else "")); continue
+        g = {}
+        for l in ordered(v): g.setdefault(tuple(by.get(k, {}).get(l) or ()), []).append(l)
+        for w, ls in sorted(g.items(), key=lambda x: len(x[0])):
+            out.append(words[k].format(" + ".join(ls)) + (f" with {', '.join(w)}" if w else ""))
+    return "; ".join(out)
 
 
 def combo(A_units, B_units, a, b, top=6):
     """One partner block: each primary option of either tree scored by the partner's skills that share two or more
     of its lanes (D-053 (3)); gear focus = per lane of the primary, how many skills of the pair deal it."""
     rows = []
-    trees = ((a, A_units, b, B_units), (b, B_units, a, A_units))
+    trees = ((a, A_units, b, B_units),)   # this page's mastery leads; the pair guide covers the partner leading
     for own, OU, oth, PU in trees:
         dealers = [u for u in OU + PU if u["lanes"] and not u["pet"] and u["cat"] != "primary"]
         for u in OU:
@@ -367,7 +420,7 @@ def combo(A_units, B_units, a, b, top=6):
                     if any(s["all"].values()): continue   # backs every option: listed once per pair (universal())
                     sh, parts, al = backing(o["lanes"], s)
                     if len(sh) >= 2:
-                        back.append(dict(n=s["n"], how=how_text(parts, al), shared=ordered(sh), cat=s["cat"], k=len(sh),
+                        back.append(dict(n=s["n"], how=how_text(parts, al, s), shared=ordered(sh), cat=s["cat"], k=len(sh),
                                          d=len(parts["deals"])))
                 if not back: continue
                 back.sort(key=lambda x: (-x["k"], -x["d"], x["n"]))
@@ -391,12 +444,41 @@ def universal(A_units, B_units, a, b):
     """Skills that boost all damage or lower every resistance back every primary option of the other tree (user
     2026-12-29); listed once per pair instead of on every row."""
     out = []
-    for own, OU in ((a, A_units), (b, B_units)):
+    for own, OU in ((b, B_units),):   # the partner's, backing this page's mastery
         for s in supporters(OU, False):
             if any(s["all"].values()):
-                out.append(dict(t=own, n=s["n"], how="; ".join(w for k, w in (("boosts", "boosts all damage"),
-                                                                       ("lowers", "lowers every resistance")) if s["all"][k])))
+                out.append(dict(t=own, n=s["n"], how=how_text({k: {"x"} for k in ("boosts", "lowers") if s["all"][k]},
+                                                              s["all"], s)))
     return out
+
+
+def rr_compete(A_units, B_units):
+    """Flat resistance cuts of one kind do not add up (PROCEDURAL_MAP section 4: per lane max(type, Total), the highest
+    of a kind counts); a debuff's lowered resistance adds to them. One note per case where two skills of the pair give
+    a flat cut to the same lane, the larger named (user 2026-12-29: a skill for every lane matters only where no
+    stronger, narrower one already fills the role)."""
+    src = []
+    for side, US in ((0, A_units), (1, B_units)):
+        for u in US:
+            for x in u["rrList"]:
+                if x["kind"] == "flat":
+                    src.append(dict(n=u["n"], node=x["node"], base=x["base"], t=x["t"], v=x["v"], side=side))
+    both = lambda xs: len({x["side"] for x in xs}) > 1   # a note only where the partner's cut meets this tree's
+    name = lambda x: x["n"] if x["base"] else f"{x['n']} with {x['node']}"
+    alls = sorted([x for x in src if x["t"] == "All"], key=lambda x: -x["v"])
+    notes = []
+    if len(alls) > 1 and both(alls):
+        notes.append("Flat cuts to every resistance do not add up: " + " and ".join(f"{name(x)} ({x['v']:g})" for x in alls)
+                     + f"; only the larger counts ({name(alls[0])}).")
+    for t in sorted({x["t"] for x in src if x["t"] != "All"}):
+        ts = sorted([x for x in src if x["t"] == t], key=lambda x: -x["v"])
+        top_all = alls[0] if alls else None
+        if not both(ts + ([top_all] if top_all else [])): continue
+        win = ts[0] if not top_all or ts[0]["v"] >= top_all["v"] else top_all
+        rest = [x for x in ts + ([top_all] if top_all else []) if x is not win]
+        notes.append(f"On {t}, flat resistance cuts do not add up: {name(win)} ({win['v']:g}) counts over "
+                     + ", ".join(f"{name(x)} ({x['v']:g})" for x in rest) + ".")
+    return notes
 
 
 def compete(A_units, B_units, A, B):
@@ -436,7 +518,7 @@ def build_page(cid, cache):
     for b in C.MASTERY_IDS:
         if b == cid: continue
         page["combos"].append(dict(b=b, B=C.mname(b), name=C.combo_name(*sorted((cid, b))),
-                                   rows=combo(U, cache[b], cid, b), every=universal(U, cache[b], cid, b), compete=compete(U, cache[b], A, C.mname(b))))
+                                   rows=combo(U, cache[b], cid, b), every=universal(U, cache[b], cid, b), compete=compete(U, cache[b], A, C.mname(b)) + rr_compete(U, cache[b])))
     page["facts"] = facts_hash(page)
     pp = prose_path(A)
     P = jload(pp) if os.path.exists(pp) else {}
@@ -463,21 +545,22 @@ def md(page):
     w(f"- **Weapon damage** (takes on the weapon's and gear's flat damage): {', '.join(P['weapon']['skills']) or 'none'}")
     for x in P["weapon"]["needs"]: w(f"- **Needs {x['label']}:** {', '.join(x['skills'])}")
     w("\n### Damage types\n")
+    won = lambda xs: ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in xs)
     w("| Lane | Deals | Boosts | Lowers resistance |\n|---|---|---|---|")
     for r in P["lanes"]:
         d = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
                       for x in r["deals"])
         bo = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") for x in r["boosts"])
-        w(f"| **{r['lane']}** | {d or '-'} | {bo or '-'} | {', '.join(r['rr']) or '-'} |")
+        w(f"| **{r['lane']}** | {d or '-'} | {bo or '-'} | {won(r['rr']) or '-'} |")
     if P["all"]["boosts"] or P["all"]["rr"]:
         w("\n**All damage:** " + "; ".join(x for x in (
-            P["all"]["boosts"] and "boosted by " + ", ".join(P["all"]["boosts"]),
-            P["all"]["rr"] and "every resistance lowered by " + ", ".join(P["all"]["rr"])) if x))
+            P["all"]["boosts"] and "boosted by " + won(P["all"]["boosts"]),
+            P["all"]["rr"] and "every resistance lowered by " + won(P["all"]["rr"])) if x))
     if P["other"]:
         w("\n### Other\n")
         for o in P["other"]:
             ds = ", ".join(x["n"] + (f" ({x['lanes']})" if x["lanes"] else "") for x in o["deals"])
-            w(f"- **{o['k']}:** {ds or '-'}" + (f"; boosted by {', '.join(o['boosts'])}" if o["boosts"] else ""))
+            w(f"- **{o['k']}:** {ds or '-'}" + (f"; boosted by {won(o['boosts'])}" if o["boosts"] else ""))
     w("\n## Overview\n")
     O = page["overview"] or {}
     for k, head in (("primaries", "Primary skill options"), ("packages", "Supported packages"), ("lends", "Lanes it can lend")):
@@ -493,6 +576,7 @@ def md(page):
                 for g in x["boostsWith"]: bits.append(f"with {', '.join(g['w'])}: boosts " + ", ".join(g["lanes"]))
                 if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
                 if x["rrAll"]: bits.append("lowers every resistance")
+                for g in x["rrWith"]: bits.append(f"with {', '.join(g['w'])}: lowers " + ", ".join(g["lanes"]) + " resistance")
                 if x["cd"]: bits.append(f"cooldown {x['cd']:g}s")
                 if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
                 if x["needs"]: bits.append("needs " + ", ".join(x["needs"]))
@@ -507,7 +591,7 @@ def md(page):
         w((c["prose"] or "*(prose pending)*") + "\n")
         for n in c["compete"]: w(f"- {n}")
         if c["every"]:
-            w("- Backs every option of the other tree: " + "; ".join(f"{x['n']} ({tname(x['t'])}, {x['how']})" for x in c["every"]))
+            w(f"- Backs every {A} option: " + "; ".join(f"{x['n']} ({tname(x['t'])}, {x['how']})" for x in c["every"]))
         if c["compete"] or c["every"]: w("")
         if c["rows"]:
             w("| Primary | Its lanes | Backing from the other tree (shared lanes) | Gear focus (skills dealing each lane) |\n|---|---|---|---|")
@@ -516,7 +600,7 @@ def md(page):
                     + (f"; +{r['more']} more" if r["more"] else "")
                 w(f"| {r['n']}{' + ' + r['via'] if r['via'] else ''} ({tname(r['t'])}) | {r['lanes']} | {back} | {', '.join(r['focus'])} |")
         else:
-            w("No primary of either tree is backed on two or more lanes by the other.")
+            w(f"No {A} primary is backed on two or more lanes by {c['B']}.")
         w(f"\nGuide: [{c['name']}](../dossiers/{C.slug(c['name'])}.md)\n")
     w("## Devotions\n\n*(placeholder: to be designed)*\n")
     w("## Gear\n\n*(placeholder: to be designed)*\n")
@@ -568,7 +652,7 @@ def cmd_brief(name):
             for s in supporters([x for x in U if x["n"] != u["n"]], u["sub"] == "substitute"):
                 sh, parts, al = backing(o["lanes"], s)
                 if len(sh) >= (2 if len(o["lanes"]) > 1 else 1):
-                    back.append(dict(n=s["n"], how=how_text(parts, al)))
+                    back.append(dict(n=s["n"], how=how_text(parts, al, s)))
             packages.append(dict(primary=o["n"] + (f" + {o['via']}" if o["via"] else ""), lanes=o["name"], backing=back))
     in_prim = set().union(*[o["lanes"] for u in U if u["cat"] == "primary" for o in options(u)] or [set()])
     lends = [dict(lane=r["lane"], deals=[x["n"] for x in r["deals"]],

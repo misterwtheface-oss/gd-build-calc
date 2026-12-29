@@ -2310,6 +2310,8 @@
     out.push(`<h3>Lane presence</h3>`);
     // a facts row only when it has entries (user 2026-12-29: no "none" rows)
     const dd = (head, body) => (body ? `<dt>${head}</dt><dd>${body}</dd>` : "");
+    // a skill with the supporting nodes that give the effect (it reaches the skill only while the node is taken)
+    const withOn = (xs) => xs.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")).join(", ");
     out.push(`<div class="dz-card"><div class="dz-card-h">Weapons</div><dl class="dz-dl">${dd("Weapon damage", P.weapon.skills.length && names(P.weapon.skills))}
       ${P.weapon.needs.map((x) => `<dt>Needs ${esc(x.label)}</dt><dd>${x.skills.map((n) => {
         const m = /^(.*) \((.*)\)$/.exec(n); return m ? `${sk(m[1])} <span class="dz-note">${esc(m[2])}</span>` : sk(n);
@@ -2318,12 +2320,12 @@
       ${dd("Deals", r.deals.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")
         + (x.pet ? ` <span class="dz-tag">pet</span>` : "")).join(", "))}
       ${dd("Boosts", r.boosts.map((x) => sk(x.n) + (x.on.length ? ` <span class="dz-note">with ${x.on.map(esc).join(", ")}</span>` : "")).join(", "))}
-      ${dd("Lowers resistance", r.rr.length && names(r.rr))}</dl></div>`);
+      ${dd("Lowers resistance", r.rr.length && withOn(r.rr))}</dl></div>`);
     if (P.all.boosts.length || P.all.rr.length) out.push(`<div class="dz-card"><div class="dz-card-h">All damage</div><dl class="dz-dl">
-      ${dd("Boosts", P.all.boosts.length && names(P.all.boosts))}${dd("Lowers resistance", P.all.rr.length && names(P.all.rr))}</dl></div>`);
+      ${dd("Boosts", P.all.boosts.length && withOn(P.all.boosts))}${dd("Lowers resistance", P.all.rr.length && withOn(P.all.rr))}</dl></div>`);
     if (P.other.length) out.push(`<div class="dz-card"><div class="dz-card-h">Other</div><dl class="dz-dl">${P.other.map((o) =>
       `<dt>${esc(o.k)}</dt><dd>${o.deals.map((x) => sk(x.n) + (x.lanes ? ` <span class="dz-tag">${esc(x.lanes)}</span>` : "")).join(", ") || none}${
-        o.boosts.length ? `<div class="dz-sub">boosted by ${names(o.boosts)}</div>` : ""}</dd>`).join("")}</dl></div>`);
+        o.boosts.length ? `<div class="dz-sub">boosted by ${withOn(o.boosts)}</div>` : ""}</dd>`).join("")}</dl></div>`);
     // 2 overview
     const O = S.overview || {};
     out.push(`<h3>Overview</h3>`);
@@ -2340,7 +2342,9 @@
           [...x.lines.map((l) => (l.w.length ? `<span class="muted">with ${l.w.map(esc).join(", ")}:</span> ` : "") + esc(l.lanes)),
             [x.boosts.length && `boosts ${esc(x.boosts.join(", "))}`,
             ...x.boostsWith.map((g) => `<span class="muted">with ${g.w.map(esc).join(", ")}:</span> boosts ${esc(g.lanes.join(", "))}`),
-            x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`, x.rrAll && "lowers every resistance", x.needs.length && `needs ${esc(x.needs.join(", "))}`,
+            x.rr.length && `lowers ${esc(x.rr.join(", "))} resistance`, x.rrAll && "lowers every resistance",
+            ...(x.rrWith || []).map((g) => `<span class="muted">with ${g.w.map(esc).join(", ")}:</span> lowers ${esc(g.lanes.join(", "))} resistance`),
+            x.needs.length && `needs ${esc(x.needs.join(", "))}`,
             x.note && esc(x.note)].filter(Boolean).join(" · ")].filter(Boolean).join("<br>"))).join("")}</ul></div>`);
     }
     // 4 combo briefs
@@ -2349,13 +2353,13 @@
       out.push(`<div class="dz-card"><div class="dz-card-h">${esc(cb.name)} <span class="dz-tag">with ${esc(cb.B)}</span></div>
         ${cb.prose ? `<p class="dz-lead">${prose(cb.prose)}</p>` : pending}
         ${cb.compete.map((n) => `<p class="dz-sub">${esc(n)}</p>`).join("")}
-        ${cb.every.length ? `<p class="dz-sub"><b>Backs every option of the other tree:</b> ${cb.every.map((x) =>
+        ${cb.every.length ? `<p class="dz-sub"><b>Backs every ${esc(S.A)} option:</b> ${cb.every.map((x) =>
           `${sk(x.n)} <span class="dz-tag">${tname(x.t)}</span> <span class="muted">${esc(x.how)}</span>`).join(", ")}</p>` : ""}
         ${cb.rows.length ? `<ul class="dz-rows">${cb.rows.map((r) => row(
           `${sk(r.n)}${r.via ? ` <span class="muted">+ ${sk(r.via)}</span>` : ""} <span class="dz-tag">${tname(r.t)}</span><div class="dz-sub">${esc(r.lanes)}</div>`,
           `${r.backers.map((x) => `${sk(x.n)} <span class="muted">${esc(x.how)}</span>`).join("<br>")}${r.more ? `<br><span class="muted">+${r.more} more</span>` : ""}
            <div class="dz-sub"><b>Gear focus:</b> ${esc(r.focus.join(", "))}</div>`)).join("")}</ul>`
-          : `<p class="dz-sub">No primary of either tree is backed on two or more lanes by the other.</p>`}
+          : `<p class="dz-sub">No ${esc(S.A)} primary is backed on two or more lanes by ${esc(cb.B)}.</p>`}
         <div class="dz-actions"><button data-action="pair-guide" data-b="${esc(cb.b)}">Read the ${esc(cb.name)} guide</button></div></div>`);
     }
     for (const h of S.placeholders) out.push(`<h3>${esc(h)}</h3><p class="muted">To be designed.</p>`);
