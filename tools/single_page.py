@@ -107,19 +107,31 @@ def unit_model(P, W, ms):
         for t in (d.get("adds") or []) + (d.get("alsoDeals") or []):
             for l in type_lanes(t):
                 if l not in base_l: added.setdefault(l, []).append(n["name"])
+    # supporting nodes that add a type the base lacks: the second lane line leads with them
+    bs = sides.get("base") or {}
+    base_types = {p.strip() for p in (bs.get("hits") or "").split("+")} | set(bs.get("dots") or [])
+    # (a node whose added type is new; else one dealing in the lane of a new type: Laceration's Physical is the
+    # Internal Trauma Blade Arc gains)
+    fs = sides.get("withSupports") or {}
+    new = ({p.strip() for p in (fs.get("hits") or "").split("+")} | set(fs.get("dots") or [])) - base_types
+    new_l = {l for t in new for l in type_lanes(t)}
+    nd = lambda n: ((n.get("laneDelta") or {}).get("adds") or []) + ((n.get("laneDelta") or {}).get("alsoDeals") or [])
+    mods = [n for n in P["nodes"][1:] if n.get("role") != "transmuter"]
+    changers = [n["name"] for n in mods if any(t not in base_types for t in nd(n))] \
+        or [n["name"] for n in mods if new_l & {l for t in nd(n) for l in type_lanes(t)}]
     trans = []
     for tn, side in (I.get("withTransmuter") or {}).items():
         l, w, r = side_lanes(side)
         trans.append(dict(n=tn, lanes=l, weapon=w, retal=r, name=(side or {}).get("name") or ident(l, w, r)))
     boost = I.get("boost") or {}
     bl = set(boost.get("pct") or []) | set(boost.get("flat") or [])
-    rr = set()
+    rr, rr_all = set(), False
     for n in P["nodes"]:
         for x in (n.get("rr") or []) + ((n.get("laneDelta") or {}).get("rr") or []):
             t = x.get("type") if isinstance(x, dict) else x
-            rr |= set(type_lanes(t))
+            rr |= set(type_lanes(t)); rr_all |= t == "All"
     for t in I.get("supports") or []:
-        rr |= set(type_lanes(t))
+        rr |= set(type_lanes(t)); rr_all |= t == "All"
     pet = str(I.get("dealtBy", "")).startswith("pet")
     split = str(I.get("dealtBy", "")).startswith("split")   # Reap Spirit: the cast hit is yours, the spirits are pets
     rec = C.SK.get("records/skills/" + b["record"], {})
@@ -140,21 +152,23 @@ def unit_model(P, W, ms):
              base=base_l, lanes=full_l | base_l, weapon=base_w or full_w, retal=base_r or full_r, added=added,
              trans=trans, boosts={x for x in bl if x not in ("All", "All (pets)", "Retaliation")},
              boostAll="All" in bl, boostPets="All (pets)" in bl, boostRetal="Retaliation" in bl,
-             rr=rr, pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
+             rr=rr, rrAll=rr_all, baseName=bs.get("name") if base_l or base_w or base_r else "", changers=changers,
+             pet=pet, split=split, ttl=rec.get("spawnObjectsTimeToLive"), needs=needs, cross=cross,
              exclusive=bool(ms.get(P["unit"], {}).get("exclusive")),
              hash=P.get("hash"), writeup=W)
     u["cat"], u["sub"], u["note"] = categorize(u)
+    u["places"] = placements(u)
     return u
 
 
 SUB_LABEL = {
-    "main": "Main attacks", "transmuter": "Primary with a transmuter or modifier", "substitute": "Default attack substitutes",
-    "wps": "Weapon pool skills (fire from the default attack or a substitute)",
+    "main": "Main attacks", "transmuter": "Main attacks", "substitute": "Default attack substitutes",
+    "wps": "Weapon Pool Skills",
     "attack": "Cooldown and lingering attacks", "debuff": "Debuffs", "buff": "Timed buffs", "summon": "Summons (your own bonuses)",
     "pet-cd": "Summons on a cooldown (pet bonuses)", "transform": "Transformations", "utility": "Utility",
     "passive": "Passives", "toggle": "Toggles and auras", "proc": "Procs and triggered buffs", "pet": "Pets (pet bonuses)",
 }
-CATS = [("primary", "Primary skills", ["main", "transmuter", "substitute", "wps"]),
+CATS = [("primary", "Primary skills", ["main", "substitute", "wps"]),
         ("active", "Active cooldowns", ["attack", "debuff", "buff", "summon", "pet-cd", "transform", "utility"]),
         ("passive", "Passive effects", ["passive", "toggle", "proc", "pet"])]
 
@@ -165,12 +179,8 @@ def categorize(u):
     if r == "default attack": return "primary", "substitute", ""
     if r == "WPS": return "primary", "wps", ""
     if r == "attack" and deals:
-        if u["main"]:
-            away = [x["n"] for x in u["cross"] if not x["toMain"]]
-            return "primary", "main", f"a cooldown with {', '.join(away)}" if away else ""
-        to = [x for x in u["cross"] if x["toMain"]]
-        if to:
-            return "primary", "transmuter", f"primary with {', '.join(x['n'] for x in to)}; otherwise a {u['cd']:g}s cooldown"
+        if u["main"]: return "primary", "main", ""
+        if any(x["toMain"] for x in u["cross"]): return "primary", "transmuter", ""
         return "active", "attack", ""
     if r == "attack": return "active", "utility", ""
     if r == "debuff": return "active", "debuff", ""
@@ -183,6 +193,39 @@ def categorize(u):
         return "active", "pet-cd" if u["pet"] or u["split"] else "summon", note
     if r in ("passive", "toggle", "proc"): return "passive", r, ""
     return "active", "utility", ""
+
+
+def placements(u):
+    """Where a skill is listed in the skill categories. A transmuter or modifier that moves the cooldown across the
+    main-attack line changes what the skill is, so it is listed in both places, the changed one tagged "with X"
+    (Forcewave: a cooldown attack, and a main attack with Tremor; Blade Arc: a main attack, and a cooldown with Clean
+    Sweep). Each place: (category, group, the nodes that make it so, its cooldown)."""
+    to = [x for x in u["cross"] if x["toMain"]]
+    away = [x for x in u["cross"] if not x["toMain"]]
+    if u["sub"] == "transmuter":
+        return [("primary", "main", [x["n"] for x in to], 0), ("active", "attack", [], u["cd"])]
+    if u["sub"] == "main" and away:
+        return [("primary", "main", [], 0), ("active", "attack", [x["n"] for x in away], max(x["after"] for x in away))]
+    return [(u["cat"], u["sub"], [], u["cd"] if u["cat"] == "active" else 0)]
+
+
+def lane_lines(u, via):
+    """The lanes of one listing, a line per change: the base skill, then "with <nodes>" for what its supporting nodes
+    add, then "with <transmuter>" for each transmuter that re-types it. A transmuter that changes what the skill is
+    (a listing of its own, placements()) is left off the other listing."""
+    moved = {x["n"] for x in u["cross"]}
+    full, base = u["name"] if u["lanes"] or u["retal"] or u["weapon"] else "", u["baseName"]
+    if via:
+        ts = [t for t in u["trans"] if t["n"] in via and t["lanes"] and t["name"] not in (base, full)]
+        if ts: return [dict(w=[], lanes=t["name"]) for t in ts]
+    w = [n for n in u["changers"] if n not in via]
+    if via and u["changers"] and not w: base = ""   # the listing's own node makes the change (Nidalla's Justifiable Ends)
+    L = [dict(w=[], lanes=base)] if base else []
+    if full and full != base: L.append(dict(w=w if base else [], lanes=full))
+    for t in u["trans"]:
+        if t["lanes"] and t["n"] not in moved and t["name"] not in (base, full):
+            L.append(dict(w=[t["n"]], lanes=t["name"]))
+    return L
 
 
 def options(u):
@@ -233,7 +276,8 @@ def presence(units):
     ex = [u["n"] for u in units if u["exclusive"]]
     if ex: other.append(dict(k="Exclusive (one at a time)", deals=[dict(n=n, lanes="") for n in ex], boosts=[]))
     return dict(weapon=dict(skills=wpn, needs=[dict(label=k, skills=v) for k, v in needs.items()]),
-                lanes=lanes, boostAll=[u["n"] for u in units if u["boostAll"]], other=other)
+                lanes=lanes, all=dict(boosts=[u["n"] for u in units if u["boostAll"]],
+                                      rr=[u["n"] for u in units if u["rrAll"]]), other=other)
 
 
 # ------------------------------------------------------------------ section 3: skill categories
@@ -242,17 +286,18 @@ def categories(units):
     for k, head, subs in CATS:
         groups = []
         for s in subs:
-            xs = [u for u in units if u["cat"] == k and u["sub"] == s]
+            xs = [(u, via, cd) for u in units for (pk, ps, via, cd) in u["places"] if pk == k and ps == s]
             if not xs: continue
             groups.append(dict(k=s, label=SUB_LABEL[s], items=[dict(
-                n=u["n"], lanes=u["name"] if u["lanes"] or u["retal"] else "",
-                variants=[f"with {t['n']}: {t['name']}" for t in u["trans"] if t["lanes"] and t["name"] != u["name"]],
+                n=u["n"], via=via, lines=lane_lines(u, via),
                 boosts=ordered(u["boosts"]) + (["all damage"] if u["boostAll"] else []) + (["pets"] if u["boostPets"] else [])
                 + (["retaliation"] if u["boostRetal"] else []),
-                rr=ordered(u["rr"]), cd=u["cd"] if k == "active" else 0,
+                rr=ordered(u["rr"]), rrAll=u["rrAll"], cd=cd,
                 lasts=u["lasts"] if k == "active" and not u["ttl"] else 0,
-                needs=sorted({x["label"] for x in u["needs"] if x["base"]}), note=u["note"], pet=u["pet"],
-                exclusive=u["exclusive"]) for u in xs]))
+                # a "with X" listing takes X's weapon need when X has one (Tremor: two-handed melee)
+                needs=sorted({x["label"] for x in u["needs"] if x["n"] in via}
+                             or {x["label"] for x in u["needs"] if x["base"]}), note=u["note"], pet=u["pet"],
+                exclusive=u["exclusive"]) for u, via, cd in xs]))
         out.append(dict(k=k, label=head, groups=groups))
     return out
 
@@ -386,7 +431,10 @@ def md(page):
         d = ", ".join(x["n"] + (f" (with {', '.join(x['on'])})" if x["on"] else "") + (" (pet)" if x["pet"] else "")
                       for x in r["deals"])
         w(f"| **{r['lane']}** | {d or '-'} | {', '.join(r['boosts']) or '-'} | {', '.join(r['rr']) or '-'} |")
-    if P["boostAll"]: w(f"\nBoosts all damage: {', '.join(P['boostAll'])}.")
+    if P["all"]["boosts"] or P["all"]["rr"]:
+        w("\n**All damage:** " + "; ".join(x for x in (
+            P["all"]["boosts"] and "boosted by " + ", ".join(P["all"]["boosts"]),
+            P["all"]["rr"] and "every resistance lowered by " + ", ".join(P["all"]["rr"])) if x))
     if P["other"]:
         w("\n### Other\n")
         for o in P["other"]:
@@ -402,16 +450,17 @@ def md(page):
         for g in cat["groups"]:
             w(f"**{g['label']}**\n")
             for x in g["items"]:
-                bits = [x["lanes"]] if x["lanes"] else []
-                bits += x["variants"]
+                bits = [(f"with {', '.join(l['w'])}: " if l["w"] else "") + l["lanes"] for l in x["lines"]]
                 if x["boosts"]: bits.append("boosts " + ", ".join(x["boosts"]))
                 if x["rr"]: bits.append("lowers " + ", ".join(x["rr"]) + " resistance")
+                if x["rrAll"]: bits.append("lowers every resistance")
                 if x["cd"]: bits.append(f"cooldown {x['cd']:g}s")
                 if x["lasts"]: bits.append(f"lasts {x['lasts']:g}s")
                 if x["needs"]: bits.append("needs " + ", ".join(x["needs"]))
                 if x["note"]: bits.append(x["note"])
                 if x["exclusive"]: bits.append("Exclusive")
-                w(f"- **{x['n']}**" + (f" - {'; '.join(bits)}" if bits else ""))
+                w(f"- **{x['n']}**" + (f" (with {', '.join(x['via'])})" if x["via"] else "")
+                  + (f" - {'; '.join(bits)}" if bits else ""))
             w("")
     w("## Mastery combo briefs\n")
     for c in page["combos"]:
@@ -486,7 +535,8 @@ def cmd_brief(name):
     units = []
     for u in U:
         Wr = u["writeup"] or {}
-        units.append(dict(unit=u["n"], category=SUB_LABEL[u["sub"]], lanes=u["name"] if u["lanes"] or u["retal"] else "",
+        units.append(dict(unit=u["n"], category="; ".join(SUB_LABEL[s] + (f" (with {', '.join(v)})" if v else "")
+                                                         for _, s, v, _ in u["places"]),lanes=u["name"] if u["lanes"] or u["retal"] else "",
                           text=(Wr.get("primary") or {}).get("text"),
                           supports=[dict(node=s["node"], text=s["text"]) for s in Wr.get("supports") or []]))
     spec = open(os.path.join(APP, "docs", "SINGLE_PAGE_SPEC.md"), encoding="utf-8").read()
