@@ -793,7 +793,10 @@ def spread(ms, base, combo):
                     if mv: flat[t] -= mv; flat[to] = flat.get(to, 0) + mv
                     dv = dflat.get(t, 0) * pc / 100
                     if dv and to not in DOT_NO_CONVERT and t != "Bleeding":
-                        dflat[t] -= dv; dflat[to] = dflat.get(to, 0) + dv
+                        # toward Elemental the DoT splits evenly: Burn + Frostburn + Electrocute (D-024)
+                        dflat[t] -= dv
+                        for x in (ELEMENTAL if to == "Elemental" else [to]):
+                            dflat[x] = dflat.get(x, 0) + dv / (3 if to == "Elemental" else 1)
         allp = pct.pop("All", 0)
         pct = {t: pct.get(t, 0) + allp for t in set(pct) | set(flat)} if allp else pct
         dpct = {t: dpct.get(t, 0) + allp for t in set(dpct) | set(dflat)} if allp else dpct
@@ -829,8 +832,10 @@ def spread(ms, base, combo):
                     for t, v in dot_per_second(x["path"], rank(NODES[x["path"]])).items():
                         for cx in combo:
                             for fr, to, pc in node_convs(cx["path"], rank(NODES[cx["path"]])):
-                                if t in (ELEMENTAL if fr == "Elemental" else {fr}) and to not in DOT_NO_CONVERT:
-                                    mv = v * pc / 100; v -= mv; dps[to] = dps.get(to, 0) + mv
+                                if t in (ELEMENTAL if fr == "Elemental" else {fr}) and to not in DOT_NO_CONVERT                                         and t != "Bleeding":
+                                    mv = v * pc / 100; v -= mv
+                                    for x in (ELEMENTAL if to == "Elemental" else [to]):
+                                        dps[x] = dps.get(x, 0) + mv / (3 if to == "Elemental" else 1)
                         dps[t] = dps.get(t, 0) + v
                 dps = {dot_name(t): round(v * (1 + dpct.get(t, 0) / 100), 1) for t, v in dps.items() if v > 0.05}
                 pt, dt = round(sum(ps.values()), 1), round(sum(dps.values()), 1)
@@ -991,7 +996,9 @@ def transmuted(s, kids, t):
             src = ELEMENTAL if fr == "Elemental" else {fr}
             if hits & src: hits = (hits - src) | {to}
             if to not in DOT_NO_CONVERT:
-                dots = {dot_name(to) if cd.LANE.get(d) in cd.lanes_from(src) else d for d in dots}
+                # an Elemental target splits its DoT three ways like its hit (D-024): Burn + Frostburn + Electrocute
+                tos = {dot_name(x) for x in (ELEMENTAL if to == "Elemental" else {to})}
+                dots = set().union(*[tos if cd.LANE.get(d) in cd.lanes_from(src) else {d} for d in dots])
     return hits, dots
 
 def party_aura_lanes(path):
@@ -1449,7 +1456,8 @@ def units(cid):
             DOT_OF = {"Physical": "Internal Trauma", "Fire": "Burn", "Cold": "Frostburn", "Lightning": "Electrocute",
                       "Acid": "Poison", "Vitality": "Vitality Decay"}
             conv_to = lambda tn: {x for k in kids if k["name"] == tn for fr, to, _ in k["conv"]
-                                  for x in (to, DOT_OF.get(to) if DOT_OF.get(fr) in full_t else None) if x}
+                                  for x in ([to] + [DOT_OF.get(t) for t in (ELEMENTAL if to == "Elemental" else {to})
+                                                    if DOT_OF.get(fr) in full_t]) if x}
             I_["transmuterSwap"] = {tn: dict(drops=sorted(full_t - side_t(sd)),
                                              gains=sorted((side_t(sd) - full_t) | (conv_to(tn) & side_t(sd))
                                                           if full_t - side_t(sd) else side_t(sd) - full_t))
